@@ -26,7 +26,13 @@ from ..kern.regeln.beleg import BelegParameter, PfandRueckgabe, Position, berech
 from ..schemas import DepositReturnCreate, DocumentLineItem
 from ..services.automation_service import verify_document_assets
 from ..services.number_suggestion_service import suggest_document_number
-from ..services.order_service import create_order_delivery_order, create_order_invoice, get_order, list_active_orders
+from ..services.order_service import (
+    create_order_delivery_order,
+    create_order_invoice,
+    get_order,
+    list_active_orders,
+    order_uses_delivery_fee,
+)
 from .background_task import BackgroundTask
 from .date_input import to_display_date
 from .deposit_return_presets import DEPOSIT_RETURN_PRESETS
@@ -422,7 +428,10 @@ class DocumentWorkflowPanel(QWidget):
                 self._append_line(line.product_name, line.quantity, line.unit_price_cents, line.deposit_cents)
             for deposit_return in order.deposit_returns:
                 self._append_return(deposit_return.name, deposit_return.quantity, deposit_return.deposit_cents)
-            self.status_label.setText("Bestellung verwendet. Artikel prüfen und danach Excel oder PDF erstellen.")
+            fee_hint = self._apply_delivery_fee_from_existing_documents(session, order.id)
+            self.status_label.setText(
+                "Bestellung verwendet. Artikel prüfen und danach Excel oder PDF erstellen." + fee_hint
+            )
         finally:
             session.close()
 
@@ -781,6 +790,23 @@ class DocumentWorkflowPanel(QWidget):
 
     def _delivery_fee_enabled(self) -> bool:
         return bool(self.delivery_fee_choice.currentData())
+
+    def _apply_delivery_fee_from_existing_documents(self, session, order_id: int) -> str:
+        """Uebernimmt eine bereits berechnete Lieferpauschale in den naechsten Beleg.
+
+        Stand die Pauschale auf dem Lieferschein, muss sie auch auf der Rechnung
+        stehen. Ohne diese Uebernahme wich die Rechnung still vom ausgelieferten
+        Lieferschein ab. Der Vorschlag bleibt aenderbar.
+        """
+        if not order_uses_delivery_fee(session, order_id):
+            return ""
+        self._set_delivery_fee_enabled(True)
+        return " Die Lieferpauschale vom Lieferschein wurde übernommen."
+
+    def _set_delivery_fee_enabled(self, enabled: bool) -> None:
+        index = self.delivery_fee_choice.findData(enabled)
+        if index >= 0:
+            self.delivery_fee_choice.setCurrentIndex(index)
 
 
 class DeliveryNotePanel(DocumentWorkflowPanel):

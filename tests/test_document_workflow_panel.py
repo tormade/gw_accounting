@@ -30,6 +30,11 @@ def test_document_workflow_offers_visible_change_order_action_after_selection(mo
         lambda _session, _order_id: selected_order,
     )
 
+    monkeypatch.setattr(
+        "getraenkeladen_tool.ui.document_workflow_panel.order_uses_delivery_fee",
+        lambda _session, _order_id: False,
+    )
+
     panel = DeliveryNotePanel(session_factory=None)
     panel.session_factory = lambda: SimpleNamespace(close=lambda: None)
 

@@ -231,6 +231,28 @@ def create_order_invoice(
     return invoice
 
 
+def order_uses_delivery_fee(session: Session, order_id: int) -> bool:
+    """Sagt, ob zu dieser Bestellung schon ein Beleg mit Lieferpauschale existiert.
+
+    Wurde die Pauschale auf dem Lieferschein berechnet, muss sie auf der Rechnung
+    ebenfalls stehen. Sonst weicht die Rechnung still vom ausgelieferten
+    Lieferschein ab. Der Lieferschein hat Vorrang, weil er den ausgelieferten
+    Stand abbildet.
+    """
+    documents = list(
+        session.scalars(
+            select(Document)
+            .where(Document.order_id == order_id)
+            .order_by(Document.id.desc())
+        )
+    )
+    if not documents:
+        return False
+    delivery_notes = [document for document in documents if document.document_type == "Lieferschein"]
+    massgeblich = delivery_notes or documents
+    return any(bool(document.delivery_fee_enabled) for document in massgeblich)
+
+
 def resolve_line_unit_price(line: OrderLine) -> int:
     """Verbindlicher Lieferpreis einer Bestellposition fuer den Beleg.
 
