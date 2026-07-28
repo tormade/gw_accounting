@@ -331,7 +331,7 @@ def test_target_state_navigation_prioritizes_customer_folder_path():
     assert "Belege" not in MAIN_TABS
     assert 'tabs.addTab(self.dashboard_panel, "Heute")' not in source
     assert 'tabs.addTab(self.customer_folder_panel, "Kunden")' not in source
-    assert 'self.work_workspace = QStackedWidget()' in source
+    assert 'self.work_workspace = AdaptiveStack()' in source
     assert 'self.pages.addWidget(self._scrollable_tab(self.work_start_panel))' in source
     assert 'self.work_workspace.addWidget(self.customer_folder_panel)' in source
     assert '"Kunde & Bestellung"' not in source

@@ -1,0 +1,382 @@
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..config import AppConfig
+from ..services import data_admin_service
+from .date_input import to_display_date
+from .layouts import ContentSurface, PageHeader, WorkspaceCard, set_button_role
+
+
+ORDER_COLUMNS = ("Bestellnummer", "Kunde", "Bestelldatum", "Lieferdatum", "Status", "Positionen", "Belege")
+DOCUMENT_COLUMNS = ("Art", "Belegnummer", "Kunde", "Lieferdatum", "Offene Posten")
+RESET_CONFIRM_WORD = "LÖSCHEN"
+
+
+class DataAdminPanel(QWidget):
+    """Verwaltungsbereich zum Loeschen von Bestellungen/Belegen und Zuruecksetzen der Datenbank."""
+
+    def __init__(self, session_factory=None, config: AppConfig | None = None) -> None:
+        super().__init__()
+        self.session_factory = session_factory
+        self.config = config
+        self.order_ids_by_row: dict[int, int] = {}
+        self.document_ids_by_row: dict[int, int] = {}
+
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        surface = ContentSurface()
+        root_layout.addWidget(surface)
+        layout = surface.layout
+
+        layout.addWidget(
+            PageHeader(
+                "Datenbank & Zurücksetzen",
+                "Bestellungen, Rechnungen und Lieferscheine direkt aus der Datenbank löschen "
+                "oder die Datenbank vollständig zurücksetzen. Diese Aktionen können nicht "
+                "rückgängig gemacht werden.",
+            )
+        )
+
+        layout.addWidget(self._info_card())
+
+        refresh_button = QPushButton("Aktualisieren")
+        refresh_button.setObjectName("refreshDataAdminButton")
+        set_button_role(refresh_button, "secondary")
+        refresh_button.clicked.connect(self.refresh)
+
+        orders_card = WorkspaceCard(
+            "Bestellungen",
+            "Bestellung markieren und löschen. Zugehörige Rechnungen/Lieferscheine und offene "
+            "Posten werden mitgelöscht.",
+        )
+        self.order_table = self._table(ORDER_COLUMNS)
+        orders_card.layout.addWidget(self.order_table)
+        self.delete_order_button = self._danger_button("Ausgewählte Bestellung löschen")
+        self.delete_order_button.clicked.connect(self.delete_selected_order)
+        order_actions = QHBoxLayout()
+        order_actions.addWidget(self.delete_order_button)
+        order_actions.addStretch()
+        orders_card.layout.addLayout(order_actions)
+        layout.addWidget(orders_card)
+
+        documents_card = WorkspaceCard(
+            "Rechnungen & Lieferscheine",
+            "Einzelnen Beleg markieren und aus der Datenbank löschen. Die Excel-/PDF-Datei im "
+            "Kundenordner bleibt erhalten.",
+        )
+        self.document_table = self._table(DOCUMENT_COLUMNS)
+        documents_card.layout.addWidget(self.document_table)
+        self.delete_document_button = self._danger_button("Ausgewählten Beleg löschen")
+        self.delete_document_button.clicked.connect(self.delete_selected_document)
+        document_actions = QHBoxLayout()
+        document_actions.addWidget(self.delete_document_button)
+        document_actions.addStretch()
+        documents_card.layout.addLayout(document_actions)
+        layout.addWidget(documents_card)
+
+        danger_card = WorkspaceCard(
+            "Datenbank zurücksetzen",
+            "Alles auf einmal löschen. Zur Sicherheit muss der Vorgang doppelt bestätigt werden.",
+            tone="danger",
+        )
+        self.reset_transactions_button = self._danger_button(
+            "Bestell- und Belegdaten löschen"
+        )
+        self.reset_transactions_button.clicked.connect(self.reset_transactional_data)
+        self.reset_all_button = self._danger_button("Komplette Datenbank zurücksetzen")
+        self.reset_all_button.clicked.connect(self.reset_all_data)
+        danger_card.layout.addWidget(
+            self._hint(
+                "„Bestell- und Belegdaten löschen“ entfernt alle Bestellungen, Rechnungen, "
+                "Lieferscheine und offenen Posten. Kunden und Artikel bleiben erhalten."
+            )
+        )
+        danger_card.layout.addWidget(self.reset_transactions_button)
+        danger_card.layout.addWidget(
+            self._hint(
+                "„Komplette Datenbank zurücksetzen“ löscht zusätzlich alle Kunden, Artikel "
+                "und Prüfpunkte. Danach ist die Datenbank leer wie bei einer neuen Installation."
+            )
+        )
+        danger_card.layout.addWidget(self.reset_all_button)
+        layout.addWidget(danger_card)
+
+        refresh_row = QHBoxLayout()
+        refresh_row.addWidget(refresh_button)
+        refresh_row.addStretch()
+        layout.addLayout(refresh_row)
+
+        self.status_label = QLabel("Noch keine Daten geladen.")
+        self.status_label.setObjectName("muted")
+        layout.addWidget(self.status_label)
+        layout.addStretch()
+
+        self.order_table.itemSelectionChanged.connect(self._update_buttons)
+        self.document_table.itemSelectionChanged.connect(self._update_buttons)
+        self._update_buttons()
+
+    # -- Aufbau ------------------------------------------------------------
+    def _info_card(self) -> WorkspaceCard:
+        card = WorkspaceCard(
+            "Diese Datenbank wird bearbeitet",
+            "Das Programm arbeitet mit einer lokalen SQLite-Datei. Alle Bestellungen, Belege "
+            "und Stammdaten liegen dort in Tabellen.",
+        )
+        db_path = str(self.config.database_path) if self.config is not None else "unbekannt"
+        path_label = QLabel(f"Speicherort: {db_path}")
+        path_label.setObjectName("sectionSubtitle")
+        path_label.setWordWrap(True)
+        path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        card.layout.addWidget(path_label)
+        tables_label = QLabel(
+            "Tabellen: customers, products, orders, order_lines, order_deposit_returns, "
+            "documents, document_lines, open_items, customer_assortment_items, "
+            "product_aliases, onboarding_issues."
+        )
+        tables_label.setObjectName("sectionSubtitle")
+        tables_label.setWordWrap(True)
+        card.layout.addWidget(tables_label)
+        return card
+
+    def _table(self, columns: tuple[str, ...]) -> QTableWidget:
+        table = QTableWidget(0, len(columns))
+        table.setHorizontalHeaderLabels(columns)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        table.setMinimumHeight(180)
+        header = table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        header.setMinimumSectionSize(90)
+        return table
+
+    def _danger_button(self, text: str) -> QPushButton:
+        button = QPushButton(text)
+        set_button_role(button, "danger")
+        return button
+
+    def _hint(self, text: str) -> QLabel:
+        label = QLabel(text)
+        label.setObjectName("sectionSubtitle")
+        label.setWordWrap(True)
+        return label
+
+    # -- Laden -------------------------------------------------------------
+    def ensure_loaded(self) -> None:
+        self.refresh()
+
+    def refresh(self) -> None:
+        if self.session_factory is None:
+            self.status_label.setText("Keine Datenbankverbindung vorhanden.")
+            return
+        session = self.session_factory()
+        try:
+            orders = data_admin_service.list_orders_overview(session)
+            documents = data_admin_service.list_documents_overview(session)
+        finally:
+            session.close()
+        self._fill_orders(orders)
+        self._fill_documents(documents)
+        self._update_buttons()
+        self.status_label.setText(
+            f"{len(orders)} Bestellungen und {len(documents)} Belege in der Datenbank."
+        )
+
+    def _fill_orders(self, orders: list) -> None:
+        self.order_ids_by_row.clear()
+        self.order_table.setRowCount(len(orders))
+        for row, order in enumerate(orders):
+            self.order_ids_by_row[row] = order.id
+            values = (
+                order.order_number,
+                order.customer_name,
+                to_display_date(order.order_date),
+                to_display_date(order.delivery_date),
+                order.status,
+                str(order.line_count),
+                str(order.document_count),
+            )
+            self._set_row(self.order_table, row, values)
+
+    def _fill_documents(self, documents: list) -> None:
+        self.document_ids_by_row.clear()
+        self.document_table.setRowCount(len(documents))
+        for row, document in enumerate(documents):
+            self.document_ids_by_row[row] = document.id
+            values = (
+                document.document_type,
+                document.document_number,
+                document.customer_name,
+                to_display_date(document.delivery_date) if document.delivery_date else "",
+                str(document.open_item_count),
+            )
+            self._set_row(self.document_table, row, values)
+
+    def _set_row(self, table: QTableWidget, row: int, values: tuple[str, ...]) -> None:
+        for column, value in enumerate(values):
+            item = QTableWidgetItem(value)
+            item.setToolTip(value)
+            table.setItem(row, column, item)
+
+    def _update_buttons(self) -> None:
+        self.delete_order_button.setEnabled(self._selected_id(self.order_table, self.order_ids_by_row) is not None)
+        self.delete_document_button.setEnabled(
+            self._selected_id(self.document_table, self.document_ids_by_row) is not None
+        )
+
+    def _selected_id(self, table: QTableWidget, row_map: dict[int, int]) -> int | None:
+        row = table.currentRow()
+        if row < 0 or not table.selectedItems():
+            return None
+        return row_map.get(row)
+
+    def _row_text(self, table: QTableWidget, row: int, column: int) -> str:
+        item = table.item(row, column)
+        return item.text() if item is not None else ""
+
+    # -- Loeschen ----------------------------------------------------------
+    def delete_selected_order(self) -> None:
+        order_id = self._selected_id(self.order_table, self.order_ids_by_row)
+        if order_id is None:
+            return
+        row = self.order_table.currentRow()
+        order_number = self._row_text(self.order_table, row, 0)
+        customer = self._row_text(self.order_table, row, 1)
+        document_count = self._row_text(self.order_table, row, 6)
+        message = (
+            f"Bestellung {order_number} ({customer}) endgültig aus der Datenbank löschen?\n\n"
+            f"Zugehörige Belege ({document_count}) und offene Posten werden ebenfalls gelöscht.\n"
+            "Bereits erzeugte Excel-/PDF-Dateien im Kundenordner bleiben erhalten.\n\n"
+            "Diese Aktion kann nicht rückgängig gemacht werden."
+        )
+        if not self._confirm("Bestellung löschen", message):
+            return
+        self._run_delete(
+            lambda session: data_admin_service.delete_order(session, order_id),
+            f"Bestellung {order_number} gelöscht.",
+        )
+
+    def delete_selected_document(self) -> None:
+        document_id = self._selected_id(self.document_table, self.document_ids_by_row)
+        if document_id is None:
+            return
+        row = self.document_table.currentRow()
+        document_type = self._row_text(self.document_table, row, 0)
+        document_number = self._row_text(self.document_table, row, 1)
+        customer = self._row_text(self.document_table, row, 2)
+        message = (
+            f"{document_type} {document_number} ({customer}) endgültig aus der Datenbank löschen?\n\n"
+            "Zugehörige offene Posten werden ebenfalls gelöscht.\n"
+            "Die Excel-/PDF-Datei im Kundenordner bleibt erhalten.\n\n"
+            "Diese Aktion kann nicht rückgängig gemacht werden."
+        )
+        if not self._confirm("Beleg löschen", message):
+            return
+        self._run_delete(
+            lambda session: data_admin_service.delete_document(session, document_id),
+            f"{document_type} {document_number} gelöscht.",
+        )
+
+    def reset_transactional_data(self) -> None:
+        message = (
+            "Wirklich ALLE Bestellungen, Rechnungen, Lieferscheine und offenen Posten löschen?\n\n"
+            "Kunden und Artikel bleiben erhalten. Bereits erzeugte Dateien im Kundenordner "
+            "bleiben erhalten.\n\nDiese Aktion kann nicht rückgängig gemacht werden."
+        )
+        if not self._confirm("Bestell- und Belegdaten löschen", message):
+            return
+        if not self._confirm_reset_word():
+            return
+        self._run_delete(
+            data_admin_service.reset_transactional_data,
+            "Alle Bestell- und Belegdaten wurden gelöscht.",
+            summary=True,
+        )
+
+    def reset_all_data(self) -> None:
+        message = (
+            "Wirklich die KOMPLETTE Datenbank zurücksetzen?\n\n"
+            "Alle Bestellungen, Belege, offenen Posten, Kunden, Artikel und Prüfpunkte werden "
+            "gelöscht. Danach ist die Datenbank leer wie bei einer neuen Installation.\n\n"
+            "Bereits erzeugte Dateien in den Kundenordnern bleiben erhalten.\n\n"
+            "Diese Aktion kann nicht rückgängig gemacht werden."
+        )
+        if not self._confirm("Komplette Datenbank zurücksetzen", message):
+            return
+        if not self._confirm_reset_word():
+            return
+        self._run_delete(
+            data_admin_service.reset_all_data,
+            "Die komplette Datenbank wurde zurückgesetzt.",
+            summary=True,
+        )
+
+    def _run_delete(self, action, success_message: str, summary: bool = False) -> None:
+        if self.session_factory is None:
+            self.status_label.setText("Keine Datenbankverbindung vorhanden.")
+            return
+        session = self.session_factory()
+        try:
+            result = action(session)
+        except Exception as error:  # noqa: BLE001 - Anwender bekommt verstaendlichen Dialog
+            session.rollback()
+            QMessageBox.critical(
+                self,
+                "Löschen fehlgeschlagen",
+                f"Der Vorgang konnte nicht abgeschlossen werden.\n\nGrund: {error}\n\n"
+                "Es wurden keine Daten verändert.",
+            )
+            self.status_label.setText(f"Löschen fehlgeschlagen: {error}")
+            return
+        finally:
+            session.close()
+        self.refresh()
+        if summary and hasattr(result, "orders"):
+            success_message = (
+                f"{success_message}\n\n"
+                f"Bestellungen: {result.orders}, Belege: {result.documents}, "
+                f"offene Posten: {result.open_items}, Kunden: {result.customers}, "
+                f"Artikel: {result.products}."
+            )
+        self.status_label.setText(success_message.splitlines()[0])
+        QMessageBox.information(self, "Erledigt", success_message)
+
+    # -- Bestaetigung ------------------------------------------------------
+    def _confirm(self, title: str, message: str) -> bool:
+        answer = QMessageBox.question(
+            self,
+            title,
+            message,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _confirm_reset_word(self) -> bool:
+        text, ok = QInputDialog.getText(
+            self,
+            "Löschen bestätigen",
+            f"Zur Sicherheit bitte {RESET_CONFIRM_WORD} eingeben, um das Löschen zu bestätigen:",
+        )
+        if not ok:
+            return False
+        if text.strip().upper() != RESET_CONFIRM_WORD:
+            QMessageBox.information(
+                self,
+                "Abgebrochen",
+                "Es wurde nichts gelöscht, weil die Bestätigung nicht übereinstimmt.",
+            )
+            return False
+        return True

@@ -15,10 +15,11 @@ from PySide6.QtWidgets import (
 
 from .checklist_panel import ChecklistPanel
 from .customer_folder_panel import CustomerFolderPanel
+from .data_admin_panel import DataAdminPanel
 from .customer_panel import CustomerPanel
 from .document_archive_panel import DocumentArchivePanel
 from .document_workflow_panel import DeliveryNotePanel, InvoicePanel, ReturnInvoicePanel
-from .layouts import SidebarNavigation, set_button_role
+from .layouts import AdaptiveStack, SidebarNavigation, set_button_role
 from .management_home_panel import ManagementHomePanel
 from .order_panel import OrderPanel
 from .product_panel import ProductPanel
@@ -41,9 +42,10 @@ CLAIM_PATH = BRAND_DIR / "wir-bringens-einfach-schwarz.png"
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, session_factory=None) -> None:
+    def __init__(self, session_factory=None, config=None) -> None:
         super().__init__()
         self.session_factory = session_factory
+        self.config = config
         self.setWindowTitle("Getränke Winklmeier")
         self.resize(*MAIN_WINDOW_INITIAL_SIZE)
         self.setMinimumSize(*MAIN_WINDOW_MINIMUM_SIZE)
@@ -66,6 +68,7 @@ class MainWindow(QMainWindow):
         self.document_archive_panel = DocumentArchivePanel(session_factory=session_factory)
         self.settings_panel = SettingsPanel(session_factory=session_factory)
         self.checklist_panel = ChecklistPanel(session_factory=session_factory)
+        self.data_admin_panel = DataAdminPanel(session_factory=session_factory, config=config)
         self.management_home_panel = ManagementHomePanel()
         self.work_workspace = self._work_workspace()
         self.management_workspace = self._management_workspace()
@@ -157,6 +160,7 @@ class MainWindow(QMainWindow):
             "Prüfpunkte": self.checklist_panel,
             "Import": self.settings_panel,
             "Belegarchiv": self.document_archive_panel,
+            "Datenbank": self.data_admin_panel,
         }
         panel = panels.get(section)
         if panel is None:
@@ -259,7 +263,7 @@ class MainWindow(QMainWindow):
         return scroll_area
 
     def _work_workspace(self) -> QStackedWidget:
-        self.work_workspace = QStackedWidget()
+        self.work_workspace = AdaptiveStack()
         self.work_workspace.setObjectName("workStateStack")
         self.work_workspace.addWidget(self.customer_folder_panel)
         self.work_workspace.addWidget(self.order_panel)
@@ -268,7 +272,7 @@ class MainWindow(QMainWindow):
         return self.work_workspace
 
     def _management_workspace(self) -> QStackedWidget:
-        stack = QStackedWidget()
+        stack = AdaptiveStack()
         stack.setObjectName("managementStateStack")
         stack.addWidget(self.management_home_panel)
         stack.addWidget(self.customer_panel)
@@ -276,6 +280,7 @@ class MainWindow(QMainWindow):
         stack.addWidget(self.checklist_panel)
         stack.addWidget(self.settings_panel)
         stack.addWidget(self.document_archive_panel)
+        stack.addWidget(self.data_admin_panel)
         return stack
 
     def _panel(self, title: str, subtitle: str) -> QWidget:

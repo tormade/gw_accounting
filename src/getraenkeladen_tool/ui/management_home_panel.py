@@ -10,6 +10,7 @@ MANAGEMENT_ROUTES = (
     ("Prüfpunkte", "Prüfpunkte", "Import-Konflikte und Preisabweichungen klären."),
     ("Import", "Excel-Import", "Stammdaten aus Excel prüfen und übernehmen."),
     ("Belegarchiv", "Belegarchiv", "Erstellte Rechnungen und Lieferscheine finden."),
+    ("Datenbank", "Datenbank & Zurücksetzen", "Bestellungen/Belege löschen oder alles zurücksetzen."),
 )
 
 
@@ -41,7 +42,10 @@ class ManagementHomePanel(QWidget):
         layout.addStretch()
 
     def _route_button(self, route_id: str, title: str, subtitle: str) -> QPushButton:
-        button = QPushButton(f"{title}\n{subtitle}")
+        # QPushButton deutet "&" als Tastenkuerzel; fuer sichtbare Titel wie
+        # "Datenbank & Zuruecksetzen" muss das Zeichen verdoppelt werden.
+        label = f"{title}\n{subtitle}".replace("&", "&&")
+        button = QPushButton(label)
         button.setObjectName("managementRouteButton")
         set_button_role(button, "secondary")
         button.setProperty("routeId", route_id)

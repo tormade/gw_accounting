@@ -67,13 +67,13 @@ def create_app() -> QApplication:
 def create_main_window() -> MainWindow:
     create_app()
     runtime = create_runtime()
-    return MainWindow(session_factory=runtime.session_factory)
+    return MainWindow(session_factory=runtime.session_factory, config=runtime.config)
 
 
 def main() -> int:
     app = create_app()
     runtime = create_runtime()
-    window = MainWindow(session_factory=runtime.session_factory)
+    window = MainWindow(session_factory=runtime.session_factory, config=runtime.config)
     window.show()
     QTimer.singleShot(0, window.raise_)
     QTimer.singleShot(0, window.activateWindow)
