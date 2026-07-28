@@ -180,9 +180,14 @@ def onboard_customer_from_sources(
         source_file=folder_snapshot.source_file,
         source_row=list_snapshot.source_row,
     )
-    customer = session.scalar(select(Customer).where(Customer.name == list_snapshot.name))
+    customer, identity_issue = _find_existing_customer(session, list_snapshot)
     if customer is None:
         customer = create_customer(session, payload)
+    elif identity_issue is not None:
+        # Nur ueber Mail/Telefon erkannt: Der vorhandene Name bleibt stehen, bis
+        # die Zuordnung in der Pruefliste bestaetigt wurde.
+        issues.append(identity_issue)
+        customer = update_customer(session, customer.id, payload.model_copy(update={"name": customer.name}))
     else:
         customer = update_customer(session, customer.id, payload)
 
@@ -284,6 +289,79 @@ def _sync_customer_assortment(
                     )
                 )
     return issues
+
+
+def _find_existing_customer(
+    session: Session,
+    list_snapshot: CustomerListSnapshot,
+) -> tuple[Customer | None, OnboardingIssue | None]:
+    """Sucht den bereits vorhandenen Kunden zu einem Listeneintrag.
+
+    Ein rein exakter Namensvergleich legt bei abweichender Schreibweise einen
+    zweiten Kunden an. Damit zerfallen Sortiment und Historie auf zwei Datensaetze.
+    Deshalb wird zusaetzlich normalisiert verglichen und, wenn auch das nicht
+    greift, ueber eindeutige Kennzeichen wie E-Mail oder Telefon gesucht.
+
+    Ein Treffer allein ueber Mail/Telefon wird nicht still uebernommen: Er kommt
+    als Pruefpunkt zurueck, damit ein Mensch die Zuordnung bestaetigt.
+    """
+    exact_match = session.scalar(select(Customer).where(Customer.name == list_snapshot.name))
+    if exact_match is not None:
+        return exact_match, None
+
+    candidates = list(session.scalars(select(Customer)))
+    normalized_name = _normalize_compare(list_snapshot.name)
+    for candidate in candidates:
+        if _normalize_compare(candidate.name) == normalized_name:
+            return candidate, None
+
+    for candidate in candidates:
+        matched_field = _identity_match(candidate, list_snapshot)
+        if matched_field is None:
+            continue
+        issue = OnboardingIssue(
+            customer_name=list_snapshot.name,
+            source_file=list_snapshot.source_file,
+            issue_type="customer_match",
+            field_name="name",
+            list_value=list_snapshot.name,
+            folder_value=candidate.name,
+            message=(
+                f"Der Kunde wurde ueber {matched_field} erkannt, obwohl der Name abweicht. "
+                "Bitte pruefen, ob es derselbe Kunde ist."
+            ),
+            status="offen",
+            created_at=datetime.now().isoformat(timespec="seconds"),
+        )
+        return candidate, issue
+
+    return None, None
+
+
+def _identity_match(candidate: Customer, list_snapshot: CustomerListSnapshot) -> str | None:
+    """Nennt das eindeutige Kennzeichen, ueber das ein Kunde wiedererkannt wurde."""
+    candidate_emails = {
+        _normalize_compare(value)
+        for value in (candidate.contact_email, candidate.invoice_email)
+        if value
+    }
+    snapshot_emails = {
+        _normalize_compare(value)
+        for value in (list_snapshot.contact_email, list_snapshot.invoice_email)
+        if value
+    }
+    if candidate_emails & snapshot_emails:
+        return "die E-Mail-Adresse"
+
+    candidate_phone = _phone_digits(candidate.phone)
+    snapshot_phone = _phone_digits(list_snapshot.phone)
+    if candidate_phone and candidate_phone == snapshot_phone:
+        return "die Telefonnummer"
+    return None
+
+
+def _phone_digits(value: str | None) -> str:
+    return re.sub(r"\D+", "", value or "")
 
 
 def _prices_differ(product: Product, line: OnboardingLine) -> bool:

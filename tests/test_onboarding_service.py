@@ -265,3 +265,97 @@ def test_metzgerei_karl_delivery_fee_stays_zero():
     snapshot = analyze_customer_workbook(INPUT_DIR / "_ RE 0525 Metzgerei Karl .xlsx")
 
     assert snapshot.delivery_fee_cents == 0
+
+
+def _customer_list_snapshot(**overrides):
+    from getraenkeladen_tool.services.onboarding_service import CustomerListSnapshot
+
+    values = dict(
+        source_file="Lieferkunden Liste.xlsx",
+        source_row=2,
+        name="Metzgerei Karl",
+        address=None,
+        contact_email=None,
+        invoice_email=None,
+        phone=None,
+        next_contact_date=None,
+        rhythm=None,
+        priority=None,
+        delivery_notes=None,
+        opening_hours=None,
+        internal_notes=None,
+    )
+    values.update(overrides)
+    return CustomerListSnapshot(**values)
+
+
+def test_customer_match_ignores_spelling_differences_in_the_name(session):
+    from getraenkeladen_tool.schemas import CustomerCreate
+    from getraenkeladen_tool.services.customer_service import create_customer
+    from getraenkeladen_tool.services.onboarding_service import _find_existing_customer
+
+    existing = create_customer(
+        session,
+        CustomerCreate(name="Metzgerei  Karl", folder_path="Kunden/Metzgerei Karl"),
+    )
+
+    found, issue = _find_existing_customer(session, _customer_list_snapshot(name="Metzgerei Karl"))
+
+    assert found is not None
+    assert found.id == existing.id
+    assert issue is None
+
+
+def test_customer_match_by_email_returns_review_point_instead_of_duplicate(session):
+    from getraenkeladen_tool.schemas import CustomerCreate
+    from getraenkeladen_tool.services.customer_service import create_customer
+    from getraenkeladen_tool.services.onboarding_service import _find_existing_customer
+
+    existing = create_customer(
+        session,
+        CustomerCreate(
+            name="Metzgerei Karl GmbH",
+            folder_path="Kunden/Metzgerei Karl",
+            contact_email="info@metzgerei-karl.de",
+        ),
+    )
+
+    found, issue = _find_existing_customer(
+        session,
+        _customer_list_snapshot(name="Metzgerei Karl", invoice_email="info@metzgerei-karl.de"),
+    )
+
+    assert found is not None and found.id == existing.id
+    assert issue is not None
+    assert issue.issue_type == "customer_match"
+    assert issue.status == "offen"
+    assert "E-Mail" in issue.message
+
+
+def test_customer_match_by_phone_ignores_formatting(session):
+    from getraenkeladen_tool.schemas import CustomerCreate
+    from getraenkeladen_tool.services.customer_service import create_customer
+    from getraenkeladen_tool.services.onboarding_service import _find_existing_customer
+
+    create_customer(
+        session,
+        CustomerCreate(name="Gasthof Sued", folder_path="Kunden/Gasthof Sued", phone="08161 / 123 456"),
+    )
+
+    found, issue = _find_existing_customer(
+        session,
+        _customer_list_snapshot(name="Gasthof Süd", phone="08161123456"),
+    )
+
+    assert found is not None
+    assert issue is not None
+    assert "Telefonnummer" in issue.message
+
+
+def test_unknown_customer_stays_unmatched(session):
+    from getraenkeladen_tool.services.onboarding_service import _find_existing_customer
+
+    found, issue = _find_existing_customer(session, _customer_list_snapshot(name="Neuer Kunde"))
+
+    assert found is None
+    assert issue is None
