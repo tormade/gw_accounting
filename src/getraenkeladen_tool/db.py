@@ -63,6 +63,12 @@ def _add_missing_columns(engine) -> None:
             order_columns = {column["name"] for column in inspector.get_columns("orders")}
             if "number_released" not in order_columns:
                 connection.execute(text("ALTER TABLE orders ADD COLUMN number_released BOOLEAN DEFAULT 0 NOT NULL"))
+        if "order_lines" in table_names:
+            order_line_columns = {column["name"] for column in inspector.get_columns("order_lines")}
+            if "price_is_override" not in order_line_columns:
+                connection.execute(
+                    text("ALTER TABLE order_lines ADD COLUMN price_is_override BOOLEAN DEFAULT 0 NOT NULL")
+                )
         if "open_items" in table_names:
             open_item_columns = {column["name"] for column in inspector.get_columns("open_items")}
             if "document_date" not in open_item_columns:

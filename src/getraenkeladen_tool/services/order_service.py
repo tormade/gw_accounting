@@ -40,6 +40,7 @@ def create_order(session: Session, payload: OrderCreate) -> Order:
                     else product.standard_price_cents
                 ),
                 deposit_cents=line.deposit_cents,
+                price_is_override=line.price_is_override,
             )
         )
     _append_deposit_returns(order, payload.deposit_returns)
@@ -84,6 +85,7 @@ def update_order(session: Session, order_id: int, payload: OrderCreate) -> Order
                     else product.standard_price_cents
                 ),
                 deposit_cents=line.deposit_cents,
+                price_is_override=line.price_is_override,
             )
         )
     _append_deposit_returns(order, payload.deposit_returns)
@@ -95,7 +97,11 @@ def update_order(session: Session, order_id: int, payload: OrderCreate) -> Order
 def get_order(session: Session, order_id: int) -> Order:
     order = session.scalar(
         select(Order)
-        .options(selectinload(Order.lines), selectinload(Order.deposit_returns), selectinload(Order.customer))
+        .options(
+            selectinload(Order.lines).selectinload(OrderLine.product),
+            selectinload(Order.deposit_returns),
+            selectinload(Order.customer),
+        )
         .where(Order.id == order_id)
     )
     if order is None:
@@ -106,7 +112,11 @@ def get_order(session: Session, order_id: int) -> Order:
 def list_active_orders(session: Session, customer_id: int | None = None) -> list[Order]:
     query = (
         select(Order)
-        .options(selectinload(Order.lines), selectinload(Order.deposit_returns), selectinload(Order.customer))
+        .options(
+            selectinload(Order.lines).selectinload(OrderLine.product),
+            selectinload(Order.deposit_returns),
+            selectinload(Order.customer),
+        )
         .where(Order.status != "archiviert")
         .order_by(Order.delivery_date, Order.delivery_slot, Order.order_number)
     )
@@ -118,7 +128,11 @@ def list_active_orders(session: Session, customer_id: int | None = None) -> list
 def latest_order_for_customer(session: Session, customer_id: int) -> Order | None:
     return session.scalar(
         select(Order)
-        .options(selectinload(Order.lines), selectinload(Order.deposit_returns), selectinload(Order.customer))
+        .options(
+            selectinload(Order.lines).selectinload(OrderLine.product),
+            selectinload(Order.deposit_returns),
+            selectinload(Order.customer),
+        )
         .where(Order.customer_id == customer_id)
         .where(Order.status != "archiviert")
         .where(Order.number_released == False)  # noqa: E712
@@ -217,12 +231,31 @@ def create_order_invoice(
     return invoice
 
 
+def resolve_line_unit_price(line: OrderLine) -> int:
+    """Verbindlicher Lieferpreis einer Bestellposition fuer den Beleg.
+
+    Der zentrale Artikelstamm ist die Preisquelle: Wird ein Preis zentral
+    geaendert, gilt beim naechsten Beleg der neue Wert. So koennen veraltete
+    Preise aus alten Kunden-Excel-Dateien nicht mehr auf einer neuen Rechnung
+    landen. Nur eine ausdruecklich als Sonderpreis gekennzeichnete Position
+    behaelt ihren eigenen Preis; fehlt die Artikelverknuepfung, bleibt der
+    gespeicherte Wert die letzte verlaessliche Quelle.
+
+    Das Pfand bleibt bewusst an der Position: Es haengt an der tatsaechlich
+    gelieferten Kiste (feste Stufen), nicht an der Preisliste. Viele Artikel
+    haben zentral gar keinen Pfandwert gepflegt.
+    """
+    if line.price_is_override or line.product is None:
+        return line.unit_price_cents
+    return line.product.standard_price_cents
+
+
 def _document_line_items(order: Order) -> list[DocumentLineItem]:
     return [
         DocumentLineItem(
             name=line.product_name,
             quantity=line.quantity,
-            unit_price_cents=line.unit_price_cents,
+            unit_price_cents=resolve_line_unit_price(line),
             deposit_cents=line.deposit_cents,
         )
         for line in order.lines

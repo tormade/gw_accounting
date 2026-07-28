@@ -15,7 +15,7 @@
 
 1. Der Kern haengt von nichts ab: keine UI-, DB- oder Dateisystem-Imports im Kern.
 2. Persistenz und Ausgabe laufen hinter Schnittstellen und bleiben austauschbar.
-3. Preise werden live beim Erfassen aus dem Artikelstamm gezogen und beim Finalisieren als Snapshot gespeichert.
+3. Preise werden live beim Erfassen aus dem Artikelstamm gezogen und beim Finalisieren als Snapshot gespeichert. Verbindlich fuer den Beleg ist der zentrale Artikelpreis zum Zeitpunkt der Belegerzeugung, nicht der bei der Bestellaufnahme gespeicherte Wert. Nur eine ausdruecklich als Sonderpreis gekennzeichnete Position (`OrderLine.price_is_override`) behaelt ihren eigenen Preis. Das Pfand bleibt an der Position, weil es an der gelieferten Kiste haengt und zentral oft nicht gepflegt ist.
 4. Vorlagen und Einstellungen sind Konfiguration, kein Code.
 5. Daten bleiben offen exportierbar: SQLite, Excel, PDF und CSV.
 6. Tests sind vor Commit gruen; Golden-Files sind der wichtigste Korrektheitsanker.

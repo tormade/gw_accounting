@@ -33,6 +33,7 @@ from ..services.order_service import (
     get_order,
     latest_order_for_customer,
     list_active_orders,
+    resolve_line_unit_price,
     update_order,
 )
 from ..services.product_service import list_active_products
@@ -78,6 +79,9 @@ ORDER_BUTTON_ROLES = {
 }
 
 ORDER_LINE_COLUMNS = ("Produkt", "Menge", "Preis EUR", "Pfand EUR", "Summe EUR")
+# Merkt je Bestellzeile, ob der Preis ein bewusster Sonderpreis ist. Ohne dieses
+# Kennzeichen gilt beim Beleg der aktuelle zentrale Artikelpreis.
+PRICE_OVERRIDE_ROLE = Qt.ItemDataRole.UserRole + 1
 ASSORTMENT_COLUMNS = ("Artikel", "Letzte Menge", "Preis aktuell", "Preis Excel", "Hinweis")
 DEPOSIT_RETURN_COLUMNS = ("Pfandart", "Menge", "Pfand EUR", "Gutschrift EUR")
 ORDER_COLUMNS = ("Bestellung", "Kunde", "Lieferdatum", "Zeitfenster", "Status")
@@ -119,6 +123,7 @@ class PreviousOrderSuggestionRow:
     price_decision: str = "letzte_bestellung"
     price_differs_from_central: bool = False
     needs_review: bool = False
+    price_is_override: bool = False
 
 
 class OrderPanel(QWidget):
@@ -404,6 +409,7 @@ class OrderPanel(QWidget):
         self.remove_deposit_return_button.clicked.connect(self.remove_selected_deposit_return)
         self.save_order_button.clicked.connect(self.save_order)
         self.order_lines_table.itemChanged.connect(self.update_order_total)
+        self.order_lines_table.itemChanged.connect(self._mark_price_override_on_edit)
         self.deposit_returns_table.itemChanged.connect(self.update_order_total)
         self.deposit_return_select.currentIndexChanged.connect(self.apply_selected_deposit_return)
         self.customer_select.selection_changed.connect(self.apply_selected_customer)
@@ -701,6 +707,7 @@ class OrderPanel(QWidget):
                 row.current_price_cents,
                 row.current_deposit_cents,
                 row.product_id,
+                price_is_override=self._row_uses_special_price(row),
             )
             added_count += 1
         self.update_order_total()
@@ -713,6 +720,17 @@ class OrderPanel(QWidget):
             self.status_label.setText(message)
         else:
             self.prefill_order_lines_from_latest_order()
+
+    def _row_uses_special_price(self, row) -> bool:
+        """Erkennt eine bewusst abweichende Preisvereinbarung in einer Vorschlagszeile.
+
+        Zwei Quellen gelten als dokumentierte Ausnahme: eine fruehere Bestellposition,
+        die bereits als Sonderpreis gespeichert war, und eine Prueflisten-Entscheidung
+        zugunsten des Excel-Preises.
+        """
+        if getattr(row, "price_is_override", False):
+            return True
+        return getattr(row, "price_decision", "") == "excel_preis"
 
     def prefill_order_lines_from_latest_order(self) -> None:
         customer_id = self.customer_select.current_value()
@@ -727,12 +745,15 @@ class OrderPanel(QWidget):
                 return
             self.show_previous_order_suggestions(latest_order.lines)
             for line in latest_order.lines:
+                # Nicht den alten Preis uebernehmen: Sonst wandern veraltete
+                # Preise aus frueheren Bestellungen in die neue Rechnung.
                 self._append_order_line_to_table(
                     line.product_name,
                     line.quantity,
-                    line.unit_price_cents,
+                    resolve_line_unit_price(line),
                     line.deposit_cents,
                     line.product_id,
+                    price_is_override=line.price_is_override,
                 )
         finally:
             session.close()
@@ -750,8 +771,10 @@ class OrderPanel(QWidget):
                 last_quantity=line.quantity,
                 excel_price_cents=line.unit_price_cents,
                 excel_deposit_cents=line.deposit_cents,
-                current_price_cents=line.unit_price_cents,
+                current_price_cents=resolve_line_unit_price(line),
                 current_deposit_cents=line.deposit_cents,
+                price_differs_from_central=resolve_line_unit_price(line) != line.unit_price_cents,
+                price_is_override=line.price_is_override,
             )
             for line in lines
         ]
@@ -767,6 +790,7 @@ class OrderPanel(QWidget):
             return
         unit_price_cents = row.current_price_cents
         deposit_cents = row.current_deposit_cents
+        price_is_override = False
         if row.price_differs_from_central and row.price_decision == "offen":
             use_central_price = self.confirm_price_mismatch(
                 row.product_name or row.source_product_name,
@@ -778,12 +802,14 @@ class OrderPanel(QWidget):
             if not use_central_price:
                 unit_price_cents = row.excel_price_cents
                 deposit_cents = row.excel_deposit_cents
+                price_is_override = True
         self._append_order_line_to_table(
             row.product_name or row.source_product_name,
             row.last_quantity if row.last_quantity > 0 else self.quantity.value(),
             unit_price_cents,
             deposit_cents,
             row.product_id,
+            price_is_override=price_is_override,
         )
         self.status_label.setText("Position aus Kundensortiment übernommen.")
 
@@ -805,6 +831,7 @@ class OrderPanel(QWidget):
             return
         unit_price_cents = self._parse_euro_cents(self.unit_price_eur.text().strip())
         deposit_cents = self._parse_euro_cents(self.deposit_eur.text().strip() or "0")
+        price_is_override = False
         if unit_price_cents != product.standard_price_cents or deposit_cents != product.default_deposit_cents:
             use_central_price = self.confirm_price_mismatch(
                 product.name,
@@ -818,12 +845,15 @@ class OrderPanel(QWidget):
                 deposit_cents = product.default_deposit_cents
                 self.unit_price_eur.setText(f"{unit_price_cents / 100:.2f}".replace(".", ","))
                 self.deposit_eur.setText(f"{deposit_cents / 100:.2f}".replace(".", ","))
+            else:
+                price_is_override = unit_price_cents != product.standard_price_cents
         self._append_order_line_to_table(
             product.name,
             self.quantity.value(),
             unit_price_cents,
             deposit_cents,
             product.id,
+            price_is_override=price_is_override,
         )
         self.product_select.clear_selection("Nächsten Artikel aus der Liste anklicken.")
         self.quantity.setValue(0)
@@ -1037,12 +1067,14 @@ class OrderPanel(QWidget):
         self.order_lines_table.setRowCount(0)
         self.deposit_returns_table.setRowCount(0)
         for line in order.lines:
+            # Zeigt den Preis, der beim Beleg tatsaechlich gilt.
             self._append_order_line_to_table(
                 line.product_name,
                 line.quantity,
-                line.unit_price_cents,
+                resolve_line_unit_price(line),
                 line.deposit_cents,
                 line.product_id,
+                price_is_override=line.price_is_override,
             )
         for deposit_return in order.deposit_returns:
             self._append_deposit_return_to_table(
@@ -1214,6 +1246,7 @@ class OrderPanel(QWidget):
                     quantity=int(quantity_item.text()) if quantity_item is not None else 1,
                     unit_price_cents=self._parse_euro_cents(price_item.text() if price_item is not None else "0"),
                     deposit_cents=self._parse_euro_cents(deposit_item.text() if deposit_item is not None else "0"),
+                    price_is_override=self._row_price_is_override(row),
                 )
             )
         return order_lines
@@ -1242,6 +1275,7 @@ class OrderPanel(QWidget):
         unit_price_cents: int,
         deposit_cents: int,
         product_id: int | None = None,
+        price_is_override: bool = False,
     ) -> None:
         line_total_cents = (unit_price_cents + deposit_cents) * quantity
         row = self.order_lines_table.rowCount()
@@ -1258,11 +1292,56 @@ class OrderPanel(QWidget):
             item = QTableWidgetItem(value)
             if column == 0:
                 item.setData(Qt.ItemDataRole.UserRole, product_id)
+                item.setData(PRICE_OVERRIDE_ROLE, price_is_override)
             if column == 4:
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.order_lines_table.setItem(row, column, item)
         self.order_lines_table.blockSignals(False)
+        self._show_price_source(row, price_is_override)
         self.update_order_total()
+
+    def _row_price_is_override(self, row: int) -> bool:
+        item = self.order_lines_table.item(row, 0)
+        return bool(item is not None and item.data(PRICE_OVERRIDE_ROLE))
+
+    def _show_price_source(self, row: int, price_is_override: bool) -> None:
+        """Macht sichtbar, ob eine Zeile den zentralen Preis oder einen Sonderpreis nutzt.
+
+        Tooltip und Schriftschnitt sind selbst Item-Aenderungen. Ohne blockierte
+        Signale wuerde diese Anzeige die Sonderpreis-Erkennung erneut ausloesen.
+        """
+        price_item = self.order_lines_table.item(row, 2)
+        if price_item is None:
+            return
+        self.order_lines_table.blockSignals(True)
+        try:
+            if price_is_override:
+                price_item.setToolTip("Sonderpreis: Dieser Preis bleibt auch bei zentraler Preisänderung stehen.")
+                font = price_item.font()
+                font.setBold(True)
+                price_item.setFont(font)
+            else:
+                price_item.setToolTip("Zentraler Artikelpreis. Beim Beleg gilt der dann aktuelle Preis.")
+        finally:
+            self.order_lines_table.blockSignals(False)
+
+    def _mark_price_override_on_edit(self, item: QTableWidgetItem) -> None:
+        """Ein von Hand geänderter Preis ist eine bewusste Ausnahme und bleibt stehen."""
+        if item.column() != 2:
+            return
+        row = item.row()
+        if self._row_price_is_override(row):
+            return
+        product_item = self.order_lines_table.item(row, 0)
+        if product_item is None:
+            return
+        self.order_lines_table.blockSignals(True)
+        product_item.setData(PRICE_OVERRIDE_ROLE, True)
+        self.order_lines_table.blockSignals(False)
+        self._show_price_source(row, True)
+        self.status_label.setText(
+            "Preis von Hand geändert. Diese Position gilt als Sonderpreis und behält den Wert."
+        )
 
     def _append_deposit_return_to_table(
         self,

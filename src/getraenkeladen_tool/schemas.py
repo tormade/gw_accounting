@@ -61,6 +61,8 @@ class OrderLineCreate(BaseModel):
     quantity: int = Field(ge=0)
     unit_price_cents: int | None = Field(default=None, ge=0)
     deposit_cents: int = Field(default=0, ge=0)
+    # Nur mit diesem Kennzeichen gilt ein abweichender Preis auch auf dem Beleg.
+    price_is_override: bool = False
 
 
 class OrderCreate(BaseModel):

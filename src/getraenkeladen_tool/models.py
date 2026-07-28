@@ -198,6 +198,9 @@ class OrderLine(Base):
     quantity: Mapped[int] = mapped_column(Integer())
     unit_price_cents: Mapped[int] = mapped_column(Integer())
     deposit_cents: Mapped[int] = mapped_column(Integer(), default=0)
+    # Sonderpreis: Nur wenn gesetzt, gilt der hier gespeicherte Preis auch auf dem
+    # Beleg. Sonst zieht die Belegerzeugung den aktuellen zentralen Artikelpreis.
+    price_is_override: Mapped[bool] = mapped_column(Boolean(), default=False)
 
     product: Mapped[Product | None] = relationship()
 
