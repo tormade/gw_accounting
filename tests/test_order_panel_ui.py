@@ -27,7 +27,7 @@ def test_order_panel_can_start_new_order_for_preselected_customer():
     assert "Zurück zur Übersicht" in source
     assert "def open_new_order_for_customer" in source
     assert "self.customer_select.select_value(customer_id)" in source
-    assert "Neue Bestellung aus Kunden" in source
+    assert "Neue Bestellung für diesen Kunden" in source
 
 
 def test_order_panel_prefills_lines_from_customer_assortment_when_started_from_customer_folder(session):

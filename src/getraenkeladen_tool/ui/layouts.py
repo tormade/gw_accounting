@@ -1,7 +1,8 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from collections.abc import Iterable
 
 from PySide6.QtWidgets import (
+    QApplication,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -9,6 +10,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QPushButton,
     QSplitter,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -16,6 +18,18 @@ from PySide6.QtWidgets import (
 
 DEFAULT_ACTION_BUTTON_WIDTH = 190
 BUTTON_ROLES = frozenset({"primary", "secondary", "danger", "quiet"})
+
+
+def _fix_label_height(label: QLabel) -> None:
+    """Verhindert, dass Ueberschriften-Labels vertikalen Leerraum aufsaugen.
+
+    QLabels haben standardmaessig eine dehnbare Hoehe. Wird eine Karte hoeher als
+    ihr sizeHint, verteilt Qt den Leerraum sonst sichtbar zwischen Kicker, Titel
+    und Untertitel.
+    """
+    policy = label.sizePolicy()
+    policy.setVerticalPolicy(policy.Policy.Fixed)
+    label.setSizePolicy(policy)
 
 
 class PageHeader(QWidget):
@@ -135,6 +149,56 @@ class ActionCard(QWidget):
         layout.addWidget(self.button)
 
 
+class AdaptiveStack(QStackedWidget):
+    """Stapel, der nur die aktuell sichtbare Seite für die Größenberechnung nutzt.
+
+    Der Standard-``QStackedWidget`` meldet als sizeHint/minimumSizeHint das Maximum
+    aller (auch unsichtbarer) Seiten. In einem Scrollbereich erzwingt das für jede
+    Seite die Breite und Höhe der größten Seite: kleine Seiten scrollen ins Leere
+    und breite Seiten schneiden schmale ab. Dieser Stapel misst nur die aktive Seite.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.currentChanged.connect(self._relayout_for_current_page)
+
+    def _relayout_for_current_page(self, _index: int) -> None:
+        self.updateGeometry()
+        current = self.currentWidget()
+        if current is not None:
+            current.updateGeometry()
+        # Ein umgebender QScrollArea passt die Widget-Groesse nur bei einem
+        # LayoutRequest an. Ohne eigenes Layout im Stapel muss das Event explizit
+        # gesendet werden, sonst behaelt die Seite die Groesse der Vorgaengerseite.
+        QApplication.postEvent(self, QEvent(QEvent.Type.LayoutRequest))
+
+    def sizeHint(self):  # noqa: N802 - Qt-API
+        current = self.currentWidget()
+        if current is not None:
+            return current.sizeHint()
+        return super().sizeHint()
+
+    def minimumSizeHint(self):  # noqa: N802 - Qt-API
+        current = self.currentWidget()
+        if current is not None:
+            return current.minimumSizeHint()
+        return super().minimumSizeHint()
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802 - Qt-API
+        current = self.currentWidget()
+        if current is not None:
+            return current.hasHeightForWidth()
+        return super().hasHeightForWidth()
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802 - Qt-API
+        # QStackedLayout liefert hier das Maximum ueber alle Seiten; fuer den
+        # Scrollbereich zaehlt aber nur die sichtbare Seite.
+        current = self.currentWidget()
+        if current is not None:
+            return current.heightForWidth(width)
+        return super().heightForWidth(width)
+
+
 class ResponsiveSplitter(QSplitter):
     def __init__(self, orientation: Qt.Orientation = Qt.Orientation.Horizontal) -> None:
         super().__init__(orientation)
@@ -184,16 +248,19 @@ class WorkspaceCard(QWidget):
         if kicker:
             kicker_label = QLabel(kicker)
             kicker_label.setObjectName("cardKicker")
+            _fix_label_height(kicker_label)
             self.layout.addWidget(kicker_label)
 
         title_label = QLabel(title)
         title_label.setObjectName("sectionTitle")
+        _fix_label_height(title_label)
         self.layout.addWidget(title_label)
 
         if subtitle:
             subtitle_label = QLabel(subtitle)
             subtitle_label.setObjectName("sectionSubtitle")
             subtitle_label.setWordWrap(True)
+            _fix_label_height(subtitle_label)
             self.layout.addWidget(subtitle_label)
 
 

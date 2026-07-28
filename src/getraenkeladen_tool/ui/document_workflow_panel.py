@@ -186,15 +186,16 @@ class DocumentWorkflowPanel(QWidget):
         )
         self.order_box = order_box
         order_layout.addWidget(self.order_select)
-        refresh_row = QHBoxLayout()
         self.refresh_button = QPushButton("Liste aktualisieren")
         self.load_button = QPushButton("Diese Bestellung verwenden")
         self.reset_order_button = QPushButton("Suche zurücksetzen")
         set_button_role(self.refresh_button, "quiet")
         set_button_role(self.load_button, "secondary")
         set_button_role(self.reset_order_button, "quiet")
+        # Hauptaktion auf eigener Zeile, Nebenaktionen darunter: haelt die Suchspalte schmal.
+        order_layout.addWidget(self.load_button)
+        refresh_row = QHBoxLayout()
         refresh_row.addWidget(self.refresh_button)
-        refresh_row.addWidget(self.load_button)
         refresh_row.addWidget(self.reset_order_button)
         refresh_row.addStretch()
         order_layout.addLayout(refresh_row)

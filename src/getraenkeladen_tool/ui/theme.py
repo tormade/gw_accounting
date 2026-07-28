@@ -606,14 +606,14 @@ QPushButton[role="danger"]:hover {
 }
 
 QPushButton[role="quiet"] {
-    background: transparent;
-    border: 1px solid transparent;
-    color: #515154;
+    background: #fbfbfd;
+    border: 1px solid #d9d9de;
+    color: #3a3a3c;
 }
 
 QPushButton[role="quiet"]:hover {
-    background: #f5f5f7;
-    border-color: #d2d2d7;
+    background: #f0f0f2;
+    border-color: #b9b9bf;
     color: #1d1d1f;
 }
 

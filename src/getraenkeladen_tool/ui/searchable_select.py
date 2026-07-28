@@ -34,8 +34,9 @@ class SearchableSelect(QWidget):
         self.search_input.setPlaceholderText(placeholder)
         self.help_label = QLabel("Aus Liste wählen oder Namen tippen.")
         self.help_label.setObjectName("sectionSubtitle")
+        self.help_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.result_list = QListWidget()
-        self.result_list.setMaximumHeight(0)
+        self._collapse_result_list()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -48,6 +49,17 @@ class SearchableSelect(QWidget):
         self.search_input.returnPressed.connect(self.select_first_visible_item)
         self.result_list.itemClicked.connect(self._select_item)
         self.result_list.itemDoubleClicked.connect(self._select_item)
+
+    def _collapse_result_list(self) -> None:
+        """Liste komplett einklappen, ohne dass Leerraum im Layout zurückbleibt."""
+        self.result_list.setMaximumHeight(0)
+        self.result_list.setVisible(False)
+        self.updateGeometry()
+
+    def _expand_result_list(self) -> None:
+        self.result_list.setMaximumHeight(self.DEFAULT_LIST_HEIGHT)
+        self.result_list.setVisible(True)
+        self.updateGeometry()
 
     def set_items(self, items: Iterable[tuple]) -> None:
         self._items = [
@@ -89,7 +101,7 @@ class SearchableSelect(QWidget):
                 self.search_input.setText(searchable_item.label)
                 self.search_input.blockSignals(False)
                 self.result_list.clear()
-                self.result_list.setMaximumHeight(0)
+                self._collapse_result_list()
                 self.help_label.setText("Ausgewählt. Zum Ändern einfach neuen Namen tippen.")
                 self.selection_changed.emit()
                 return
@@ -112,7 +124,7 @@ class SearchableSelect(QWidget):
 
     def _filter_items(self, text: str) -> None:
         self.result_list.clear()
-        self.result_list.setMaximumHeight(self.DEFAULT_LIST_HEIGHT)
+        self._expand_result_list()
         self.help_label.setText("Treffer in der Liste anklicken." if text.strip() else "Aus Liste wählen oder Namen tippen.")
         matches = filter_searchable_items(self._items, text)
         current_group = None
@@ -150,6 +162,6 @@ class SearchableSelect(QWidget):
         self.search_input.blockSignals(True)
         self.search_input.setText(item.text())
         self.search_input.blockSignals(False)
-        self.result_list.setMaximumHeight(0)
+        self._collapse_result_list()
         self.help_label.setText("Ausgewählt. Zum Ändern einfach neuen Namen tippen.")
         self.selection_changed.emit()

@@ -221,7 +221,7 @@ class OrderPanel(QWidget):
         header_actions_layout.addWidget(self.help_button)
         layout.addWidget(
             PageHeader(
-                "Bestellungen",
+                "Bestellung aufnehmen",
                 "Kunde wählen, Mengen erfassen und direkt den nächsten Beleg vorbereiten.",
                 header_actions,
             )
@@ -451,8 +451,8 @@ class OrderPanel(QWidget):
         self.reset_order_form()
         self.customer_select.select_value(customer_id)
         self.apply_selected_customer()
-        self.order_mode_label.setText("Neue Bestellung aus Kunden")
-        self.open_order_dialog("Neue Bestellung aus Kunden")
+        self.order_mode_label.setText("Neue Bestellung für diesen Kunden")
+        self.open_order_dialog("Neue Bestellung für diesen Kunden")
         self.prefill_order_lines_from_customer_assortment()
 
     def open_order_dialog(self, title: str = "Bestellung bearbeiten") -> None:
