@@ -86,16 +86,23 @@ class ReportPanel(QWidget):
         layout.addWidget(PageHeader("Rechnungen", "Offene Rechnungen, Fälligkeiten und Zahlungseingänge prüfen."))
 
         self.target_date = DateInput(date.today().isoformat())
-        form = QFormLayout()
-        configure_form_layout(form)
-        form.addRow("Stichtag", self.target_date)
         self.invoice_status_filter = QComboBox()
         self.invoice_status_filter.addItem("Alle offenen", "alle")
         self.invoice_status_filter.addItem("Fällig", "faellig")
         self.invoice_status_filter.addItem("Überfällig", "überfällig")
         self.invoice_status_filter.addItem("Teilbezahlt", "teilbezahlt")
         self.invoice_status_filter.addItem("Normal offen", "offen")
-        form.addRow("Rechnungen", self.invoice_status_filter)
+        # Beide Filter nebeneinander: zwei kurze Felder brauchen keine zwei Zeilen.
+        form = QHBoxLayout()
+        form.setSpacing(16)
+        date_form = QFormLayout()
+        configure_form_layout(date_form)
+        date_form.addRow("Stichtag", self.target_date)
+        status_form = QFormLayout()
+        configure_form_layout(status_form)
+        status_form.addRow("Rechnungen", self.invoice_status_filter)
+        form.addLayout(date_form, 1)
+        form.addLayout(status_form, 1)
         filter_box = WorkspaceCard(
             "Filter",
             "Stichtag für Lieferungen und Wiedervorlagen wählen.",
@@ -220,6 +227,19 @@ class ReportPanel(QWidget):
             tone="route",
             kicker="OPTIONAL",
         )
+        # Die Nebenlisten sind ausdruecklich optional. Zugeklappt bleibt die
+        # Rechnungsarbeit ohne langes Scrollen sichtbar.
+        self.secondary_lists_toggle = QPushButton("Tageslieferungen und Kontaktliste anzeigen")
+        set_button_role(self.secondary_lists_toggle, "quiet")
+        self.secondary_lists_toggle.setObjectName("disclosureButton")
+        self.secondary_lists_toggle.setCheckable(True)
+        self.secondary_lists_toggle.setChecked(False)
+        toggle_row = QHBoxLayout()
+        toggle_row.addWidget(self.secondary_lists_toggle)
+        toggle_row.addStretch()
+        secondary_box.layout.addLayout(toggle_row)
+        self.secondary_lists_tabs.setVisible(False)
+        self.secondary_lists_toggle.toggled.connect(self.secondary_lists_tabs.setVisible)
         secondary_box.layout.addWidget(self.secondary_lists_tabs)
         layout.addWidget(secondary_box)
 

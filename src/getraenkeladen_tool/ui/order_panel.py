@@ -346,22 +346,37 @@ class OrderPanel(QWidget):
         add_product_layout.addLayout(position_actions)
         quantity_layout.addWidget(self.add_product_content)
 
-        return_title = QLabel("Pfand zurück")
-        return_title.setObjectName("sectionTitle")
-        quantity_layout.addWidget(return_title)
+        # Pfand-Rueckgabe wird bei der Bestellaufnahme selten gebraucht; geprueft
+        # wird sie im Ruecklauf. Der Block ist deshalb zugeklappt und oeffnet sich
+        # automatisch, sobald es tatsaechlich Rueckgaben gibt.
+        self.deposit_return_toggle = QPushButton("+ Pfand zurück erfassen")
+        set_button_role(self.deposit_return_toggle, "quiet")
+        self.deposit_return_toggle.setObjectName("disclosureButton")
+        self.deposit_return_toggle.setCheckable(True)
+        self.deposit_return_toggle.setChecked(False)
+        deposit_return_toggle_row = QHBoxLayout()
+        deposit_return_toggle_row.addWidget(self.deposit_return_toggle)
+        deposit_return_toggle_row.addStretch()
+        quantity_layout.addLayout(deposit_return_toggle_row)
+
+        self.deposit_return_content = QWidget()
+        self.deposit_return_content.setObjectName("disclosurePanel")
+        self.deposit_return_content.setVisible(False)
+        deposit_return_layout = QVBoxLayout(self.deposit_return_content)
         deposit_return_form = QFormLayout()
         configure_form_layout(deposit_return_form)
         deposit_return_form.addRow("Pfandart", self.deposit_return_select)
         deposit_return_form.addRow("Menge", self.deposit_return_quantity)
         deposit_return_form.addRow("Pfandwert EUR", self.deposit_return_eur)
-        quantity_layout.addLayout(deposit_return_form)
+        deposit_return_layout.addLayout(deposit_return_form)
         deposit_return_actions = QHBoxLayout()
         deposit_return_actions.addWidget(self.add_deposit_return_button)
         deposit_return_actions.addWidget(self.remove_deposit_return_button)
         deposit_return_actions.addStretch()
-        quantity_layout.addLayout(deposit_return_actions)
+        deposit_return_layout.addLayout(deposit_return_actions)
         self.deposit_returns_table.setMaximumHeight(110)
-        quantity_layout.addWidget(self.deposit_returns_table)
+        deposit_return_layout.addWidget(self.deposit_returns_table)
+        quantity_layout.addWidget(self.deposit_return_content)
         total_bar = QWidget()
         total_bar.setObjectName("totalBar")
         total_bar.setMinimumHeight(58)
@@ -414,6 +429,7 @@ class OrderPanel(QWidget):
         self.deposit_return_select.currentIndexChanged.connect(self.apply_selected_deposit_return)
         self.customer_select.selection_changed.connect(self.apply_selected_customer)
         self.add_product_toggle.toggled.connect(self.add_product_content.setVisible)
+        self.deposit_return_toggle.toggled.connect(self.deposit_return_content.setVisible)
         self.product_select.selection_changed.connect(self.apply_selected_product)
         self.order_lines_table.customContextMenuRequested.connect(self.show_order_line_context_menu)
         self.refresh_master_data()
@@ -1365,7 +1381,14 @@ class OrderPanel(QWidget):
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.deposit_returns_table.setItem(row, column, item)
         self.deposit_returns_table.blockSignals(False)
+        # Sobald es echte Rueckgaben gibt, darf der Block nicht versteckt bleiben.
+        self.show_deposit_returns()
         self.update_order_total()
+
+    def show_deposit_returns(self) -> None:
+        """Klappt den Pfand-Rueckgabe-Block auf, damit erfasste Zeilen sichtbar sind."""
+        if not self.deposit_return_toggle.isChecked():
+            self.deposit_return_toggle.setChecked(True)
 
     def update_order_total(self, _item=None) -> None:
         total_cents = 0

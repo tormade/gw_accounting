@@ -457,3 +457,22 @@ def test_dashboard_summary_counts_daily_work(session, tmp_path: Path):
         "Offene Posten kontrollieren und Zahlungseingaenge markieren.",
         "Faellige Kundenkontakte abarbeiten.",
     )
+
+
+def test_secondary_lists_start_collapsed_on_the_invoice_page():
+    """Die Nebenlisten sind optional und duerfen die Rechnungsarbeit nicht verdraengen."""
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    QApplication.instance() or QApplication([])
+    from getraenkeladen_tool.ui.report_panel import ReportPanel
+
+    panel = ReportPanel(session_factory=None)
+
+    assert panel.secondary_lists_toggle.isChecked() is False
+    assert panel.secondary_lists_tabs.isVisible() is False
+
+    panel.secondary_lists_toggle.setChecked(True)
+    assert panel.secondary_lists_tabs.isVisibleTo(panel) is True

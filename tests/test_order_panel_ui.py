@@ -982,3 +982,24 @@ def test_order_context_archive_does_not_open_edit_dialog():
     assert "elif selected == archive_action:" in source
     assert "self.current_order_id = self._selected_order_id()" in source
     assert "self.load_selected_order_id()\n            self.archive_selected_order()" not in source
+
+
+def test_deposit_return_block_starts_collapsed_to_keep_the_page_short(session):
+    _app()
+    from getraenkeladen_tool.ui.order_panel import OrderPanel
+
+    panel = OrderPanel(session_factory=lambda: session)
+
+    assert panel.deposit_return_toggle.isChecked() is False
+    assert panel.deposit_return_content.isVisible() is False
+
+
+def test_deposit_return_block_opens_when_a_return_is_recorded(session):
+    _app()
+    from getraenkeladen_tool.ui.order_panel import OrderPanel
+
+    panel = OrderPanel(session_factory=lambda: session)
+    panel._append_deposit_return_to_table("Pfand 3,10 EUR", 2, 310)
+
+    assert panel.deposit_return_toggle.isChecked() is True
+    assert panel.deposit_returns_table.rowCount() == 1
