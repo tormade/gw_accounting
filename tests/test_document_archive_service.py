@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from openpyxl import load_workbook
+
 from getraenkeladen_tool.schemas import (
     CustomerCreate,
     DepositReturnCreate,
@@ -203,7 +205,8 @@ def test_regenerate_document_asset_reads_first_deposit_return_row_from_excel_sna
     assert "-3,30 EUR" in pdf_text
 
 
-def test_regenerate_document_asset_refuses_excel_recreation_without_safe_snapshot(session, tmp_path: Path):
+def test_regenerate_document_asset_recreates_excel_from_stored_snapshot(session, tmp_path: Path):
+    """Excel kann jetzt sicher neu erzeugt werden, weil der Snapshot die Quelle ist."""
     customer = create_customer(
         session,
         CustomerCreate(
@@ -222,10 +225,72 @@ def test_regenerate_document_asset_refuses_excel_recreation_without_safe_snapsho
         ),
         assets={"excel"},
     )
+    excel_path = Path(document.excel_path)
+    excel_path.unlink()
 
-    try:
-        regenerate_document_asset(session, document.id, "excel")
-    except ValueError as error:
-        assert "Excel-Datei kann nicht sicher automatisch neu erzeugt" in str(error)
-    else:
-        raise AssertionError("Excel-Nacherzeugung ohne sicheren Snapshot muss fehlschlagen.")
+    regenerate_document_asset(session, document.id, "excel")
+
+    assert excel_path.exists()
+    workbook = load_workbook(excel_path, data_only=False)
+    names = [row[1].value for row in workbook.active.iter_rows(min_row=13, max_row=30)]
+    assert "Wasser" in names
+
+
+def test_regenerate_pdf_without_excel_file_uses_snapshot(session, tmp_path: Path):
+    """Der verbindliche Beleg haengt nicht mehr an der editierbaren Excel-Datei."""
+    customer = create_customer(
+        session,
+        CustomerCreate(
+            name="Cafe Nord",
+            folder_path=str(tmp_path / "Kunden" / "Cafe Nord"),
+        ),
+    )
+    document = create_document(
+        session,
+        DocumentCreate(
+            customer_id=customer.id,
+            document_type="Rechnung",
+            document_number="RG-2010",
+            delivery_date="2026-06-22",
+            line_items=[DocumentLineItem(name="Apfelschorle Original", quantity=2, unit_price_cents=1499)],
+        ),
+    )
+    Path(document.excel_path).unlink()
+    Path(document.pdf_path).unlink()
+
+    regenerate_document_asset(session, document.id, "pdf")
+
+    pdf_path = Path(document.pdf_path)
+    assert pdf_path.exists()
+    assert "Apfelschorle Original" in pdf_path.read_bytes().decode("latin-1")
+
+
+def test_regenerate_document_asset_prefers_snapshot_over_manually_changed_excel(session, tmp_path: Path):
+    """Eine von Hand geaenderte Excel darf den verbindlichen Belegstand nicht kippen."""
+    customer = create_customer(
+        session,
+        CustomerCreate(
+            name="Cafe Nord",
+            folder_path=str(tmp_path / "Kunden" / "Cafe Nord"),
+        ),
+    )
+    document = create_document(
+        session,
+        DocumentCreate(
+            customer_id=customer.id,
+            document_type="Rechnung",
+            document_number="RG-2011",
+            delivery_date="2026-06-22",
+            line_items=[DocumentLineItem(name="Original Position", quantity=1, unit_price_cents=1000)],
+        ),
+    )
+    excel_path = Path(document.excel_path)
+    workbook = load_workbook(excel_path)
+    workbook.active.cell(row=13, column=2).value = "Von Hand veraendert"
+    workbook.save(excel_path)
+
+    regenerate_document_asset(session, document.id, "pdf")
+
+    pdf_text = Path(document.pdf_path).read_bytes().decode("latin-1")
+    assert "Original Position" in pdf_text
+    assert "Von Hand veraendert" not in pdf_text
