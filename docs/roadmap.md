@@ -23,6 +23,16 @@ Beleg-Snapshots und Ausgabe-Adapter weiter aus breit gewachsenen Services loesen
 Belegberechnung selbst liegt bereits als Kernregel vor; offene Posten, Excel, PDF und UI-Vorschau
 nutzen dieselben geprueften Belegdaten.
 
+## Branchen-Pipeline (aus IT-tour/Deloma/GESOFT-Vergleich, noch nicht umsetzen)
+
+Details in `branchenvergleich-it-tour-deloma-2026-07.md`.
+
+1. Druckbare Tagesliste + Ladeliste (Stopps je Tag plus summierte Artikel).
+2. Tagesabschluss-Ansicht fuer alle Lieferscheine eines Tages.
+3. SEPA-/Ueberweisungs-Banklauf-Export aus den offenen Posten.
+4. Lieferpauschale-Automatik ab 6 Traegern als ueberschreibbarer Vorschlag.
+5. Anrufliste/Wiedervorlage auf der Startseite.
+
 ## Naechste fachliche Schritte
 
 1. `Letzte Bestellung uebernehmen` fuer Kundenauftraege konzipieren und danach umsetzen.

@@ -120,6 +120,8 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
 - Eigenständige Startseite ergänzt: `Start` zeigt Kundenauswahl und offene Lieferschein-Rückläufe, während `Arbeiten` erst nach Auswahl eines Kunden den Kundenarbeitsplatz zeigt. Das Zurückspringen nach `Arbeiten` beim Klick auf `Start` war eine erneute Auswahlmeldung der Suchliste; die Startseite leert die Auswahl beim Aktualisieren gezielt. Ein Regressionstest deckt Kunde auswählen -> `Start` wählen ab; 122 fokussierte UI-Tests sind grün.
 - Kundenarbeitsplatz vereinfacht: Der technische Button `Liste aktualisieren` ist entfernt. Kunden werden beim Öffnen der Startseite und beim Wechsel automatisch geladen; 70 Tests für Kundenansicht und Hauptfenster sind grün.
 - Datenintegritäts- und Arbeitsfluss-Checkpoint abgeschlossen: Die Kundenpflege führt importierte Telefon-, Kontakt-, E-Mail-, Zahlart-, Öffnungszeiten- und interne Notizdaten verlustfrei mit; eindeutige Suchtreffer öffnen erst nach Klick oder Enter; Excel-Import, Kundenordner-Laden und Belegerzeugung laufen über einen gemeinsamen Qt-Hintergrundtask; im Belegworkflow kann die Bestellung sichtbar und vollständig zurückgesetzt werden; alle App-Buttons besitzen verbindliche semantische Rollen. Abschlussnachweis: 326 Tests bestanden, `compileall src tests` erfolgreich und isolierter Offscreen-Anwender-Smoke für Kundensuche, asynchrones Laden, Kundenänderung und Bestellwechsel erfolgreich.
+- UI-Grossreinigung nach systematischem Screenshot-Audit aller Hauptscreens (1440x860 und Minimalgroesse 1100x680): Neuer `AdaptiveStack` misst in Scrollbereichen nur noch die sichtbare Seite statt des Maximums aller Seiten (inklusive `heightForWidth`); damit sind horizontales Abschneiden des Kunden-Inspectors, unerreichbar abgeschnittene Buttons und Phantom-Scrollen in leere Flaechen behoben. `SearchableSelect` klappt die Trefferliste jetzt ohne zurueckbleibenden Leerraum ein (vorher ~200px tote Flaeche in Kundenansicht und Bestellaufnahme). Kartenueberschriften saugen keinen vertikalen Leerraum mehr auf. Belegwerkstatt-Suchspalte schmaler durch gestapelte Aktionsbuttons (Panel-Mindestbreite 1313 -> 803). Quiet-Buttons haben sichtbareRaender, damit sie als Buttons erkennbar sind. `&` in Verwaltungs-Kacheln wird nicht mehr als Tastenkuerzel geschluckt. Bestellseite heisst `Bestellung aufnehmen`, Modus-Text `Neue Bestellung für diesen Kunden`. Neue Regressionstests fuer `AdaptiveStack`. Nachweis: 336 Tests dreimal stabil gruen, `compileall` sauber, Screenshot-Vergleich vorher/nachher fuer alle 12 Screens in beiden Fenstergroessen ohne H-Scroll und ohne abgeschnittene Bedienelemente.
+- Neuer Verwaltungsbereich `Datenbank & Zurücksetzen`: In `Verwaltung` können Bestellungen und einzelne Belege (Rechnung/Lieferschein) direkt aus der Datenbank gelöscht werden; zwei Reset-Aktionen setzen entweder nur Bestell-/Belegdaten oder die komplette Datenbank zurück. Gefährliche Aktionen sind doppelt bestätigt (Rückfrage plus Tippen von `LÖSCHEN`); erzeugte Excel-/PDF-Dateien in den Kundenordnern bleiben bewusst erhalten. Der Bereich zeigt Speicherort und Tabellen der SQLite-Datenbank an. Neuer `data_admin_service` kapselt die Löschungen (Bestellung löscht zugehörige Belege und offene Posten mit). Dabei latenten Absturz behoben: Die SQLite-Engine wird jetzt thread-sicher erzeugt (`check_same_thread=False`, `NullPool`), damit Hintergrund-DB-Tasks den Prozess nicht mehr sporadisch zum Segfault bringen. Nachweis: 334 Tests dreimal stabil grün, `compileall src tests` erfolgreich und Offscreen-Smoke `Verwaltung -> Datenbank` zeigt Bestellungen/Belege korrekt an.
 
 ## In Arbeit
 
@@ -135,6 +137,14 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
 - Tagesliste fuer Fahrer mit Adresse, Zeitfenster und Kundenhinweisen.
 - Kontakt-/Wiedervorlage ohne Kunden, die sich selbst melden.
 - Auswertung fuer Stopps, Mengen und Umsatz mit Excel-Export.
+
+### Branchen-Pipeline aus IT-tour/Deloma/GESOFT-Vergleich (siehe `docs/branchenvergleich-it-tour-deloma-2026-07.md`)
+
+- Druckbare Tagesliste + Ladeliste: Stopps je Lieferdatum plus ueber alle Bestellungen summierte Artikel als Druck/PDF fuer den Fahrer.
+- Tagesabschluss-Ansicht: Alle Lieferscheine eines Tages mit Status Ruecklauf/Rechnung/Bezahlt, Fehlendes hervorgehoben.
+- SEPA-/Ueberweisungs-Banklauf-Export: Faellige SEPA-Posten als CSV, Ueberweiser getrennt zum Nachfassen.
+- Lieferpauschale-Automatik: Ab 6 Traegern automatisch 0, sonst 3,90 EUR als ueberschreibbarer Vorschlag.
+- Anrufliste/Wiedervorlage auf Start: Kunden mit faelligem Kontaktdatum, ohne Selbstmelder.
 
 ## Naechste Aufgabe
 
