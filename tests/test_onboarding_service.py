@@ -222,3 +222,46 @@ def test_folder_onboarding_reports_readable_customers_and_skips_outliers(session
     assert result.results[0].customer.name == "Metzgerei Karl"
     assert result.skipped_files[0].path == unreadable
     assert "defekt.xlsx" in result.skipped_files[0].message
+
+
+def test_delivery_fee_is_found_by_label_not_by_fixed_row():
+    """Verschobene Vorlagen: Die Zeile wandert, die Beschriftung bleibt."""
+    from openpyxl import Workbook
+
+    from getraenkeladen_tool.services.onboarding_service import _delivery_fee_cents
+
+    def sheet_with_fee_in_row(row: int, amount: float):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.cell(row=row, column=1).value = 1 if amount else 0
+        sheet.cell(row=row, column=2).value = "Lieferpauschale (entf. ab 6 Träger)"
+        sheet.cell(row=row, column=4).value = 3.90
+        sheet.cell(row=row, column=5).value = amount
+        return sheet
+
+    assert _delivery_fee_cents(sheet_with_fee_in_row(31, 3.90)) == 390
+    assert _delivery_fee_cents(sheet_with_fee_in_row(37, 3.90)) == 390
+    assert _delivery_fee_cents(sheet_with_fee_in_row(24, 3.90)) == 390
+
+
+def test_delivery_fee_keeps_zero_when_it_is_waived():
+    """Der Tarif 3,90 darf den berechneten Betrag 0 nicht ueberschreiben."""
+    from openpyxl import Workbook
+
+    from getraenkeladen_tool.services.onboarding_service import _delivery_fee_cents
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.cell(row=31, column=1).value = 0
+    sheet.cell(row=31, column=2).value = "Lieferpauschale (entf. ab 6 Träger)"
+    sheet.cell(row=31, column=4).value = 3.90
+    sheet.cell(row=31, column=5).value = 0
+
+    assert _delivery_fee_cents(sheet) == 0
+
+
+def test_metzgerei_karl_delivery_fee_stays_zero():
+    """Golden-Wert aus AGENTS.md: Lieferpauschale 0."""
+    snapshot = analyze_customer_workbook(INPUT_DIR / "_ RE 0525 Metzgerei Karl .xlsx")
+
+    assert snapshot.delivery_fee_cents == 0

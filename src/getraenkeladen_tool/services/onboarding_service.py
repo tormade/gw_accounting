@@ -16,6 +16,9 @@ from .master_data_import_service import _clean_text, _date_to_iso, _sheet_rows
 
 ITEM_FIRST_ROW = 13
 ITEM_LAST_ROW = 30
+# Spalte E fuehrt in der Vorlage die berechneten Betraege. Die Zeile der
+# Lieferpauschale wird ueber ihre Beschriftung gesucht, nicht ueber eine Nummer.
+DELIVERY_FEE_AMOUNT_COLUMN = 5
 RETURN_FIRST_ROW = 34
 RETURN_LAST_ROW = 39
 
@@ -123,7 +126,7 @@ def analyze_customer_workbook(path: Path) -> CustomerWorkbookSnapshot:
 
     lines = _item_lines(sheet)
     deposit_returns = _deposit_returns(sheet)
-    delivery_fee_cents = _money_to_cents(sheet["E31"].value)
+    delivery_fee_cents = _delivery_fee_cents(sheet)
     totals = _document_totals(sheet)
 
     return CustomerWorkbookSnapshot(
@@ -413,6 +416,29 @@ def _find_document_number(sheet) -> str | None:
                 value = sheet.cell(row=cell.row, column=cell.column + 1).value
                 return _clean_text(value)
     return None
+
+
+def _delivery_fee_cents(sheet) -> int:
+    """Liest die Lieferpauschale ueber ihre Beschriftung statt aus einer festen Zelle.
+
+    Verschoben wird in den gewachsenen Vorlagen die Zeile, weil die Artikelliste
+    laenger oder kuerzer wird; das Spaltenraster der Vorlage bleibt gleich. Die
+    Zeile wird deshalb ueber ihre Beschriftung gesucht und der Betrag aus der
+    Betragsspalte dieser Zeile gelesen.
+
+    Die Zeile ist wie eine Artikelzeile aufgebaut: Menge, Beschriftung, Tarif
+    (z. B. 3,90) und ganz rechts der berechnete Betrag. Gesucht ist der berechnete
+    Betrag: Bei "entfaellt ab 6 Traeger" steht dort bewusst 0, waehrend der Tarif
+    weiterhin 3,90 zeigt. Vorlagen ohne Beschriftung fallen auf die frueher fest
+    gelesene Zelle E31 zurueck.
+    """
+    for row in sheet.iter_rows():
+        for cell in row:
+            text = _clean_text(cell.value)
+            if not text or "pauschal" not in text.lower():
+                continue
+            return _money_to_cents(sheet.cell(row=cell.row, column=DELIVERY_FEE_AMOUNT_COLUMN).value)
+    return _money_to_cents(sheet["E31"].value)
 
 
 def _first_email(values: list[str]) -> str | None:
