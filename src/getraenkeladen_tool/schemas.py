@@ -8,6 +8,7 @@ class CustomerCreate(BaseModel):
     phone: str | None = None
     contact_name: str | None = None
     contact_email: str | None = None
+    invoice_email: str | None = None
     payment_method: str | None = None
     next_contact_date: str | None = None
     delivery_notes: str | None = None

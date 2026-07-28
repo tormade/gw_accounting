@@ -106,3 +106,28 @@ def test_customer_panel_discard_restores_all_loaded_customer_details(session):
     assert panel.payment_method.text() == "SEPA"
     assert panel.opening_hours.text() == "Mo-Fr 08:00-16:00"
     assert panel.internal_notes.text() == "Rechnung immer per E-Mail senden"
+
+
+def test_customer_panel_keeps_contact_and_invoice_email_separate(session):
+    """Rechnungsadresse und Kontaktadresse duerfen nicht zusammenfallen."""
+    _app()
+    customer = create_customer(
+        session,
+        CustomerCreate(
+            name="Gasthof Sued",
+            folder_path="Kunden/Gasthof Sued",
+            contact_email="theke@gasthof-sued.de",
+            invoice_email="buchhaltung@gasthof-sued.de",
+        ),
+    )
+    panel = _load_customer_into_panel(session, customer)
+
+    assert panel.contact_email.text() == "theke@gasthof-sued.de"
+    assert panel.invoice_email.text() == "buchhaltung@gasthof-sued.de"
+
+    panel.invoice_email.setText("neu@steuerbuero.de")
+    panel.save_customer()
+
+    stored = session.query(Customer).filter(Customer.name == "Gasthof Sued").one()
+    assert stored.invoice_email == "neu@steuerbuero.de"
+    assert stored.contact_email == "theke@gasthof-sued.de"

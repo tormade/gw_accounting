@@ -89,6 +89,8 @@ class CustomerPanel(QWidget):
         self.contact_name.setPlaceholderText("Ansprechperson")
         self.contact_email = QLineEdit()
         self.contact_email.setPlaceholderText("kontakt@kunde.de")
+        self.invoice_email = QLineEdit()
+        self.invoice_email.setPlaceholderText("rechnung@kunde.de (falls abweichend)")
         self.payment_method = QLineEdit()
         self.payment_method.setPlaceholderText("z. B. SEPA oder Überweisung")
         self.opening_hours = QLineEdit()
@@ -144,6 +146,7 @@ class CustomerPanel(QWidget):
         additional_details_form.addRow("Telefon", self.phone)
         additional_details_form.addRow("Kontaktperson", self.contact_name)
         additional_details_form.addRow("Kontakt-E-Mail", self.contact_email)
+        additional_details_form.addRow("Rechnungs-E-Mail", self.invoice_email)
         additional_details_form.addRow("Zahlart", self.payment_method)
         additional_details_form.addRow("Öffnungszeiten", self.opening_hours)
         additional_details_form.addRow("Interne Notizen", self.internal_notes)
@@ -318,6 +321,7 @@ class CustomerPanel(QWidget):
             self.phone.setText(customer.phone or "")
             self.contact_name.setText(customer.contact_name or "")
             self.contact_email.setText(customer.contact_email or "")
+            self.invoice_email.setText(customer.invoice_email or "")
             self.payment_method.setText(customer.payment_method or "")
             self.next_contact_date.set_iso_date(customer.next_contact_date)
             self.delivery_notes.setText(customer.delivery_notes or "")
@@ -383,6 +387,7 @@ class CustomerPanel(QWidget):
             phone=self.phone.text().strip() or None,
             contact_name=self.contact_name.text().strip() or None,
             contact_email=self.contact_email.text().strip() or None,
+            invoice_email=self.invoice_email.text().strip() or None,
             payment_method=self.payment_method.text().strip() or None,
             next_contact_date=self.next_contact_date.iso_date() or None,
             delivery_notes=self.delivery_notes.text().strip() or None,
@@ -398,6 +403,7 @@ class CustomerPanel(QWidget):
         self.phone.clear()
         self.contact_name.clear()
         self.contact_email.clear()
+        self.invoice_email.clear()
         self.payment_method.clear()
         self.next_contact_date.set_iso_date(None)
         self.delivery_notes.clear()
@@ -438,6 +444,7 @@ class CustomerPanel(QWidget):
             "phone": self.phone.text(),
             "contact_name": self.contact_name.text(),
             "contact_email": self.contact_email.text(),
+            "invoice_email": self.invoice_email.text(),
             "payment_method": self.payment_method.text(),
             "next_contact_date": self.next_contact_date.iso_date(),
             "delivery_notes": self.delivery_notes.text(),
@@ -455,6 +462,7 @@ class CustomerPanel(QWidget):
             "phone": customer.phone or "",
             "contact_name": customer.contact_name or "",
             "contact_email": customer.contact_email or "",
+            "invoice_email": customer.invoice_email or "",
             "payment_method": customer.payment_method or "",
             "next_contact_date": customer.next_contact_date or "",
             "delivery_notes": customer.delivery_notes or "",
@@ -471,6 +479,7 @@ class CustomerPanel(QWidget):
         self.phone.setText(snapshot["phone"])
         self.contact_name.setText(snapshot["contact_name"])
         self.contact_email.setText(snapshot["contact_email"])
+        self.invoice_email.setText(snapshot["invoice_email"])
         self.payment_method.setText(snapshot["payment_method"])
         self.next_contact_date.set_iso_date(snapshot["next_contact_date"])
         self.delivery_notes.setText(snapshot["delivery_notes"])
@@ -489,6 +498,7 @@ class CustomerPanel(QWidget):
                 customer.phone,
                 customer.contact_name,
                 customer.contact_email,
+                customer.invoice_email,
                 customer.payment_method,
                 customer.opening_hours,
                 customer.internal_notes,

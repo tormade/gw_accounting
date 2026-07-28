@@ -85,6 +85,8 @@ def _add_missing_columns(engine) -> None:
                 connection.execute(text("ALTER TABLE customers ADD COLUMN source_row INTEGER"))
             if "phone" not in customer_columns:
                 connection.execute(text("ALTER TABLE customers ADD COLUMN phone VARCHAR(100)"))
+            if "invoice_email" not in customer_columns:
+                connection.execute(text("ALTER TABLE customers ADD COLUMN invoice_email VARCHAR(200)"))
         if "products" in table_names:
             product_columns = {column["name"] for column in inspector.get_columns("products")}
             if "default_deposit_cents" not in product_columns:

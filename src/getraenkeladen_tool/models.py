@@ -16,6 +16,9 @@ class Customer(Base):
     phone: Mapped[str | None] = mapped_column(String(100), nullable=True)
     contact_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     contact_email: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # Rechnungsversand kann an eine andere Adresse gehen als der Kundenkontakt
+    # (z. B. Steuerbuero oder Zentrale). Beide Adressen bleiben deshalb getrennt.
+    invoice_email: Mapped[str | None] = mapped_column(String(200), nullable=True)
     payment_method: Mapped[str | None] = mapped_column(String(50), nullable=True)
     next_contact_date: Mapped[str | None] = mapped_column(String(20), nullable=True)
     delivery_notes: Mapped[str | None] = mapped_column(Text(), nullable=True)

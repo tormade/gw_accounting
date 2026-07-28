@@ -165,7 +165,10 @@ def onboard_customer_from_sources(
         folder_path=f"Kunden/{list_snapshot.name}",
         address=list_snapshot.address,
         phone=folder_snapshot.phone or list_snapshot.phone,
-        contact_email=folder_snapshot.contact_email or list_snapshot.invoice_email or list_snapshot.contact_email,
+        contact_email=folder_snapshot.contact_email or list_snapshot.contact_email,
+        # Die Rechnungsadresse wird getrennt gefuehrt und nicht mehr in die
+        # Kontaktadresse zusammengefaltet.
+        invoice_email=list_snapshot.invoice_email,
         payment_method=folder_snapshot.payment_method,
         next_contact_date=list_snapshot.next_contact_date,
         delivery_notes=_join_notes(list_snapshot.delivery_notes, folder_snapshot.delivery_comment),
