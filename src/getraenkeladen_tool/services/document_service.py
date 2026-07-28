@@ -1,17 +1,17 @@
 from pathlib import Path
 from shutil import copy2
-from datetime import date, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..adapter.beleg_ausgabe import DateiBelegAusgabe
+from ..kern.ports import BelegAusgabe
 from ..kern.regeln.beleg import BelegParameter, BelegSummen, PfandRueckgabe, Position, berechne_beleg
+from ..kern.regeln.zahlung import faelligkeitsdatum, fusstext
 from ..models import Customer, Document, DocumentLine, OpenItem
 from ..schemas import DocumentCreate
-from .excel_service import build_delivery_note_workbook, build_invoice_workbook
 from .file_naming_service import build_document_paths
 from .file_service import ensure_parent_folder
-from .pdf_service import build_document_pdf
 
 
 def create_document(
@@ -19,6 +19,7 @@ def create_document(
     payload: DocumentCreate,
     datev_upload_dir: Path | None = None,
     assets: set[str] | None = None,
+    ausgabe: BelegAusgabe | None = None,
 ) -> Document:
     is_partial_generation = assets is not None
     requested_assets = assets or {"excel", "pdf"}
@@ -59,47 +60,36 @@ def create_document(
         if not _snapshot_matches_payload(session, document.id, expected_lines):
             raise ValueError("Belegdaten passen nicht zum bereits erzeugten Teil-Export. Bitte Excel und PDF zusammen neu erzeugen.")
 
+    ausgabe = ausgabe or DateiBelegAusgabe()
     datev_export_path = None
     if "excel" in requested_assets:
-        if document_type == "Rechnung":
-            build_invoice_workbook(
-                paths.excel_path,
-                customer.name,
-                document_number,
-                line_items,
-                document_date=document_date,
-                deposit_returns=deposit_returns,
-                delivery_fee_enabled=payload.delivery_fee_enabled,
-                invoice_footer_text=footer_text,
-                source_workbook_path=source_workbook_path,
-            )
-        else:
-            build_delivery_note_workbook(
-                paths.excel_path,
-                customer.name,
-                document_number,
-                line_items,
-                document_date=document_date,
-                deposit_returns=deposit_returns,
-                delivery_fee_enabled=payload.delivery_fee_enabled,
-                delivery_comment=payload.delivery_comment,
-                footer_text=footer_text,
-                source_workbook_path=source_workbook_path,
-            )
+        ausgabe.schreibe_excel(
+            paths.excel_path,
+            document_type,
+            customer.name,
+            document_number,
+            line_items,
+            belegdatum=document_date,
+            pfand_rueckgaben=deposit_returns,
+            lieferpauschale_aktiv=payload.delivery_fee_enabled,
+            lieferhinweis=payload.delivery_comment,
+            fusstext=footer_text,
+            vorlage=source_workbook_path,
+        )
 
     if "pdf" in requested_assets:
-        build_document_pdf(
+        ausgabe.schreibe_pdf(
             paths.pdf_path,
             document_type,
             customer.name,
             document_number,
             line_items,
-            deposit_returns=deposit_returns,
-            document_date=document_date,
-            customer_address=customer.address,
-            delivery_fee_enabled=payload.delivery_fee_enabled,
-            note_text=payload.delivery_comment,
-            footer_text=footer_text,
+            belegdatum=document_date,
+            pfand_rueckgaben=deposit_returns,
+            kundenadresse=customer.address,
+            lieferpauschale_aktiv=payload.delivery_fee_enabled,
+            lieferhinweis=payload.delivery_comment,
+            fusstext=footer_text,
         )
 
     if document_type == "Rechnung" and datev_upload_dir is not None and "pdf" in requested_assets:
@@ -288,36 +278,20 @@ def _document_snapshot_lines(document_id: int, payload: DocumentCreate) -> list[
 
 
 def _document_footer_text(document_type: str, customer: Customer, payload: DocumentCreate) -> str | None:
-    if payload.footer_text:
-        return payload.footer_text
-    if document_type != "Rechnung":
-        return None
-    if _is_bank_transfer(customer.payment_method):
-        due_date = _invoice_due_date(document_type, customer, payload.delivery_date or "ohne-datum")
-        if due_date is not None:
-            return f"Bitte ueberweisen Sie den Rechnungsbetrag bis zum {due_date}."
-        return "Bitte ueberweisen Sie den Rechnungsbetrag."
-    if _is_sepa(customer.payment_method):
-        return "Rechnungsbetrag wird per Sepa Basis Lastschrift Mandat eingezogen."
-    return None
+    return fusstext(
+        belegart=document_type,
+        zahlart=customer.payment_method,
+        belegdatum=payload.delivery_date or "ohne-datum",
+        vorgabe=payload.footer_text,
+    )
 
 
 def _invoice_due_date(document_type: str, customer: Customer, document_date: str) -> str | None:
-    if document_type != "Rechnung" or not _is_bank_transfer(customer.payment_method):
-        return None
-    try:
-        return (date.fromisoformat(document_date) + timedelta(days=7)).isoformat()
-    except ValueError:
-        return None
-
-
-def _is_bank_transfer(payment_method: str | None) -> bool:
-    normalized = (payment_method or "").lower().replace("ü", "ue")
-    return "ueberweisung" in normalized
-
-
-def _is_sepa(payment_method: str | None) -> bool:
-    return "sepa" in (payment_method or "").lower() or "lastschrift" in (payment_method or "").lower()
+    return faelligkeitsdatum(
+        belegart=document_type,
+        zahlart=customer.payment_method,
+        belegdatum=document_date,
+    )
 
 
 def _has_snapshot(session: Session, document_id: int) -> bool:
