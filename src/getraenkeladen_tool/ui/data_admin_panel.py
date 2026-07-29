@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 from ..config import AppConfig
 from ..services import data_admin_service
 from .date_input import to_display_date
-from .layouts import ContentSurface, PageHeader, WorkspaceCard, set_button_role
+from .layouts import bind_table_height, ContentSurface, PageHeader, WorkspaceCard, set_button_role
 
 
 ORDER_COLUMNS = ("Bestellnummer", "Kunde", "Bestelldatum", "Lieferdatum", "Status", "Positionen", "Belege")
@@ -156,7 +156,7 @@ class DataAdminPanel(QWidget):
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        table.setMinimumHeight(180)
+        bind_table_height(table, min_rows=3, max_rows=10)
         header = table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         header.setMinimumSectionSize(90)

@@ -107,7 +107,6 @@ class ReportPanel(QWidget):
             "Filter",
             "Stichtag für Lieferungen und Wiedervorlagen wählen.",
             tone="route",
-            kicker="STICHTAG",
         )
         filter_box.layout.addLayout(form)
         layout.addWidget(filter_box)
@@ -128,7 +127,6 @@ class ReportPanel(QWidget):
             "Rechnungsliste",
             "Offene und fällige Rechnungen nach Status prüfen.",
             tone="cash",
-            kicker="KASSE",
         )
         open_items_box.layout.addWidget(self.open_items_table)
         invoice_splitter.addWidget(open_items_box)
@@ -184,13 +182,13 @@ class ReportPanel(QWidget):
         self.deliveries_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.deliveries_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self.deliveries_table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
-        deliveries_box = WorkspaceCard("Tageslieferungen", "Nebenliste für Tour und Export.", tone="route", kicker="TOUR")
+        deliveries_box = WorkspaceCard("Tageslieferungen", "Nebenliste für Tour und Export.", tone="route")
         deliveries_box.layout.addWidget(self.deliveries_table)
 
         self.contacts_table = QTableWidget(0, len(CONTACT_COLUMNS))
         self.contacts_table.setHorizontalHeaderLabels(CONTACT_COLUMNS)
         self.contacts_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        contacts_box = WorkspaceCard("Kontaktliste", "Nebenliste für Wiedervorlagen und Export.", tone="audit", kicker="WIEDERVORLAGE")
+        contacts_box = WorkspaceCard("Kontaktliste", "Nebenliste für Wiedervorlagen und Export.", tone="audit")
         contacts_box.layout.addWidget(self.contacts_table)
 
         action_row = QHBoxLayout()
@@ -225,7 +223,6 @@ class ReportPanel(QWidget):
             "Nebenlisten",
             "Tour und Kontakte sind abrufbar, dominieren aber nicht mehr die Rechnungsarbeit.",
             tone="route",
-            kicker="OPTIONAL",
         )
         # Die Nebenlisten sind ausdruecklich optional. Zugeklappt bleibt die
         # Rechnungsarbeit ohne langes Scrollen sichtbar.

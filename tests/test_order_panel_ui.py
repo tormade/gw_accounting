@@ -721,8 +721,8 @@ def test_order_editor_is_embedded_in_main_window_instead_of_modal_dialog():
     assert 'self.order_editor_widget.setObjectName("orderEditorWorkspace")' in source
     assert "layout.addWidget(self.order_editor_widget, 1)" in source
     assert "self.assortment_table.setVisible(False)" in source
-    assert "self.order_lines_table.setMinimumHeight(220)" in source
-    assert "self.deposit_returns_table.setMaximumHeight(110)" in source
+    assert "bind_table_height(self.order_lines_table" in source
+    assert "bind_table_height(self.deposit_returns_table" in source
 
 
 def test_order_panel_keeps_product_ids_when_existing_orders_are_loaded():

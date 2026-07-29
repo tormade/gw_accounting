@@ -329,14 +329,10 @@ def test_master_data_panels_use_modern_list_with_detail_layout():
 
     assert "ContentSurface" in customer_source
     assert "WorkspaceCard" in customer_source
-    assert 'kicker="KUNDENKARTE"' in customer_source
-    assert 'kicker="KUNDENSTAMM"' in customer_source
     assert "layout.addWidget(edit_box)" in customer_source
     assert "layout.addWidget(list_box, 1)" in customer_source
     assert "ContentSurface" in product_source
     assert "WorkspaceCard" in product_source
-    assert 'kicker="PREISKARTE"' in product_source
-    assert 'kicker="ARTIKELSTAMM"' in product_source
     assert "layout.addWidget(edit_box)" in product_source
     assert "layout.addWidget(list_box, 1)" in product_source
 

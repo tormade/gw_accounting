@@ -26,7 +26,7 @@ from ..services.customer_service import (
     update_customer,
 )
 from .date_input import DateInput, to_display_date
-from .layouts import ContentSurface, PageHeader, WorkspaceCard, configure_form_layout, set_button_role, set_equal_button_widths
+from .layouts import bind_table_height, ContentSurface, PageHeader, WorkspaceCard, configure_form_layout, set_button_role, set_equal_button_widths
 
 
 CUSTOMER_PANEL_ACTIONS = {
@@ -101,7 +101,7 @@ class CustomerPanel(QWidget):
         self.status_label.setObjectName("muted")
         self.customers_table = QTableWidget(0, len(CUSTOMER_COLUMNS))
         self.customers_table.setHorizontalHeaderLabels(CUSTOMER_COLUMNS)
-        self.customers_table.setMinimumHeight(360)
+        bind_table_height(self.customers_table, min_rows=5, max_rows=14)
         self.customers_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.customers_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.customers_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
@@ -120,7 +120,6 @@ class CustomerPanel(QWidget):
             CUSTOMER_PANEL_SECTIONS[0],
             "Pflicht ist der Kundenname. Ordner, Lieferhinweise und Kontakttermin helfen später beim Tagesablauf.",
             tone="route",
-            kicker="KUNDENKARTE",
         )
         form = QFormLayout()
         configure_form_layout(form)
@@ -174,7 +173,6 @@ class CustomerPanel(QWidget):
             CUSTOMER_PANEL_SECTIONS[1],
             "Kunden unten anklicken. Archivieren blendet sie aus dem Alltag aus, Wiederherstellen holt sie zurück.",
             tone="document",
-            kicker="KUNDENSTAMM",
         )
         list_actions = QHBoxLayout()
         self.refresh_button = self._button("refreshCustomersButton")

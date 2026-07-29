@@ -30,7 +30,7 @@ from ..services.customer_service import list_active_customers
 from ..services.report_service import CustomerInvoiceWarning, get_customer_invoice_warning
 from .background_task import BackgroundTask
 from .date_input import to_display_date
-from .layouts import ContentSurface, InspectorPanel, PageHeader, ResponsiveSplitter, WorkspaceCard, set_button_role
+from .layouts import bind_table_height, ContentSurface, InspectorPanel, PageHeader, ResponsiveSplitter, WorkspaceCard, set_button_role
 from .searchable_select import SearchableSelect
 
 
@@ -209,7 +209,6 @@ class CustomerFolderPanel(QWidget):
             "Kunden finden",
             "Suche einen Kunden. Danach zeigt die rechte Seite Adresse, Zahlart, Hinweise und den besten nächsten Schritt.",
             tone="route",
-            kicker="ARBEITSPLATZ",
         )
         workspace_card.layout.addWidget(self.customer_select)
         workspace_card.layout.addWidget(self.customer_guide_label)
@@ -228,12 +227,14 @@ class CustomerFolderPanel(QWidget):
         overview_layout.addWidget(assortment_title)
         overview_layout.addWidget(self.assortment_table)
         overview_layout.addWidget(self.seed_file_hint)
+        overview_layout.addStretch()
         self.customer_context_tabs.addTab(overview_tab, "Übersicht")
 
         orders_tab = QWidget()
         orders_layout = QVBoxLayout(orders_tab)
         orders_layout.addWidget(orders_title)
         orders_layout.addWidget(self.orders_table)
+        orders_layout.addStretch()
         self.customer_context_tabs.addTab(orders_tab, "Frühere Bestellungen")
 
         files_tab = QWidget()
@@ -242,6 +243,7 @@ class CustomerFolderPanel(QWidget):
         files_title.setObjectName("sectionTitle")
         files_layout.addWidget(files_title)
         files_layout.addWidget(self.files_table)
+        files_layout.addStretch()
         self.customer_context_tabs.addTab(files_tab, "Dateien")
         workspace_card.layout.addWidget(self.customer_context_tabs, 1)
         splitter.addWidget(workspace_card)
@@ -288,7 +290,8 @@ class CustomerFolderPanel(QWidget):
     def _table(self, columns: tuple[str, ...], minimum_height: int) -> QTableWidget:
         table = QTableWidget(0, len(columns))
         table.setHorizontalHeaderLabels(columns)
-        table.setMinimumHeight(minimum_height)
+        # Waechst mit dem Inhalt statt eine feste Flaeche zu strecken.
+        bind_table_height(table, min_rows=3, max_rows=12)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)

@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 
 from ..services.document_archive_service import list_documents_by_type, regenerate_document_asset
 from .date_input import to_display_date
-from .layouts import ContentSurface, PageHeader, WorkspaceCard, set_button_role
+from .layouts import bind_table_height, ContentSurface, PageHeader, WorkspaceCard, set_button_role
 
 
 DOCUMENT_ARCHIVE_COLUMNS = ("Art", "Lieferdatum", "Belegnummer", "Kunde", "Excel-Datei", "PDF-Datei", "Kundenordner", "Status")
@@ -58,7 +58,7 @@ class DocumentArchivePanel(QWidget):
         surface = ContentSurface()
         root_layout.addWidget(surface)
         layout = surface.layout
-        layout.addWidget(PageHeader(page_title, page_subtitle, kicker="BETRIEBSZENTRALE"))
+        layout.addWidget(PageHeader(page_title, page_subtitle))
 
         self.search_field = QLineEdit()
         self.search_field.setObjectName("tableSearchField")
@@ -126,7 +126,7 @@ class DocumentArchivePanel(QWidget):
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        table.setMinimumHeight(220)
+        bind_table_height(table, min_rows=4, max_rows=14)
         return table
 
     def _action_row(self, table: QTableWidget, row_map: dict[int, int], buttons: list[QPushButton]) -> QHBoxLayout:

@@ -40,6 +40,7 @@ from ..services.product_service import list_active_products
 from .date_input import DateInput, to_display_date
 from .deposit_return_presets import DEPOSIT_RETURN_PRESETS
 from .layouts import (
+    bind_table_height,
     ContentSurface,
     PageHeader,
     WorkspaceCard,
@@ -154,7 +155,7 @@ class OrderPanel(QWidget):
         self.product_select.help_label.setText("Erst Empfehlungen dieses Kunden, darunter alle Artikel.")
         self.assortment_table = QTableWidget(0, len(ASSORTMENT_COLUMNS))
         self.assortment_table.setHorizontalHeaderLabels(ASSORTMENT_COLUMNS)
-        self.assortment_table.setMinimumHeight(180)
+        bind_table_height(self.assortment_table, min_rows=3, max_rows=12)
         self.assortment_table.setVisible(False)
         self.assortment_table.setAccessibleName("Interne Vorschlagsliste bisher bestellter Artikel")
         self.assortment_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -188,7 +189,7 @@ class OrderPanel(QWidget):
         self.deposit_return_eur.setPlaceholderText("z. B. 4,80")
         self.order_lines_table = QTableWidget(0, len(ORDER_LINE_COLUMNS))
         self.order_lines_table.setHorizontalHeaderLabels(ORDER_LINE_COLUMNS)
-        self.order_lines_table.setMinimumHeight(220)
+        bind_table_height(self.order_lines_table, min_rows=4, max_rows=14)
         self.order_lines_table.setMaximumWidth(1040)
         order_lines_header = self.order_lines_table.horizontalHeader()
         order_lines_header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -198,7 +199,7 @@ class OrderPanel(QWidget):
         self.order_lines_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.deposit_returns_table = QTableWidget(0, len(DEPOSIT_RETURN_COLUMNS))
         self.deposit_returns_table.setHorizontalHeaderLabels(DEPOSIT_RETURN_COLUMNS)
-        self.deposit_returns_table.setMaximumHeight(120)
+        bind_table_height(self.deposit_returns_table, min_rows=2, max_rows=6)
         self.deposit_returns_table.setMaximumWidth(1040)
         self.deposit_returns_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.order_total_label = QLabel("Bestellsumme: 0,00 EUR")
@@ -282,7 +283,6 @@ class OrderPanel(QWidget):
             ORDER_PANEL_SECTIONS[0],
             "Oben stehen die Angaben, die beim Telefonat und für den Beleg wichtig sind.",
             tone="route",
-            kicker="TELEFON",
         )
         customer_layout.addWidget(self.order_mode_label)
         customer_form = QFormLayout()
@@ -307,7 +307,6 @@ class OrderPanel(QWidget):
             "Mengenliste bearbeiten",
             "Alle bekannten Artikel stehen direkt in der Liste. In der Spalte Menge tragen Sie nur ein, was heute geliefert werden soll. 0 bleibt auf dem Beleg sichtbar.",
             tone="document",
-            kicker="BESTELLUNG",
         )
         quantity_hint = QLabel("Die Liste wird nach Kundenauswahl automatisch mit den letzten Artikeln gefüllt.")
         quantity_hint.setObjectName("sectionSubtitle")
@@ -374,7 +373,7 @@ class OrderPanel(QWidget):
         deposit_return_actions.addWidget(self.remove_deposit_return_button)
         deposit_return_actions.addStretch()
         deposit_return_layout.addLayout(deposit_return_actions)
-        self.deposit_returns_table.setMaximumHeight(110)
+        
         deposit_return_layout.addWidget(self.deposit_returns_table)
         quantity_layout.addWidget(self.deposit_return_content)
         total_bar = QWidget()
@@ -390,7 +389,6 @@ class OrderPanel(QWidget):
             "Abschluss",
             "Erst speichern. Danach ist der Lieferschein der normale nächste Schritt.",
             tone="cash",
-            kicker="NÄCHSTER SCHRITT",
         )
         self.order_next_step_label = QLabel("Nach dem Speichern kann direkt der Lieferschein erstellt werden.")
         self.order_next_step_label.setObjectName("sectionSubtitle")

@@ -25,7 +25,7 @@ from ..services.product_service import (
     restore_product,
     update_product,
 )
-from .layouts import ContentSurface, PageHeader, WorkspaceCard, configure_form_layout, set_button_role, set_equal_button_widths
+from .layouts import bind_table_height, ContentSurface, PageHeader, WorkspaceCard, configure_form_layout, set_button_role, set_equal_button_widths
 
 
 PRODUCT_PANEL_ACTIONS = {
@@ -84,7 +84,7 @@ class ProductPanel(QWidget):
         self.status_label.setObjectName("muted")
         self.products_table = QTableWidget(0, len(PRODUCT_COLUMNS))
         self.products_table.setHorizontalHeaderLabels(PRODUCT_COLUMNS)
-        self.products_table.setMinimumHeight(360)
+        bind_table_height(self.products_table, min_rows=5, max_rows=14)
         self.products_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.products_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.products_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
@@ -104,7 +104,6 @@ class ProductPanel(QWidget):
             PRODUCT_PANEL_SECTIONS[0],
             "Produktname, Artikelnummer, Preis und Pfand sind die Basis für spätere Bestellungen.",
             tone="cash",
-            kicker="PREISKARTE",
         )
         edit_box.setMaximumHeight(500)
         form = QFormLayout()
@@ -139,7 +138,6 @@ class ProductPanel(QWidget):
             PRODUCT_PANEL_SECTIONS[1],
             "Artikel unten anklicken. Deaktivieren verhindert neue Nutzung, Wiederherstellen macht ihn wieder aktiv.",
             tone="document",
-            kicker="ARTIKELSTAMM",
         )
         list_actions = QHBoxLayout()
         self.refresh_button = self._button("refreshProductsButton")

@@ -16,7 +16,7 @@ from ..services.customer_service import list_active_customers
 from ..services.report_service import DeliveryReturnWorkItem, list_open_delivery_returns
 from ..services.workload_service import get_workload_summary
 from .date_input import to_display_date
-from .layouts import ContentSurface, MetricTile, PageHeader, set_button_role
+from .layouts import bind_table_height, ContentSurface, MetricTile, PageHeader, set_button_role
 from .searchable_select import SearchableSelect
 
 
@@ -55,7 +55,6 @@ class WorkStartPanel(QWidget):
             PageHeader(
                 "Übersicht",
                 "Kunde auswählen oder zurückgebrachte Lieferscheine abrechnen.",
-                kicker="BETRIEBSZENTRALE",
             )
         )
 
@@ -131,7 +130,7 @@ class WorkStartPanel(QWidget):
         self.returns_table = QTableWidget(0, len(RETURN_COLUMNS))
         self.returns_table.setHorizontalHeaderLabels(RETURN_COLUMNS)
         self.returns_table.setMinimumWidth(320)
-        self.returns_table.setMinimumHeight(210)
+        bind_table_height(self.returns_table, min_rows=3, max_rows=8)
         self.returns_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.returns_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.returns_table.verticalHeader().setVisible(False)

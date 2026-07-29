@@ -1,3 +1,5 @@
+from shiboken6 import isValid
+
 from PySide6.QtCore import QEvent, QSize, Qt
 from collections.abc import Iterable
 
@@ -396,6 +398,33 @@ class WorkspaceCard(QWidget):
             subtitle_label.setWordWrap(True)
             _fix_label_height(subtitle_label)
             self.layout.addWidget(subtitle_label)
+
+
+def bind_table_height(table, min_rows: int = 3, max_rows: int = 12) -> None:
+    """Laesst eine Tabelle mit ihrem Inhalt wachsen statt Leerflaeche zu strecken.
+
+    Gestreckte Tabellen sind der auffaelligste Mangel der bisherigen Flaechen: Zwei
+    Zeilen standen in einem 700 px hohen Kasten. Die Tabelle bekommt jetzt die
+    Hoehe ihrer Zeilen, mit einer Untergrenze fuer leere Listen und einer
+    Obergrenze, ab der sie selbst scrollt.
+    """
+
+    def anpassen(*_args) -> None:
+        # Das Modell ueberlebt die Tabelle kurz. Ohne diese Pruefung meldet Qt
+        # beim Schliessen "Internal C++ object already deleted".
+        if not isValid(table):
+            return
+        kopf = table.horizontalHeader().height()
+        zeilenhoehe = table.verticalHeader().defaultSectionSize() or 34
+        sichtbar = max(min_rows, min(table.rowCount(), max_rows))
+        table.setFixedHeight(kopf + sichtbar * zeilenhoehe + 2 * table.frameWidth() + 4)
+
+    modell = table.model()
+    modell.rowsInserted.connect(anpassen)
+    modell.rowsRemoved.connect(anpassen)
+    modell.modelReset.connect(anpassen)
+    table.__dict__["_hoehe_anpassen"] = anpassen
+    anpassen()
 
 
 def configure_form_layout(form: QFormLayout) -> None:

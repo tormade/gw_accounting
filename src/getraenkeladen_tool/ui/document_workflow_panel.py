@@ -36,7 +36,7 @@ from ..services.order_service import (
 from .background_task import BackgroundTask
 from .date_input import to_display_date
 from .deposit_return_presets import DEPOSIT_RETURN_PRESETS
-from .layouts import ContentSurface, PageHeader, ResponsiveSplitter, WorkspaceCard, configure_form_layout, set_button_role
+from .layouts import bind_table_height, ContentSurface, PageHeader, ResponsiveSplitter, WorkspaceCard, configure_form_layout, set_button_role
 from .searchable_select import SearchableSelect
 
 
@@ -139,11 +139,11 @@ class DocumentWorkflowPanel(QWidget):
         self.lines_table = QTableWidget(0, len(DOCUMENT_LINE_COLUMNS))
         self.lines_table.setHorizontalHeaderLabels(DOCUMENT_LINE_COLUMNS)
         self.lines_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.lines_table.setMinimumHeight(260)
+        bind_table_height(self.lines_table, min_rows=4, max_rows=14)
         self.returns_table = QTableWidget(0, len(DOCUMENT_RETURN_COLUMNS))
         self.returns_table.setHorizontalHeaderLabels(DOCUMENT_RETURN_COLUMNS)
         self.returns_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.returns_table.setMaximumHeight(150)
+        bind_table_height(self.returns_table, min_rows=2, max_rows=6)
         self.deposit_return_select = QComboBox()
         for label, cents in DEPOSIT_RETURN_PRESETS:
             self.deposit_return_select.addItem(label, cents)
@@ -188,7 +188,6 @@ class DocumentWorkflowPanel(QWidget):
             "1. Kundenbestellung suchen",
             "Kunde, Bestellnummer oder Lieferdatum eingeben. Danach diese Bestellung verwenden.",
             tone="route",
-            kicker="AUSGANG",
         )
         self.order_box = order_box
         order_layout.addWidget(self.order_select)
@@ -211,7 +210,6 @@ class DocumentWorkflowPanel(QWidget):
             "2. Artikel und Beträge prüfen",
             "Nur Beleg-Korrektur: Diese Änderungen speichern keine neue Vorlage im Kundenordner.",
             tone="document",
-            kicker="BELEGWERKSTATT",
         )
         document_layout.addWidget(self.order_summary)
         self.change_order_button = QPushButton("Andere Bestellung wählen")

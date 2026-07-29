@@ -10,7 +10,7 @@ from ..services.checklist_service import (
     resolve_price_mismatch,
 )
 from ..services.product_service import list_active_products
-from .layouts import ContentSurface, InspectorPanel, PageHeader, ResponsiveSplitter, WorkspaceCard, set_button_role
+from .layouts import bind_table_height, ContentSurface, InspectorPanel, PageHeader, ResponsiveSplitter, WorkspaceCard, set_button_role
 from .searchable_select import SearchableSelect
 
 
@@ -39,7 +39,7 @@ class ChecklistPanel(QWidget):
         self.summary_label.setObjectName("muted")
         self.issue_table = QTableWidget(0, len(CHECKLIST_COLUMNS))
         self.issue_table.setHorizontalHeaderLabels(CHECKLIST_COLUMNS)
-        self.issue_table.setMinimumHeight(420)
+        bind_table_height(self.issue_table, min_rows=4, max_rows=14)
         self.issue_table.setAlternatingRowColors(True)
         self.issue_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.issue_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -92,7 +92,6 @@ class ChecklistPanel(QWidget):
             "Offene Punkte",
             "Blocker, Preisabweichungen, Artikelzuordnungen und Kundendaten-Konflikte.",
             tone="audit",
-            kicker="ADMIN",
         )
         toolbar = QHBoxLayout()
         toolbar.addWidget(self.refresh_button)

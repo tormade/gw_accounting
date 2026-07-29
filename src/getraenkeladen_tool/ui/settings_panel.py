@@ -102,7 +102,6 @@ class SettingsPanel(QWidget):
             SETTINGS_PANEL_SECTIONS[0],
             "Die Excel-Dateien werden nur gelesen. Änderungen landen in der Datenbank und werden protokolliert.",
             tone="audit",
-            kicker="IMPORT",
         )
         import_layout = import_box.layout
         import_form = QFormLayout()
