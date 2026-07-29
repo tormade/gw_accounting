@@ -949,3 +949,54 @@ def test_product_panel_marks_missing_required_name_inline():
     assert 'setProperty("state", "error")' in source
     assert "Bitte Produktnamen eintragen." in source
     assert "self.product_name.setFocus()" in source
+
+
+def test_customer_inspector_does_not_overlap_text_and_buttons(session, tmp_path):
+    """Im schmalen Inspector darf der Hinweis nicht unter den Schaltflaechen verschwinden.
+
+    Der Fehler trat nur im echten Fenster auf: Der Inspector meldete eine zu
+    kleine Gesamthoehe, weil die Standard-Groessenempfehlung den Zeilenumbruch
+    bei der tatsaechlichen Breite nicht einrechnet. Qt hat die Texte daraufhin
+    gestaucht und die Schaltflaechen legten sich darueber.
+    """
+    from getraenkeladen_tool.config import AppConfig
+    from getraenkeladen_tool.db import create_session_factory
+    from getraenkeladen_tool.schemas import CustomerCreate
+    from getraenkeladen_tool.services.customer_service import create_customer
+    from getraenkeladen_tool.ui.main_window import MainWindow
+
+    app = _app()
+    # Ohne echten Kundenordner entsteht der lange dreizeilige Hinweis.
+    customer = create_customer(
+        session,
+        CustomerCreate(name="Metzgerei Karl", folder_path=str(tmp_path / "fehlt" / "Metzgerei Karl")),
+    )
+    session_factory = create_session_factory(AppConfig(base_dir=tmp_path))
+
+    # Das Stylesheet bestimmt Schrift und Innenabstaende und damit, wie oft ein
+    # Text umbricht. Ohne es tritt die Stauchung nicht auf.
+    previous_stylesheet = app.styleSheet()
+    app.setStyleSheet(APP_STYLESHEET)
+    try:
+        window = MainWindow(session_factory=session_factory)
+        window.resize(1440, 860)
+        window.show()
+        window.open_customer_focus(customer.id)
+        _wait_until(lambda: not window.customer_folder_panel._customer_load_task.is_running)
+
+        inspector = window.customer_folder_panel.inspector
+        boxes = []
+        for index in range(inspector.body.count()):
+            widget = inspector.body.itemAt(index).widget()
+            if widget is None or not widget.isVisibleTo(inspector):
+                continue
+            label = widget.text()[:40] if hasattr(widget, "text") else widget.__class__.__name__
+            boxes.append((widget.geometry().top(), widget.geometry().bottom(), label))
+
+        overlaps = [(a[2], b[2]) for a, b in zip(boxes, boxes[1:]) if a[1] >= b[0]]
+        assert overlaps == [], f"Ueberlappende Elemente im Inspector: {overlaps}"
+
+        hint = window.customer_folder_panel.customer_next_step_label
+        assert hint.height() >= hint.heightForWidth(hint.width())
+    finally:
+        app.setStyleSheet(previous_stylesheet)

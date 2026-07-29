@@ -1,4 +1,4 @@
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QSize, Qt
 from collections.abc import Iterable
 
 from PySide6.QtWidgets import (
@@ -100,6 +100,30 @@ class InspectorPanel(QWidget):
         self.body.setSpacing(10)
         self.layout.addLayout(self.body)
         self.layout.addStretch()
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802 - Qt-API
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802 - Qt-API
+        return max(super().heightForWidth(width), self.layout.heightForWidth(width))
+
+    def sizeHint(self):  # noqa: N802 - Qt-API
+        return self._hint_with_wrapped_text(super().sizeHint())
+
+    def minimumSizeHint(self):  # noqa: N802 - Qt-API
+        return self._hint_with_wrapped_text(super().minimumSizeHint())
+
+    def _hint_with_wrapped_text(self, hint):
+        """Rechnet die Hoehe umbrechender Texte bei der echten Breite ein.
+
+        Der Inspector ist schmal, deshalb brauchen Hinweise wie "Ablage:
+        Kundenordner fehlt" mehrere Zeilen. Die Standard-Groessenempfehlung wird
+        aber an der breiteren Wunschbreite berechnet und faellt dadurch zu klein
+        aus. Die Folge war zu wenig Platz: Qt hat die Texte gestaucht und die
+        Schaltflaechen darunter haben sie ueberlappt.
+        """
+        width = self.width() or hint.width()
+        return QSize(hint.width(), max(hint.height(), self.layout.heightForWidth(width)))
 
     def set_heading(self, title: str, subtitle: str = "") -> None:
         self.title_label.setText(title)
