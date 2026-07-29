@@ -182,10 +182,10 @@ class DocumentWorkflowPanel(QWidget):
         )
 
         body = ResponsiveSplitter()
-        layout.addWidget(body, 1)
+        layout.addWidget(body)
 
         order_box, order_layout = self._section(
-            "1. Kundenbestellung suchen",
+            "Kundenbestellung suchen",
             "Kunde, Bestellnummer oder Lieferdatum eingeben. Danach diese Bestellung verwenden.",
             tone="route",
         )
@@ -207,16 +207,19 @@ class DocumentWorkflowPanel(QWidget):
         body.addWidget(order_box)
 
         document_box, document_layout = self._section(
-            "2. Artikel und Beträge prüfen",
+            "Artikel und Beträge prüfen",
             "Nur Beleg-Korrektur: Diese Änderungen speichern keine neue Vorlage im Kundenordner.",
             tone="document",
         )
         document_layout.addWidget(self.order_summary)
         self.change_order_button = QPushButton("Andere Bestellung wählen")
         self.change_order_button.setObjectName("secondaryActionButton")
-        set_button_role(self.change_order_button, "secondary")
+        set_button_role(self.change_order_button, "quiet")
         self.change_order_button.setVisible(False)
-        document_layout.addWidget(self.change_order_button)
+        change_order_row = QHBoxLayout()
+        change_order_row.addWidget(self.change_order_button)
+        change_order_row.addStretch()
+        document_layout.addLayout(change_order_row)
 
         self.create_both_button = QPushButton(self.create_both_button_text)
         self.create_both_button.setObjectName("primaryAction")
@@ -224,7 +227,7 @@ class DocumentWorkflowPanel(QWidget):
 
         self.document_tabs = QTabWidget()
         self.document_tabs.setUsesScrollButtons(False)
-        document_layout.addWidget(self.document_tabs, 1)
+        document_layout.addWidget(self.document_tabs)
 
         positions_tab = QWidget()
         positions_layout = QVBoxLayout(positions_tab)
@@ -320,6 +323,7 @@ class DocumentWorkflowPanel(QWidget):
         body.addWidget(document_box)
         body.setStretchFactor(0, 1)
         body.setStretchFactor(1, 2)
+        layout.addStretch()
         layout.addWidget(self.status_label)
 
         self.refresh_button.clicked.connect(self.refresh_orders)

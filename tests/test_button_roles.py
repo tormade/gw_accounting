@@ -65,7 +65,8 @@ def test_main_workflows_assign_roles_by_intent_instead_of_object_name():
         assert customer_folder.new_order_button.property("role") == "primary"
         assert customer_folder.open_folder_button.property("role") == "quiet"
         assert document.create_both_button.property("role") == "primary"
-        assert document.change_order_button.property("role") == "secondary"
+        # "Andere Bestellung waehlen" ist eine Ausweichaktion, keine gleichrangige Alternative.
+        assert document.change_order_button.property("role") == "quiet"
         assert document.remove_line_button.property("role") == "danger"
         assert order.save_order_button.property("role") == "primary"
         assert order.remove_line_button.property("role") == "danger"
