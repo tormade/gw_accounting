@@ -35,9 +35,20 @@ class DocumentArchivePanel(QWidget):
     document_open_requested = Signal(str, int)
     order_open_requested = Signal(int)
 
-    def __init__(self, session_factory=None) -> None:
+    def __init__(
+        self,
+        session_factory=None,
+        document_type_filter: str | None = None,
+        page_title: str = "Belegarchiv",
+        page_subtitle: str = (
+            "Bisher erstellte Rechnungen und Lieferscheine finden, Excel/PDF öffnen "
+            "oder direkt in den Kundenordner springen."
+        ),
+    ) -> None:
         super().__init__()
         self.session_factory = session_factory
+        # Fest eingestellter Belegtyp fuer eigene Bereiche wie "Lieferscheine".
+        self.document_type_filter = document_type_filter
         self.document_ids_by_row = {}
         self.documents_by_id = {}
         self.document_action_buttons = []
@@ -47,20 +58,18 @@ class DocumentArchivePanel(QWidget):
         surface = ContentSurface()
         root_layout.addWidget(surface)
         layout = surface.layout
-        layout.addWidget(
-            PageHeader(
-                "Belegarchiv",
-                "Bisher erstellte Rechnungen und Lieferscheine finden, Excel/PDF öffnen oder direkt in den Kundenordner springen.",
-            )
-        )
+        layout.addWidget(PageHeader(page_title, page_subtitle, kicker="BETRIEBSZENTRALE"))
 
         self.search_field = QLineEdit()
         self.search_field.setObjectName("tableSearchField")
         self.search_field.setPlaceholderText("Kunde, Nummer oder Datum suchen")
         self.document_filter = QComboBox()
-        self.document_filter.addItem("Alle Belege", "all")
-        self.document_filter.addItem("Nur Rechnungen", "Rechnung")
-        self.document_filter.addItem("Nur Lieferscheine", "Lieferschein")
+        if self.document_type_filter is None:
+            self.document_filter.addItem("Alle Belege", "all")
+            self.document_filter.addItem("Nur Rechnungen", "Rechnung")
+            self.document_filter.addItem("Nur Lieferscheine", "Lieferschein")
+        else:
+            self.document_filter.addItem("Alle", self.document_type_filter)
         self.document_filter.addItem("Fehlende Dateien", "missing")
         search_box = WorkspaceCard(
             "Suchen",
@@ -148,8 +157,15 @@ class DocumentArchivePanel(QWidget):
             return
         session = self.session_factory()
         try:
-            invoices = list_documents_by_type(session, "Rechnung")
-            delivery_notes = list_documents_by_type(session, "Lieferschein")
+            if self.document_type_filter == "Lieferschein":
+                invoices = []
+                delivery_notes = list_documents_by_type(session, "Lieferschein")
+            elif self.document_type_filter == "Rechnung":
+                invoices = list_documents_by_type(session, "Rechnung")
+                delivery_notes = []
+            else:
+                invoices = list_documents_by_type(session, "Rechnung")
+                delivery_notes = list_documents_by_type(session, "Lieferschein")
             self.documents_by_id = {
                 document.id: {
                     "excel_path": Path(document.excel_path),

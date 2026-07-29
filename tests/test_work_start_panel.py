@@ -67,7 +67,7 @@ def test_main_window_opens_work_start_as_first_arbeiten_screen():
 
     assert "from .work_start_panel import WorkStartPanel" in source
     assert "self.work_start_panel = WorkStartPanel(session_factory=session_factory)" in source
-    assert "self.work_workspace = AdaptiveStack()" in source
+    assert "self.delivery_workspace = AdaptiveStack()" in source
     assert 'tabs.addTab(self.work_start_panel, "Start")' not in source
     assert "self.work_start_panel.customer_search_requested.connect(self.open_customer_folder_tab)" in source
     assert "self.work_start_panel.customer_selected.connect(self.open_customer_focus)" in source

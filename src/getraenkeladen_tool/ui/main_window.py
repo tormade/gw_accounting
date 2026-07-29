@@ -20,7 +20,7 @@ from .data_admin_panel import DataAdminPanel
 from .customer_panel import CustomerPanel
 from .document_archive_panel import DocumentArchivePanel
 from .document_workflow_panel import DeliveryNotePanel, InvoicePanel, ReturnInvoicePanel
-from .layouts import AdaptiveStack, SidebarNavigation, set_button_role
+from .layouts import AdaptiveStack, AppSidebar, set_button_role
 from .management_home_panel import ManagementHomePanel
 from .order_panel import OrderPanel
 from .product_panel import ProductPanel
@@ -29,9 +29,13 @@ from .settings_panel import SettingsPanel
 from .work_start_panel import WorkStartPanel
 
 
+# Navigation nach Objekten: Der Anwender waehlt zuerst, womit er arbeitet, und
+# nicht, in welchem Arbeitsmodus er ist.
 MAIN_TABS = (
-    "Start",
-    "Arbeiten",
+    "Übersicht",
+    "Kunden",
+    "Aufträge",
+    "Lieferscheine",
     "Rechnungen",
     "Verwaltung",
 )
@@ -106,16 +110,27 @@ class MainWindow(QMainWindow):
         self.product_panel = ProductPanel(session_factory=session_factory)
         self.open_items_panel = ReportPanel(session_factory=session_factory)
         self.document_archive_panel = DocumentArchivePanel(session_factory=session_factory)
+        # Eigene Instanz: Der Lieferschein-Bereich zeigt dieselbe Liste, aber
+        # dauerhaft auf Lieferscheine gefiltert. Ein Widget kann nur in einem
+        # Stapel gleichzeitig haengen.
+        self.delivery_notes_panel = DocumentArchivePanel(
+            session_factory=session_factory,
+            document_type_filter="Lieferschein",
+            page_title="Lieferscheine",
+            page_subtitle="Erstellte Lieferscheine finden, Datei öffnen oder den Rücklauf abrechnen.",
+        )
         self.settings_panel = SettingsPanel(session_factory=session_factory)
         self.checklist_panel = ChecklistPanel(session_factory=session_factory)
         self.data_admin_panel = DataAdminPanel(session_factory=session_factory, config=config)
         self.management_home_panel = ManagementHomePanel()
-        self.work_workspace = self._work_workspace()
+        self.delivery_workspace = self._delivery_workspace()
         self.management_workspace = self._management_workspace()
         self._loaded_management_panels: set[QWidget] = set()
         self.refreshable_panels = {
-            "Start": (self.work_start_panel.refresh,),
-            "Arbeiten": (self.refresh_active_work_panel,),
+            "Übersicht": (self.work_start_panel.refresh,),
+            "Kunden": (self.customer_folder_panel.refresh_customers,),
+            "Aufträge": (self.order_panel.refresh_orders,),
+            "Lieferscheine": (self.refresh_active_delivery_panel,),
             "Rechnungen": (self.open_items_panel.refresh_all_lists,),
             "Verwaltung": (self.refresh_active_management_panel,),
         }
@@ -129,6 +144,8 @@ class MainWindow(QMainWindow):
         self.order_panel.invoice_requested.connect(self.open_invoice_for_order)
         self.document_archive_panel.document_open_requested.connect(self.open_document_from_archive)
         self.document_archive_panel.order_open_requested.connect(self.open_order_for_id)
+        self.delivery_notes_panel.document_open_requested.connect(self.open_document_from_archive)
+        self.delivery_notes_panel.order_open_requested.connect(self.open_order_for_id)
         self.work_start_panel.customer_search_requested.connect(self.open_customer_folder_tab)
         self.work_start_panel.customer_selected.connect(self.open_customer_focus)
         self.work_start_panel.return_selected.connect(self.open_return_for_order)
@@ -141,40 +158,41 @@ class MainWindow(QMainWindow):
         shell_layout = QHBoxLayout(app_shell)
         shell_layout.setContentsMargins(0, 0, 0, 0)
         shell_layout.setSpacing(0)
-        self.navigation = SidebarNavigation(MAIN_TABS)
+        self.sidebar = AppSidebar(MAIN_TABS)
+        self.navigation = self.sidebar.navigation
         self.pages = QStackedWidget()
         self.pages.addWidget(self._scrollable_tab(self.work_start_panel))
-        self.pages.addWidget(self._scrollable_tab(self.work_workspace))
+        self.pages.addWidget(self._scrollable_tab(self.customer_folder_panel))
+        self.pages.addWidget(self._scrollable_tab(self.order_panel))
+        self.pages.addWidget(self._scrollable_tab(self.delivery_workspace))
         self.pages.addWidget(self._scrollable_tab(self.open_items_panel))
         self.pages.addWidget(self._scrollable_tab(self.management_workspace))
         self.navigation.currentRowChanged.connect(self.show_main_page)
         self.navigation.currentRowChanged.connect(self.refresh_current_tab)
         self.navigation.itemClicked.connect(self.open_navigation_item)
         self.management_workspace.currentChanged.connect(self.refresh_active_management_panel)
-        shell_layout.addWidget(self.navigation)
+        shell_layout.addWidget(self.sidebar)
         shell_layout.addWidget(self.pages, 1)
         root_layout.addWidget(app_shell, 1)
         self.setCentralWidget(root)
 
     def open_customer_folder_tab(self) -> None:
-        self.work_workspace.setCurrentWidget(self.customer_folder_panel)
-        self.navigation.setCurrentRow(MAIN_TABS.index("Arbeiten"))
+        self.navigation.setCurrentRow(MAIN_TABS.index("Kunden"))
 
     def open_customer_focus(self, customer_id: int) -> None:
-        self.work_workspace.setCurrentWidget(self.customer_folder_panel)
-        self.navigation.setCurrentRow(MAIN_TABS.index("Arbeiten"))
+        self.navigation.setCurrentRow(MAIN_TABS.index("Kunden"))
         self.customer_folder_panel.customer_select.select_value(customer_id)
         self.customer_folder_panel.load_selected_customer()
 
     def open_work_start_tab(self) -> None:
         self.work_start_panel.refresh()
-        start_index = MAIN_TABS.index("Start")
+        start_index = MAIN_TABS.index("Übersicht")
         self.pages.setCurrentIndex(start_index)
         if self.navigation.currentRow() != start_index:
             self.navigation.setCurrentRow(start_index)
 
     def open_navigation_item(self, item) -> None:
-        if self.navigation.row(item) == MAIN_TABS.index("Start"):
+        if self.navigation.row(item) == MAIN_TABS.index("Übersicht"):
             self.open_work_start_tab()
 
     def open_open_items_tab(self) -> None:
@@ -185,8 +203,7 @@ class MainWindow(QMainWindow):
         self.management_workspace.setCurrentWidget(self.checklist_panel)
 
     def open_orders_tab(self) -> None:
-        self.work_workspace.setCurrentWidget(self.order_panel)
-        self.navigation.setCurrentRow(MAIN_TABS.index("Arbeiten"))
+        self.navigation.setCurrentRow(MAIN_TABS.index("Aufträge"))
 
     def show_main_page(self, index: int) -> None:
         self.pages.setCurrentIndex(index)
@@ -232,8 +249,8 @@ class MainWindow(QMainWindow):
         self._open_document_dialog(InvoicePanel, order_id, "Rechnung erstellen")
 
     def open_return_for_order(self, order_id: int) -> None:
-        self.work_workspace.setCurrentWidget(self.return_invoice_panel)
-        self.navigation.setCurrentRow(MAIN_TABS.index("Arbeiten"))
+        self.delivery_workspace.setCurrentWidget(self.return_invoice_panel)
+        self.navigation.setCurrentRow(MAIN_TABS.index("Lieferscheine"))
         self.return_invoice_panel.select_order(order_id)
 
     def _open_document_dialog(self, panel_class, order_id: int, title: str) -> None:
@@ -266,11 +283,10 @@ class MainWindow(QMainWindow):
         for refresh in self.refreshable_panels.get(tab_name, ()):
             refresh()
 
-    def refresh_active_work_panel(self, _index: int | None = None) -> None:
-        current_panel = self.work_workspace.currentWidget()
+    def refresh_active_delivery_panel(self, _index: int | None = None) -> None:
+        current_panel = self.delivery_workspace.currentWidget()
         refresh_handlers = {
-            self.work_start_panel: (self.work_start_panel.refresh,),
-            self.customer_folder_panel: (self.customer_folder_panel.refresh_customers,),
+            self.delivery_notes_panel: (self.delivery_notes_panel.refresh_archive,),
             self.return_invoice_panel: (self.return_invoice_panel.refresh_orders,),
         }
         for refresh in refresh_handlers.get(current_panel, ()):
@@ -302,14 +318,14 @@ class MainWindow(QMainWindow):
         scroll_area.setWidget(panel)
         return scroll_area
 
-    def _work_workspace(self) -> QStackedWidget:
-        self.work_workspace = AdaptiveStack()
-        self.work_workspace.setObjectName("workStateStack")
-        self.work_workspace.addWidget(self.customer_folder_panel)
-        self.work_workspace.addWidget(self.order_panel)
-        self.work_workspace.addWidget(self.return_invoice_panel)
-        self.work_workspace.currentChanged.connect(self.refresh_active_work_panel)
-        return self.work_workspace
+    def _delivery_workspace(self) -> QStackedWidget:
+        """Lieferscheine: Liste der Belege und daneben die Ruecklauf-Werkstatt."""
+        self.delivery_workspace = AdaptiveStack()
+        self.delivery_workspace.setObjectName("deliveryStateStack")
+        self.delivery_workspace.addWidget(self.delivery_notes_panel)
+        self.delivery_workspace.addWidget(self.return_invoice_panel)
+        self.delivery_workspace.currentChanged.connect(self.refresh_active_delivery_panel)
+        return self.delivery_workspace
 
     def _management_workspace(self) -> QStackedWidget:
         stack = AdaptiveStack()

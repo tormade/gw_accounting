@@ -1,5 +1,6 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QHBoxLayout,
     QAbstractItemView,
     QHeaderView,
     QLabel,
@@ -13,8 +14,9 @@ from PySide6.QtWidgets import (
 
 from ..services.customer_service import list_active_customers
 from ..services.report_service import DeliveryReturnWorkItem, list_open_delivery_returns
+from ..services.workload_service import get_workload_summary
 from .date_input import to_display_date
-from .layouts import ContentSurface, PageHeader, set_button_role
+from .layouts import ContentSurface, MetricTile, PageHeader, set_button_role
 from .searchable_select import SearchableSelect
 
 
@@ -51,10 +53,22 @@ class WorkStartPanel(QWidget):
 
         column_layout.addWidget(
             PageHeader(
-                "Start",
+                "Übersicht",
                 "Kunde auswählen oder zurückgebrachte Lieferscheine abrechnen.",
+                kicker="BETRIEBSZENTRALE",
             )
         )
+
+        # Kennzahlen zuerst: Beim Blick auf den Bildschirm soll sofort klar sein,
+        # wie viel Arbeit heute offen ist.
+        self.metric_orders = MetricTile("Offene Aufträge", "0")
+        self.metric_returns = MetricTile("Offene Rückläufe", "0")
+        self.metric_invoices = MetricTile("Offene Rechnungen", "0,00 EUR")
+        metric_row = QHBoxLayout()
+        metric_row.setSpacing(16)
+        for tile in (self.metric_orders, self.metric_returns, self.metric_invoices):
+            metric_row.addWidget(tile, 1)
+        column_layout.addLayout(metric_row)
 
         work_flow = QVBoxLayout()
         work_flow.setSpacing(16)
@@ -172,11 +186,19 @@ class WorkStartPanel(QWidget):
                 )
                 for customer in customers
             )
-            self.show_returns(list_open_delivery_returns(session))
+            returns = list_open_delivery_returns(session)
+            self.show_returns(returns)
+            self._update_metrics(session, returns)
         finally:
             if session is not None:
                 session.close()
             self._is_refreshing = False
+
+    def _update_metrics(self, session, returns) -> None:
+        summary = get_workload_summary(session)
+        self.metric_orders.set_value(str(summary.open_orders))
+        self.metric_returns.set_value(str(len(returns)))
+        self.metric_invoices.set_value(f"{summary.open_invoice_amount_cents / 100:.2f} EUR".replace(".", ","))
 
     def open_selected_customer(self) -> None:
         if self._is_refreshing:

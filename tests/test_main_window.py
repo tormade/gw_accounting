@@ -29,10 +29,9 @@ def _wait_until(predicate, timeout_seconds: float = 2.0) -> None:
     assert predicate()
 
 
-def test_main_window_exposes_task_oriented_tabs():
-    assert MAIN_TABS == ("Start", "Arbeiten", "Rechnungen", "Verwaltung")
-    assert "Bestellungen" not in MAIN_TABS
-    assert "Belege" not in MAIN_TABS
+def test_main_window_navigates_by_objects():
+    """Navigation nach Objekten: erst waehlen, womit gearbeitet wird."""
+    assert MAIN_TABS == ("Übersicht", "Kunden", "Aufträge", "Lieferscheine", "Rechnungen", "Verwaltung")
 
 
 def test_start_page_opens_arbeiten_after_a_customer_is_selected():
@@ -41,8 +40,8 @@ def test_start_page_opens_arbeiten_after_a_customer_is_selected():
 
     window = MainWindow(session_factory=None)
 
-    assert window.pages.count() == 4
-    assert window.navigation.currentRow() == MAIN_TABS.index("Start")
+    assert window.pages.count() == len(MAIN_TABS)
+    assert window.navigation.currentRow() == MAIN_TABS.index("Übersicht")
     assert window.pages.currentWidget().widget() is window.work_start_panel
 
 
@@ -61,22 +60,21 @@ def test_start_navigation_clears_previous_customer_selection(session, tmp_path):
     window.work_start_panel.customer_select.select_value(customer.id)
     _wait_until(lambda: not window.customer_folder_panel._customer_load_task.is_running)
 
-    assert window.navigation.currentRow() == MAIN_TABS.index("Arbeiten")
+    assert window.navigation.currentRow() == MAIN_TABS.index("Kunden")
 
-    window.navigation.setCurrentRow(MAIN_TABS.index("Start"))
+    window.navigation.setCurrentRow(MAIN_TABS.index("Übersicht"))
 
-    assert window.navigation.currentRow() == MAIN_TABS.index("Start")
+    assert window.navigation.currentRow() == MAIN_TABS.index("Übersicht")
     assert window.pages.currentWidget().widget() is window.work_start_panel
     assert window.work_start_panel.customer_select.current_value() is None
     assert window.work_start_panel.customer_select.search_input.text() == ""
 
     window.open_customer_folder_tab()
 
-    assert window.navigation.currentRow() == MAIN_TABS.index("Arbeiten")
-    assert window.pages.currentWidget().widget() is window.work_workspace
-    assert window.work_workspace.currentWidget() is window.customer_folder_panel
+    assert window.navigation.currentRow() == MAIN_TABS.index("Kunden")
+    assert window.pages.currentWidget().widget() is window.customer_folder_panel
 
-    window.navigation.setCurrentRow(MAIN_TABS.index("Start"))
+    window.navigation.setCurrentRow(MAIN_TABS.index("Übersicht"))
 
     assert window.pages.currentWidget().widget() is window.work_start_panel
 
@@ -142,8 +140,8 @@ def test_main_window_uses_sidebar_app_shell_instead_of_top_tabs():
     source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
 
     assert "QStackedWidget" in source
-    assert "SidebarNavigation" in source
-    assert "self.navigation = SidebarNavigation(MAIN_TABS)" in source
+    assert "AppSidebar" in source
+    assert "self.sidebar = AppSidebar(MAIN_TABS)" in source
     assert "self.pages = QStackedWidget()" in source
     assert "self.navigation.currentRowChanged.connect(self.show_main_page)" in source
     assert "def show_main_page" in source
@@ -176,7 +174,8 @@ def test_arbeiten_shell_no_longer_wires_dashboard_as_workflow_entry():
     assert "def open_customer_folder_tab" in source
     assert "def open_open_items_tab" in source
     assert "def open_checklist_tab" in source
-    assert 'MAIN_TABS.index("Arbeiten")' in source
+    assert 'MAIN_TABS.index("Kunden")' in source
+    assert 'MAIN_TABS.index("Aufträge")' in source
     assert 'MAIN_TABS.index("Rechnungen")' in source
     assert 'MAIN_TABS.index("Verwaltung")' in source
 
@@ -223,10 +222,11 @@ def test_theme_uses_winklmeier_work_tool_direction():
 def test_theme_uses_light_apple_like_shell_without_global_header_bar():
     assert "QWidget#appToolbar" not in APP_STYLESHEET
     assert "QLineEdit#toolbarSearch" not in APP_STYLESHEET
-    assert "QListWidget#sidebarNavigation {\n    background: #f5f5f7;" in APP_STYLESHEET
-    assert "background: #111111;" not in APP_STYLESHEET
+    assert "QWidget#appSidebar {\n    background: #ffffff;" in APP_STYLESHEET
     assert "QWidget#brandHeader" not in APP_STYLESHEET
-    assert "QListWidget#sidebarNavigation::item:selected {\n    background: #ffffff;" in APP_STYLESHEET
+    assert "QListWidget#sidebarNavigation::item:selected {\n    background: #f1f1f1;" in APP_STYLESHEET
+    # Markenrot markiert den aktiven Bereich, wie die rote Linie auf der Website
+    assert "border-left: 4px solid #d1050c;" in APP_STYLESHEET
 
 
 def test_theme_uses_workshop_not_ai_card_geometry():
@@ -370,18 +370,16 @@ def test_target_state_navigation_prioritizes_customer_folder_path():
 
     source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
 
-    assert MAIN_TABS == ("Start", "Arbeiten", "Rechnungen", "Verwaltung")
+    assert MAIN_TABS == ("Übersicht", "Kunden", "Aufträge", "Lieferscheine", "Rechnungen", "Verwaltung")
     assert "Heute" not in MAIN_TABS
-    assert "Bestellungen" not in MAIN_TABS
-    assert "Belege" not in MAIN_TABS
     assert 'tabs.addTab(self.dashboard_panel, "Heute")' not in source
     assert 'tabs.addTab(self.customer_folder_panel, "Kunden")' not in source
-    assert 'self.work_workspace = AdaptiveStack()' in source
+    assert 'self.delivery_workspace = AdaptiveStack()' in source
     assert 'self.pages.addWidget(self._scrollable_tab(self.work_start_panel))' in source
-    assert 'self.work_workspace.addWidget(self.customer_folder_panel)' in source
+    assert 'self.pages.addWidget(self._scrollable_tab(self.customer_folder_panel))' in source
     assert '"Kunde & Bestellung"' not in source
     assert '"Auftraege"' not in source
-    assert 'MAIN_TABS.index("Arbeiten")' in source
+    assert 'MAIN_TABS.index("Kunden")' in source
 
 
 def test_main_window_uses_real_checklist_panel_for_migration_conflicts():
@@ -535,15 +533,15 @@ def test_main_window_embeds_customer_folder_as_second_page_and_wires_actions():
 
     assert "from .customer_folder_panel import CustomerFolderPanel" in source
     assert "self.customer_folder_panel = CustomerFolderPanel(session_factory=session_factory)" in source
-    assert "self.pages.addWidget(self._scrollable_tab(self.work_workspace))" in source
-    assert "self.work_workspace.addWidget(self.customer_folder_panel)" in source
+    assert "self.pages.addWidget(self._scrollable_tab(self.customer_folder_panel))" in source
+    assert "self.pages.addWidget(self._scrollable_tab(self.customer_folder_panel))" in source
     assert "self.customer_folder_panel.new_order_requested.connect(self.open_new_order_for_customer)" in source
     assert "self.order_panel.open_new_order_for_customer(customer_id)" in source
     assert "self.customer_folder_panel.delivery_note_requested.connect(self.open_delivery_note_for_order)" in source
     assert "self.customer_folder_panel.invoice_requested.connect(self.open_invoice_for_order)" in source
     assert "self.customer_folder_panel.order_open_requested.connect(self.open_order_for_id)" in source
     assert "self.customer_folder_panel.new_order_requested.connect(self.open_new_order_for_customer)" in source
-    assert '"Lieferscheine"' not in source
+    assert '"Lieferscheine"' in source
     assert '"Rechnungen"' in source
 
 
@@ -554,7 +552,7 @@ def test_customer_folder_request_opens_order_tab_not_customer_tab():
 
     assert "def open_new_order_for_customer" in source
     assert "self.open_orders_tab()" in source
-    assert "self.work_workspace.setCurrentWidget(self.order_panel)" in source
+    assert 'self.navigation.setCurrentRow(MAIN_TABS.index("Aufträge"))' in source
     assert "self.order_panel.open_new_order_for_customer(customer_id)" in source
     assert "self.open_customer_folder_tab()\n        self.order_panel.open_new_order_for_customer(customer_id)" not in source
 
@@ -564,9 +562,9 @@ def test_main_window_embeds_order_intake_inside_arbeiten_workspace():
 
     source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
 
-    assert "self.work_workspace.addWidget(self.order_panel)" in source
+    assert "self.pages.addWidget(self._scrollable_tab(self.order_panel))" in source
     assert '"Bestellungen"' not in MAIN_TABS
-    assert '"Arbeiten": (self.refresh_active_work_panel,)' in source
+    assert '"Aufträge": (self.order_panel.refresh_orders,)' in source
     assert "self.order_panel: (self.order_panel.refresh_orders,)" not in source
 
 
@@ -590,7 +588,7 @@ def test_main_window_opens_returns_inside_arbeiten_workspace():
     source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
 
     assert "def open_return_for_order" in source
-    assert "self.work_workspace.setCurrentWidget(self.return_invoice_panel)" in source
+    assert "self.delivery_workspace.setCurrentWidget(self.return_invoice_panel)" in source
     assert "self.return_invoice_panel.select_order(order_id)" in source
     assert "self.return_invoice_panel.document_created.connect(self.open_work_start_tab)" in source
     assert "self.return_invoice_panel.back_requested.connect(self.open_work_start_tab)" in source
@@ -612,15 +610,15 @@ def test_work_subscreen_back_buttons_click_to_work_overview():
     window = MainWindow(session_factory=None)
 
     window.open_orders_tab()
-    assert window.work_workspace.currentWidget() is window.order_panel
+    assert window.pages.currentWidget().widget() is window.order_panel
     window.order_panel.back_button.click()
-    assert window.navigation.currentRow() == MAIN_TABS.index("Start")
+    assert window.navigation.currentRow() == MAIN_TABS.index("Übersicht")
     assert window.pages.currentWidget().widget() is window.work_start_panel
 
-    window.work_workspace.setCurrentWidget(window.return_invoice_panel)
-    assert window.work_workspace.currentWidget() is window.return_invoice_panel
+    window.delivery_workspace.setCurrentWidget(window.return_invoice_panel)
+    assert window.delivery_workspace.currentWidget() is window.return_invoice_panel
     window.return_invoice_panel.back_button.click()
-    assert window.navigation.currentRow() == MAIN_TABS.index("Start")
+    assert window.navigation.currentRow() == MAIN_TABS.index("Übersicht")
     assert window.pages.currentWidget().widget() is window.work_start_panel
 
 
@@ -811,7 +809,7 @@ def test_work_start_primary_actions_open_customer_folder_or_customer_focus():
 
     assert "customer_search_requested.connect(self.open_customer_folder_tab)" in source
     assert "customer_selected.connect(self.open_customer_focus)" in source
-    assert 'MAIN_TABS.index("Arbeiten")' in source
+    assert 'MAIN_TABS.index("Kunden")' in source
 
 
 def test_dashboard_quick_actions_open_customer_folder_workspace_signals():
@@ -827,7 +825,7 @@ def test_dashboard_quick_actions_open_customer_folder_workspace_signals():
     assert "invoice_requested = Signal()" not in dashboard_source
     assert "open_items_requested.connect(self.open_open_items_tab)" not in main_source
     assert "checklist_requested.connect(self.open_checklist_tab)" not in main_source
-    assert 'MAIN_TABS.index("Arbeiten")' in main_source
+    assert 'MAIN_TABS.index("Kunden")' in main_source
 
 
 def test_order_manage_actions_open_delivery_or_invoice_with_selected_order():

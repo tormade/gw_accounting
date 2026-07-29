@@ -230,14 +230,18 @@ class ResponsiveSplitter(QSplitter):
         self.setChildrenCollapsible(False)
 
 
+SIDEBAR_WIDTH = 248
+
+
 class SidebarNavigation(QListWidget):
     def __init__(self, labels: Iterable[str]) -> None:
         super().__init__()
         self.setObjectName("sidebarNavigation")
         self.setAccessibleName("Hauptnavigation")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setFixedWidth(220)
         self.setSpacing(4)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         for label in labels:
             item = QListWidgetItem(label)
             item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter)
@@ -246,6 +250,112 @@ class SidebarNavigation(QListWidget):
             item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, f"{label} öffnen")
             self.addItem(item)
         self.setCurrentRow(0)
+        self._fit_to_content()
+
+    def _fit_to_content(self) -> None:
+        """Gibt der Liste genau die Hoehe ihres Inhalts.
+
+        Ein Menue, das scrollt, verdeckt Eintraege und wirkt wie ein Fehler.
+        Die Zeilenhoehe steht erst fest, wenn das Stylesheet angewendet wurde,
+        deshalb wird die Hoehe auch bei Anzeige und Stilwechsel neu berechnet.
+        """
+        hoehe = 2 * self.frameWidth()
+        for row in range(self.count()):
+            hoehe += self.sizeHintForRow(row) + 2 * self.spacing()
+        self.setFixedHeight(hoehe)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt-API
+        super().showEvent(event)
+        self._fit_to_content()
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt-API
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.StyleChange, QEvent.Type.FontChange):
+            self._fit_to_content()
+
+
+class AppSidebar(QWidget):
+    """Dunkle Seitenleiste mit Marke oben, Navigation und Benutzerblock unten."""
+
+    def __init__(self, labels: Iterable[str], product_name: str = "Winklmeier") -> None:
+        super().__init__()
+        self.setObjectName("appSidebar")
+        # Ein einfaches QWidget zeichnet seinen Stylesheet-Hintergrund nur mit
+        # diesem Attribut. Ohne es bleibt die Seitenleiste hell.
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setFixedWidth(SIDEBAR_WIDTH)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 20, 14, 18)
+        layout.setSpacing(16)
+
+        brand = QWidget()
+        brand.setObjectName("sidebarBrand")
+        brand_layout = QHBoxLayout(brand)
+        brand_layout.setContentsMargins(8, 0, 8, 0)
+        brand_layout.setSpacing(8)
+        self.brand_label = QLabel(product_name)
+        self.brand_label.setObjectName("sidebarBrandName")
+        brand_layout.addWidget(self.brand_label, 1)
+        self.brand_badge = QLabel("BÜRO")
+        self.brand_badge.setObjectName("sidebarBrandBadge")
+        brand_layout.addWidget(self.brand_badge, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addWidget(brand)
+
+        self.navigation = SidebarNavigation(labels)
+        layout.addWidget(self.navigation)
+        layout.addStretch()
+
+
+STATUS_TONES = frozenset({"offen", "warnung", "kritisch", "erledigt", "neutral"})
+
+
+class StatusPill(QLabel):
+    """Kurzer Statustext als farbige Pille, z. B. offen, faellig, bezahlt."""
+
+    def __init__(self, text: str = "", tone: str = "neutral") -> None:
+        super().__init__(text)
+        self.setObjectName("statusPill")
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.set_tone(tone)
+
+    def set_tone(self, tone: str) -> None:
+        if tone not in STATUS_TONES:
+            raise ValueError(f"Unbekannter Status-Ton: {tone}")
+        self.setProperty("tone", tone)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def set_status(self, text: str, tone: str) -> None:
+        self.setText(text)
+        self.set_tone(tone)
+
+
+class MetricTile(QWidget):
+    """Kennzahl-Kachel fuer die Uebersicht: Beschriftung oben, Zahl gross darunter."""
+
+    def __init__(self, label: str, value: str = "-", highlighted: bool = False) -> None:
+        super().__init__()
+        self.setObjectName("metricTile")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setProperty("highlighted", highlighted)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(10)
+
+        self.label = QLabel(label)
+        self.label.setObjectName("metricLabel")
+        self.label.setWordWrap(True)
+        _fix_label_height(self.label)
+        layout.addWidget(self.label)
+
+        self.value_label = QLabel(value)
+        self.value_label.setObjectName("metricValue")
+        _fix_label_height(self.value_label)
+        layout.addWidget(self.value_label)
+
+    def set_value(self, value: str) -> None:
+        self.value_label.setText(value)
 
 
 class PageToolbar(QWidget):
