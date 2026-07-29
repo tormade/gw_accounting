@@ -163,9 +163,6 @@ class CustomerFolderPanel(QWidget):
         self.new_order_button.setObjectName("primaryAction")
         self.seed_file_hint = QLabel("Letzte Mengen erscheinen nach der Kundenauswahl.")
         self.seed_file_hint.setObjectName("sectionSubtitle")
-        self.customer_guide_label = QLabel("1. Kunde suchen  2. Letzte Mengen prüfen  3. Neue Bestellung starten")
-        self.customer_guide_label.setObjectName("stepText")
-        self.customer_guide_label.setWordWrap(True)
         self.delivery_note_button = QPushButton("Lieferschein erstellen")
         self.invoice_button = QPushButton("Rechnung erstellen")
         self.open_order_button = QPushButton("Öffnen")
@@ -205,13 +202,8 @@ class CustomerFolderPanel(QWidget):
         splitter = ResponsiveSplitter()
         layout.addWidget(splitter, 1)
 
-        workspace_card = WorkspaceCard(
-            "Kunden finden",
-            "Suche einen Kunden. Danach zeigt die rechte Seite Adresse, Zahlart, Hinweise und den besten nächsten Schritt.",
-            tone="route",
-        )
+        workspace_card = WorkspaceCard("Kunden finden", tone="route")
         workspace_card.layout.addWidget(self.customer_select)
-        workspace_card.layout.addWidget(self.customer_guide_label)
         self.orders_table = self._table(ORDER_COLUMNS, 180)
         self.assortment_table = self._table(ASSORTMENT_COLUMNS, 260)
         self.files_table = self._table(FOLDER_FILE_COLUMNS, 180)
@@ -260,7 +252,6 @@ class CustomerFolderPanel(QWidget):
         self.inspector.add_section_label("Rechnungswarnung")
         self.inspector.body.addWidget(self.customer_invoice_warning_label)
         self.inspector.add_section_label("Nächster Schritt")
-        self.inspector.body.addWidget(self.customer_next_step_label)
         self.inspector.body.addWidget(self.new_order_button)
         self.inspector.body.addWidget(self.open_order_button)
         self.inspector.body.addWidget(self.open_folder_button)
@@ -549,6 +540,11 @@ class CustomerFolderPanel(QWidget):
             return
         self.invoice_requested.emit(order_id)
 
+    @staticmethod
+    def _set_action_available(button, verfuegbar: bool) -> None:
+        button.setEnabled(verfuegbar)
+        button.setVisible(verfuegbar)
+
     def update_action_state(self) -> None:
         has_customer = self.current_customer_id is not None
         has_folder = self.current_folder_path is not None and self.current_folder_exists
@@ -556,18 +552,20 @@ class CustomerFolderPanel(QWidget):
         has_file = selected_file is not None
         has_order = self._selected_order_id() is not None
         can_act = not self._is_customer_loading
-        self.open_folder_button.setEnabled(can_act and has_folder)
-        self.open_file_button.setEnabled(can_act and has_file)
-        self.new_order_button.setEnabled(can_act and has_customer)
-        self.open_order_button.setEnabled(can_act and has_order)
+        # Nicht moegliche Aktionen werden ausgeblendet statt grau angezeigt.
+        # Eine Spalte toter Schaltflaechen sagt nur, was gerade nicht geht.
+        self._set_action_available(self.open_folder_button, can_act and has_folder)
+        self._set_action_available(self.open_file_button, can_act and has_file)
+        self._set_action_available(self.new_order_button, can_act and has_customer)
+        self._set_action_available(self.open_order_button, can_act and has_order)
         if self.has_seed_quantities:
             self.new_order_button.setText("Bestellung neu")
         elif has_customer and not has_folder:
             self.new_order_button.setText("Leere Bestellung starten")
         else:
             self.new_order_button.setText("Bestellung neu")
-        self.delivery_note_button.setEnabled(can_act and has_order)
-        self.invoice_button.setEnabled(can_act and has_order)
+        self._set_action_available(self.delivery_note_button, can_act and has_order)
+        self._set_action_available(self.invoice_button, can_act and has_order)
         if self._is_customer_loading:
             self.seed_file_hint.setText("Kundenordner wird geladen...")
             return

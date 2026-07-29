@@ -295,3 +295,34 @@ def test_customer_folder_panel_disables_customer_selection_while_loading():
 
     panel._set_customer_loading(False)
     assert panel.customer_select.isEnabled() is True
+
+
+def test_unavailable_actions_are_hidden_instead_of_shown_greyed_out(session):
+    """Eine Spalte toter Schaltflaechen sagt nur, was gerade nicht geht."""
+    _app()
+    from getraenkeladen_tool.models import Customer
+    from getraenkeladen_tool.ui.customer_folder_panel import CustomerFolderPanel
+
+    customer = Customer(name="Cafe Nord", folder_path="/tmp/fehlt/Cafe Nord", is_active=True)
+    session.add(customer)
+    session.commit()
+
+    panel = CustomerFolderPanel(session_factory=lambda: session)
+    panel.show()
+    panel.update_action_state()
+
+    # Ohne ausgewaehlte Bestellung sind Belegaktionen nicht moeglich.
+    assert panel.delivery_note_button.isVisible() is False
+    assert panel.invoice_button.isVisible() is False
+    assert panel.open_order_button.isVisible() is False
+
+
+def test_customer_view_drops_redundant_guidance_texts():
+    """Seitenuntertitel, Prototyp-Schrittzeile und Naechster-Schritt-Kasten sagten dasselbe."""
+    from pathlib import Path
+
+    source = Path("src/getraenkeladen_tool/ui/customer_folder_panel.py").read_text(encoding="utf-8")
+
+    assert "1. Kunde suchen" not in source
+    assert "Suche einen Kunden. Danach zeigt die rechte Seite" not in source
+    assert "self.inspector.body.addWidget(self.customer_next_step_label)" not in source

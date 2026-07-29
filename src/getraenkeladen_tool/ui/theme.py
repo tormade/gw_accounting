@@ -609,8 +609,8 @@ QListWidget::item:hover {
 QTableWidget {
     alternate-background-color: #fafafa;
     background: #ffffff;
-    border: 1px solid #d2d2d7;
-    border-radius: 10px;
+    border: 1px solid #e6e6e6;
+    border-radius: 8px;
     color: #1d1d1f;
     font-size: 15px;
     gridline-color: #ececec;
@@ -745,21 +745,27 @@ QTabWidget::pane {
     border: 0;
 }
 
+/* Reiter als Segmentschalter: eine zusammenhaengende Leiste statt
+   einzelner Schaltflaechen mit unterschiedlicher Breite. */
 QTabBar::tab {
-    background: #ffffff;
-    border: 1px solid #d2d2d7;
-    border-radius: 8px;
-    color: #1d1d1f;
+    background: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    color: #6e6e73;
+    font-size: 15px;
     font-weight: 650;
-    margin-right: 6px;
+    margin-right: 4px;
     min-height: 34px;
-    padding: 8px 14px;
+    padding: 9px 16px;
+}
+
+QTabBar::tab:hover:!selected {
+    color: #1d1d1f;
 }
 
 QTabBar::tab:selected {
-    background: #f5f5f7;
-    border-color: #b9b9bf;
-    color: #1d1d1f;
+    border-bottom: 2px solid #d1050c;
+    color: #000000;
 }
 
 QDialog {
