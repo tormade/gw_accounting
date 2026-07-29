@@ -1,6 +1,7 @@
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -34,11 +35,49 @@ MAIN_TABS = (
     "Rechnungen",
     "Verwaltung",
 )
-MAIN_WINDOW_INITIAL_SIZE = (1440, 860)
+# Wunschgroesse beim Start. Sie ist bewusst so hoch, dass die laengsten Seiten
+# (Bestellaufnahme, Stammdaten) auf grossen Bildschirmen ohne Scrollen passen,
+# und wird auf die nutzbare Bildschirmflaeche begrenzt.
+MAIN_WINDOW_PREFERRED_SIZE = (1700, 1650)
 MAIN_WINDOW_MINIMUM_SIZE = (1100, 680)
 BRAND_DIR = Path(__file__).resolve().parents[3] / "assets" / "brand"
 LOGO_PATH = BRAND_DIR / "logo_winklmeier.png"
 CLAIM_PATH = BRAND_DIR / "wir-bringens-einfach-schwarz.png"
+
+
+def initial_window_geometry(available: QRect) -> QRect:
+    """Startgroesse und -position aus der nutzbaren Bildschirmflaeche.
+
+    Eine fest verdrahtete Groesse laesst auf grossen Bildschirmen viel Platz
+    ungenutzt und zwingt zum Vergroessern. Das Fenster nimmt deshalb so viel
+    Flaeche, wie der Bildschirm hergibt, hoechstens aber die Wunschgroesse. Es
+    wird zentriert, damit es nicht am Rand klebt.
+    """
+    width = min(MAIN_WINDOW_PREFERRED_SIZE[0], available.width())
+    height = min(MAIN_WINDOW_PREFERRED_SIZE[1], available.height())
+    left = available.x() + (available.width() - width) // 2
+    top = available.y() + (available.height() - height) // 2
+    return QRect(left, top, width, height)
+
+
+def window_minimum_size(available: QRect) -> tuple[int, int]:
+    """Mindestgroesse, begrenzt auf den Bildschirm.
+
+    Auf kleinen oder stark skalierten Bildschirmen darf die Mindestgroesse nicht
+    groesser als die nutzbare Flaeche sein, sonst laesst sich das Fenster nicht
+    mehr vollstaendig anzeigen.
+    """
+    return (
+        min(MAIN_WINDOW_MINIMUM_SIZE[0], available.width()),
+        min(MAIN_WINDOW_MINIMUM_SIZE[1], available.height()),
+    )
+
+
+def _available_screen_geometry() -> QRect:
+    screen = QGuiApplication.primaryScreen()
+    if screen is None:
+        return QRect(0, 0, *MAIN_WINDOW_PREFERRED_SIZE)
+    return screen.availableGeometry()
 
 
 class MainWindow(QMainWindow):
@@ -47,8 +86,9 @@ class MainWindow(QMainWindow):
         self.session_factory = session_factory
         self.config = config
         self.setWindowTitle("Getränke Winklmeier")
-        self.resize(*MAIN_WINDOW_INITIAL_SIZE)
-        self.setMinimumSize(*MAIN_WINDOW_MINIMUM_SIZE)
+        available = _available_screen_geometry()
+        self.setMinimumSize(*window_minimum_size(available))
+        self.setGeometry(initial_window_geometry(available))
         self.document_dialogs: list[QDialog] = []
 
         root = QWidget()

@@ -1,6 +1,12 @@
 import time
 
-from getraenkeladen_tool.ui.main_window import CLAIM_PATH, LOGO_PATH, MAIN_TABS, MAIN_WINDOW_INITIAL_SIZE, MAIN_WINDOW_MINIMUM_SIZE
+from getraenkeladen_tool.ui.main_window import (
+    CLAIM_PATH,
+    LOGO_PATH,
+    MAIN_TABS,
+    MAIN_WINDOW_MINIMUM_SIZE,
+    MAIN_WINDOW_PREFERRED_SIZE,
+)
 from getraenkeladen_tool.ui.theme import APP_STYLESHEET
 
 
@@ -76,8 +82,47 @@ def test_start_navigation_clears_previous_customer_selection(session, tmp_path):
 
 
 def test_main_window_uses_resizable_screen_friendly_size():
-    assert MAIN_WINDOW_INITIAL_SIZE == (1440, 860)
+    assert MAIN_WINDOW_PREFERRED_SIZE == (1700, 1650)
     assert MAIN_WINDOW_MINIMUM_SIZE == (1100, 680)
+
+
+def test_initial_geometry_uses_the_available_screen_instead_of_a_fixed_size():
+    """Auf grossen Bildschirmen soll das Fenster nicht klein starten."""
+    from PySide6.QtCore import QRect
+
+    from getraenkeladen_tool.ui.main_window import initial_window_geometry
+
+    grosser_bildschirm = QRect(0, 25, 2560, 1390)
+    geometry = initial_window_geometry(grosser_bildschirm)
+
+    assert geometry.width() == MAIN_WINDOW_PREFERRED_SIZE[0]
+    assert geometry.height() == 1390  # volle nutzbare Hoehe, nicht die alten 860
+    # zentriert, damit das Fenster nicht am Rand klebt
+    assert geometry.x() == (2560 - MAIN_WINDOW_PREFERRED_SIZE[0]) // 2
+    assert geometry.y() == 25
+
+
+def test_initial_geometry_never_exceeds_a_small_screen():
+    from PySide6.QtCore import QRect
+
+    from getraenkeladen_tool.ui.main_window import initial_window_geometry
+
+    kleiner_bildschirm = QRect(0, 0, 1024, 600)
+    geometry = initial_window_geometry(kleiner_bildschirm)
+
+    assert geometry.width() == 1024
+    assert geometry.height() == 600
+    assert geometry.x() == 0 and geometry.y() == 0
+
+
+def test_minimum_size_is_capped_to_the_screen():
+    """Sonst laesst sich das Fenster auf kleinen Bildschirmen nicht ganz anzeigen."""
+    from PySide6.QtCore import QRect
+
+    from getraenkeladen_tool.ui.main_window import window_minimum_size
+
+    assert window_minimum_size(QRect(0, 0, 2560, 1390)) == MAIN_WINDOW_MINIMUM_SIZE
+    assert window_minimum_size(QRect(0, 0, 1024, 600)) == (1024, 600)
 
 
 def test_main_window_wraps_large_tabs_in_scroll_areas():
