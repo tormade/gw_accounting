@@ -444,3 +444,52 @@ def test_partial_document_generation_rejects_changed_payload_after_first_asset(s
         assert "Belegdaten passen nicht" in str(error)
     else:
         raise AssertionError("Changed partial document payload was accepted")
+
+
+def test_document_lines_default_to_the_standard_vat_rate(session, tmp_path: Path):
+    customer = create_customer(
+        session,
+        CustomerCreate(name="MwSt Standard Kunde", folder_path=str(tmp_path / "Kunden" / "MwSt Standard Kunde")),
+    )
+
+    document = create_document(
+        session,
+        DocumentCreate(
+            customer_id=customer.id,
+            document_type="Rechnung",
+            document_number="RG-VAT-1",
+            delivery_date="2026-06-25",
+            line_items=[DocumentLineItem(name="Wasser", quantity=1, unit_price_cents=1000, deposit_cents=0)],
+        ),
+    )
+
+    lines = session.query(DocumentLine).filter(DocumentLine.document_id == document.id).all()
+    assert lines  # mindestens die Positions- und die Summenzeile
+    assert all(line.vat_rate_percent == 19.0 for line in lines)
+
+
+def test_document_lines_carry_an_explicit_vat_rate_through_to_the_snapshot(session, tmp_path: Path):
+    customer = create_customer(
+        session,
+        CustomerCreate(name="MwSt Abweichend Kunde", folder_path=str(tmp_path / "Kunden" / "MwSt Abweichend Kunde")),
+    )
+
+    document = create_document(
+        session,
+        DocumentCreate(
+            customer_id=customer.id,
+            document_type="Rechnung",
+            document_number="RG-VAT-2",
+            delivery_date="2026-06-25",
+            line_items=[
+                DocumentLineItem(name="Wasser 7%", quantity=1, unit_price_cents=1000, deposit_cents=0, vat_rate_percent=7.0)
+            ],
+        ),
+    )
+
+    position_line = (
+        session.query(DocumentLine)
+        .filter(DocumentLine.document_id == document.id, DocumentLine.line_type == "position")
+        .one()
+    )
+    assert position_line.vat_rate_percent == 7.0

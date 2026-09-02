@@ -104,3 +104,17 @@ def test_data_admin_panel_deleting_order_removes_row(tmp_path):
     assert panel.order_table.rowCount() == 0
     # Beleg der Bestellung ist mitgeloescht
     assert panel.document_table.rowCount() == 0
+
+
+def test_data_admin_panel_back_button_emits_back_requested():
+    _app()
+    from unittest.mock import Mock
+    from getraenkeladen_tool.ui.data_admin_panel import DataAdminPanel
+
+    panel = DataAdminPanel(session_factory=None, config=None)
+    spy = Mock()
+    panel.back_requested.connect(spy)
+
+    panel.back_button.click()
+
+    spy.assert_called_once()

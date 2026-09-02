@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from ..services.customer_service import list_active_customers
 from ..services.report_service import DeliveryReturnWorkItem, list_open_delivery_returns
 from ..services.workload_service import get_workload_summary
+from .customer_search_items import customer_search_items
 from .date_input import to_display_date
 from .layouts import bind_table_height, ContentSurface, MetricTile, PageHeader, set_button_role
 from .searchable_select import SearchableSelect
@@ -33,7 +34,8 @@ class WorkStartPanel(QWidget):
         self.session_factory = session_factory
         self.return_items: list[DeliveryReturnWorkItem] = []
         self._is_refreshing = False
-        self.customer_select = SearchableSelect("Kundenname eingeben, z. B. Metzgerei oder Cafe")
+        self.customer_select = SearchableSelect("Kundenname eingeben, z. B. Metzgerei oder Cafe",
+            show_subtitle=True, group_alphabetically=True, list_height=340)
         self.customer_select.selection_changed.connect(self.open_selected_customer)
 
         root_layout = QVBoxLayout(self)
@@ -115,7 +117,7 @@ class WorkStartPanel(QWidget):
         self.customer_search_button = QPushButton("Alle Kunden öffnen")
         self.customer_search_button.setObjectName("secondaryActionButton")
         set_button_role(self.customer_search_button, "secondary")
-        self.customer_search_button.setFixedWidth(170)
+        self.customer_search_button.setFixedWidth(max(170, self.customer_search_button.sizeHint().width()))
         self.customer_search_button.clicked.connect(lambda _checked=False: self.customer_search_requested.emit())
         panel_layout.addWidget(self.customer_search_button, 0, Qt.AlignmentFlag.AlignLeft)
         panel_layout.addStretch()
@@ -149,7 +151,7 @@ class WorkStartPanel(QWidget):
 
         self.open_return_button = QPushButton("Rücklauf bearbeiten")
         set_button_role(self.open_return_button, "primary")
-        self.open_return_button.setFixedWidth(190)
+        self.open_return_button.setFixedWidth(max(190, self.open_return_button.sizeHint().width()))
         self.open_return_button.setEnabled(False)
         self.open_return_button.clicked.connect(self.open_selected_return)
         panel_layout.addWidget(self.open_return_button, 0, Qt.AlignmentFlag.AlignLeft)
@@ -170,21 +172,7 @@ class WorkStartPanel(QWidget):
             session = self.session_factory()
             customers = list_active_customers(session)
             self.customer_empty_label.setVisible(len(customers) == 0)
-            self.customer_select.set_items(
-                (
-                    customer.name,
-                    customer.id,
-                    " | ".join(
-                        value
-                        for value in (
-                            customer.address or "",
-                            customer.delivery_notes or "",
-                        )
-                        if value
-                    ),
-                )
-                for customer in customers
-            )
+            self.customer_select.set_items(customer_search_items(customers))
             returns = list_open_delivery_returns(session)
             self.show_returns(returns)
             self._update_metrics(session, returns)

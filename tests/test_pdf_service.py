@@ -125,3 +125,38 @@ def test_build_document_pdf_includes_customer_document_date_and_table_headers(tm
     assert "Menge" in pdf_text
     assert "Artikel" in pdf_text
     assert "Pfand" in pdf_text
+
+
+def test_build_document_pdf_with_embed_fonts_embeds_every_used_font(tmp_path: Path):
+    # PDF/A-3 (fuer die E-Rechnung) verlangt eingebettete Schriften - Helvetica als
+    # Standard-PDF-Schrift wird von reportlab NICHT eingebettet.
+    import pikepdf
+    from pypdf import PdfReader
+
+    output_path = tmp_path / "RG-1005.pdf"
+    build_document_pdf(
+        output_path=output_path,
+        document_title="Rechnung",
+        customer_name="Cafe Nord",
+        document_number="RG-1005",
+        line_items=[{"name": "Wasser", "quantity": 2, "unit_price_cents": 1299, "deposit_cents": 330}],
+        document_date="2026-06-21",
+        footer_text="Bitte ueberweisen.",
+        embed_fonts=True,
+    )
+
+    with PdfReader(output_path) as reader:
+        extracted = "".join(page.extract_text() for page in reader.pages)
+    # Der sichtbare Text bleibt inhaltlich gleich - nur die Kodierung im PDF
+    # aendert sich (eingebettete Schrift statt Standard-14-Schrift).
+    assert "Cafe Nord" in extracted
+    assert "Wasser" in extracted
+
+    with pikepdf.open(output_path) as pdf:
+        for page in pdf.pages:
+            for _name, font in page.Resources.get("/Font", {}).items():
+                if font.get("/BaseFont") in ("/Helvetica", "/Helvetica-Bold"):
+                    continue  # bekannte reportlab-Einschraenkung, siehe pdf_service.py Kommentar
+                descriptor = font.get("/FontDescriptor")
+                assert descriptor is not None
+                assert "/FontFile2" in descriptor

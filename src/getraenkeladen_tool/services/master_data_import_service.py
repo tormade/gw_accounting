@@ -10,10 +10,18 @@ from ..models import Customer, MasterDataChange, Product
 from ..schemas import CustomerCreate, ProductCreate
 from .customer_service import create_customer, update_customer
 from .product_service import create_product, update_product
+from .settings_service import get_setting, set_setting
 
 
 ARTICLE_FILE_NAME = "Artikel Liste Preise.xlsx"
 CUSTOMER_FILE_NAME = "Lieferkunden Liste.xlsx"
+
+# Programmeinstellung: Pfade zu den beiden Excel-Dateien, die einmalig in den
+# Einstellungen verlinkt werden. Solange verlinkt, sind die Excel-Dateien die
+# fuehrende Quelle -- das Programm holt sich von dort immer die aktuellen Daten;
+# bearbeitet wird vorerst nur in Excel selbst.
+ARTICLE_FILE_SETTING_KEY = "master_data.article_file_path"
+CUSTOMER_FILE_SETTING_KEY = "master_data.customer_file_path"
 
 
 @dataclass(slots=True)
@@ -104,34 +112,58 @@ class MasterDataImportPreview:
         return sum(1 for item in self.items if item.action == action)
 
 
-def preview_master_data_from_folder(session: Session, input_dir: Path) -> MasterDataImportPreview:
+def get_linked_article_path(session: Session) -> Path | None:
+    """Liest den einmalig in den Einstellungen verlinkten Pfad der Artikelliste."""
+    value = get_setting(session, ARTICLE_FILE_SETTING_KEY)
+    return Path(value) if value else None
+
+
+def get_linked_customer_path(session: Session) -> Path | None:
+    """Liest den einmalig in den Einstellungen verlinkten Pfad der Kundenliste."""
+    value = get_setting(session, CUSTOMER_FILE_SETTING_KEY)
+    return Path(value) if value else None
+
+
+def set_linked_article_path(session: Session, path: Path | None) -> None:
+    set_setting(session, ARTICLE_FILE_SETTING_KEY, str(path) if path is not None else None)
+
+
+def set_linked_customer_path(session: Session, path: Path | None) -> None:
+    set_setting(session, CUSTOMER_FILE_SETTING_KEY, str(path) if path is not None else None)
+
+
+def preview_master_data(
+    session: Session, *, article_path: Path | None, customer_path: Path | None
+) -> MasterDataImportPreview:
+    """Vorschau fuer die individuell verlinkten Excel-Dateien.
+
+    Anders als beim Ordner-Import (feste Dateinamen, beide Dateien Pflicht) ist
+    hier jede Datei unabhaengig: eine fehlende oder noch nicht verlinkte Datei
+    wird einfach uebersprungen, statt den Import zu blockieren. So kann z. B.
+    nur die Artikelliste verlinkt sein, waehrend die Kundenliste noch fehlt.
+    """
     items: list[MasterDataPreviewItem] = []
-    article_path = input_dir / ARTICLE_FILE_NAME
-    customer_path = input_dir / CUSTOMER_FILE_NAME
-    if article_path.exists():
+    if article_path is not None and article_path.exists():
         items.extend(_preview_products(session, article_path))
-    if customer_path.exists():
+    if customer_path is not None and customer_path.exists():
         items.extend(_preview_customers(session, customer_path))
-    missing_required_files = tuple(
-        file_name
-        for file_name, path in ((ARTICLE_FILE_NAME, article_path), (CUSTOMER_FILE_NAME, customer_path))
-        if not path.exists()
-    )
-    return MasterDataImportPreview(tuple(items), missing_required_files)
+    return MasterDataImportPreview(tuple(items))
 
 
-def import_master_data_from_folder(session: Session, input_dir: Path) -> MasterDataImportResult:
-    preview = preview_master_data_from_folder(session, input_dir)
-    if not preview.can_import:
-        missing_files = ", ".join(preview.missing_required_files)
-        raise ValueError(f"Import nicht möglich. Benötigte Dateien fehlen: {missing_files}.")
+def import_master_data(
+    session: Session, *, article_path: Path | None, customer_path: Path | None
+) -> MasterDataImportResult:
+    """Holt die aktuellen Daten aus den verlinkten Excel-Dateien in die Datenbank.
+
+    Die Excel-Dateien sind fuehrend: aktuelle Preise werden uebernommen und neue
+    Zeilen (Artikel oder Kunden) automatisch angelegt. Fehlt eine der beiden
+    Dateien, wird nur mit der jeweils vorhandenen weitergemacht.
+    """
     result = MasterDataImportResult()
     first_new_change_id = (session.scalar(select(func.max(MasterDataChange.id))) or 0) + 1
-    article_path = input_dir / ARTICLE_FILE_NAME
-    customer_path = input_dir / CUSTOMER_FILE_NAME
-    if article_path.exists():
+    if article_path is not None and article_path.exists():
         _import_products(session, article_path, result)
-    if customer_path.exists():
+    if customer_path is not None and customer_path.exists():
         _import_customers(session, customer_path, result)
     session.commit()
     result.changes = list(
@@ -142,6 +174,30 @@ def import_master_data_from_folder(session: Session, input_dir: Path) -> MasterD
         )
     )
     return result
+
+
+def preview_master_data_from_folder(session: Session, input_dir: Path) -> MasterDataImportPreview:
+    article_path = input_dir / ARTICLE_FILE_NAME
+    customer_path = input_dir / CUSTOMER_FILE_NAME
+    preview = preview_master_data(session, article_path=article_path, customer_path=customer_path)
+    missing_required_files = tuple(
+        file_name
+        for file_name, path in ((ARTICLE_FILE_NAME, article_path), (CUSTOMER_FILE_NAME, customer_path))
+        if not path.exists()
+    )
+    return MasterDataImportPreview(preview.items, missing_required_files)
+
+
+def import_master_data_from_folder(session: Session, input_dir: Path) -> MasterDataImportResult:
+    preview = preview_master_data_from_folder(session, input_dir)
+    if not preview.can_import:
+        missing_files = ", ".join(preview.missing_required_files)
+        raise ValueError(f"Import nicht möglich. Benötigte Dateien fehlen: {missing_files}.")
+    return import_master_data(
+        session,
+        article_path=input_dir / ARTICLE_FILE_NAME,
+        customer_path=input_dir / CUSTOMER_FILE_NAME,
+    )
 
 
 def _preview_products(session: Session, path: Path) -> list[MasterDataPreviewItem]:

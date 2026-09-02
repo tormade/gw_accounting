@@ -3,8 +3,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
@@ -36,6 +35,7 @@ from ..services.order_service import (
 from .background_task import BackgroundTask
 from .date_input import to_display_date
 from .deposit_return_presets import DEPOSIT_RETURN_PRESETS
+from .file_open import open_in_file_manager
 from .layouts import bind_table_height, ContentSurface, PageHeader, ResponsiveSplitter, WorkspaceCard, configure_form_layout, set_button_role
 from .searchable_select import SearchableSelect
 
@@ -759,8 +759,11 @@ class DocumentWorkflowPanel(QWidget):
         return deposit * quantity
 
     def _open_local_file(self, path: Path | None) -> None:
-        if path is not None and path.exists():
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        if path is None or not path.exists():
+            self.status_label.setText("Die Datei wurde nicht gefunden.")
+            return
+        if not open_in_file_manager(path):
+            self.status_label.setText(f"Die Datei konnte nicht geöffnet werden. ({path})")
 
     def _parse_int(self, item: QTableWidgetItem | None) -> int:
         try:

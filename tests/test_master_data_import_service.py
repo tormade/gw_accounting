@@ -8,8 +8,14 @@ from getraenkeladen_tool.services.customer_service import archive_customer, crea
 from getraenkeladen_tool.services.master_data_import_service import (
     ARTICLE_FILE_NAME,
     CUSTOMER_FILE_NAME,
+    get_linked_article_path,
+    get_linked_customer_path,
+    import_master_data,
     import_master_data_from_folder,
+    preview_master_data,
     preview_master_data_from_folder,
+    set_linked_article_path,
+    set_linked_customer_path,
 )
 from getraenkeladen_tool.services.product_service import create_product, deactivate_product
 
@@ -216,6 +222,113 @@ def test_preview_master_data_exposes_safety_groups_for_confirmation(session, tmp
     assert "Neu: 1" in preview.safety_report_text
     assert "Geaendert: 1" in preview.safety_report_text
     assert "Uebersprungen: 2" in preview.safety_report_text
+
+
+def test_import_master_data_picks_up_new_articles_and_current_prices_from_a_linked_file(session, tmp_path):
+    article_path = tmp_path / "Irgendwo" / "Meine Preise.xlsx"
+    article_path.parent.mkdir()
+    _write_article_file(article_path, [["Cola 20x0,5", 20, 0.5, 8.0, 3.1, 15.5]])
+    product = create_product(session, ProductCreate(name="Cola 20x0,5", unit="Kiste", standard_price_cents=1000))
+
+    result = import_master_data(session, article_path=article_path, customer_path=None)
+
+    assert result.products_updated == 1
+    assert result.products_created == 0
+    session.refresh(product)
+    assert product.standard_price_cents == 1550
+
+    _write_article_file(
+        article_path,
+        [["Cola 20x0,5", 20, 0.5, 8.0, 3.1, 15.5], ["Fanta 20x0,5", 20, 0.5, 8.0, 3.1, 15.5]],
+    )
+
+    result = import_master_data(session, article_path=article_path, customer_path=None)
+
+    assert result.products_created == 1
+    assert {product.name for product in result.products} == {"Cola 20x0,5", "Fanta 20x0,5"}
+
+
+def test_import_master_data_processes_each_linked_file_independently(session, tmp_path):
+    article_path = tmp_path / "Artikel Liste Preise.xlsx"
+    customer_path = tmp_path / "Lieferkunden Liste.xlsx"
+    _write_article_file(article_path, [["Cola 20x0,5", 20, 0.5, 8.0, 3.1, 15.5]])
+    _write_customer_file(
+        customer_path,
+        [
+            [
+                2,
+                "Cafe Nord",
+                datetime(2026, 6, 1),
+                "",
+                "",
+                datetime(2026, 7, 1),
+                4,
+                "Neue Str.",
+                "7",
+                "85354",
+                "Freising",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+            ]
+        ],
+    )
+
+    # Nur die Artikelliste ist verlinkt: Kundendaten bleiben unberuehrt.
+    result = import_master_data(session, article_path=article_path, customer_path=None)
+    assert result.products_created == 1
+    assert result.customers_created == 0
+    assert session.query(Customer).count() == 0
+
+    # Wird die Kundenliste nachtraeglich verlinkt, kommen die Kunden dazu, ohne
+    # dass die Artikelliste erneut angegeben werden muss.
+    result = import_master_data(session, article_path=None, customer_path=customer_path)
+    assert result.customers_created == 1
+    assert session.query(Product).count() == 1
+
+
+def test_import_master_data_does_nothing_when_no_file_is_linked(session):
+    result = import_master_data(session, article_path=None, customer_path=None)
+
+    assert result.products_created == 0
+    assert result.customers_created == 0
+    assert session.query(Product).count() == 0
+    assert session.query(Customer).count() == 0
+
+
+def test_preview_master_data_never_blocks_when_files_are_linked_independently(session, tmp_path):
+    article_path = tmp_path / "Artikel Liste Preise.xlsx"
+    _write_article_file(article_path, [["Cola 20x0,5", 20, 0.5, 8.0, 3.1, 15.5]])
+
+    preview = preview_master_data(session, article_path=article_path, customer_path=None)
+
+    assert preview.can_import is True
+    assert preview.missing_required_files == ()
+    assert preview.products_created == 1
+
+
+def test_linked_file_paths_are_persisted_and_read_back(session, tmp_path):
+    article_path = tmp_path / "Preise.xlsx"
+    customer_path = tmp_path / "Kunden.xlsx"
+
+    assert get_linked_article_path(session) is None
+    assert get_linked_customer_path(session) is None
+
+    set_linked_article_path(session, article_path)
+    set_linked_customer_path(session, customer_path)
+
+    assert get_linked_article_path(session) == article_path
+    assert get_linked_customer_path(session) == customer_path
+
+    # Erneutes Verlinken ersetzt den bisherigen Pfad statt einen zweiten Eintrag anzulegen.
+    new_article_path = tmp_path / "Neue Preise.xlsx"
+    set_linked_article_path(session, new_article_path)
+    assert get_linked_article_path(session) == new_article_path
 
 
 def test_preview_blocks_import_when_a_required_source_file_is_missing(session, tmp_path):

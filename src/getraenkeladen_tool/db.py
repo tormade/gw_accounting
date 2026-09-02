@@ -5,6 +5,7 @@ from sqlalchemy import inspect, text
 
 from .config import AppConfig
 from .models import Base
+from .services.company_profile_service import ensure_company_profile_seeded
 from .services.settings_service import ensure_default_product_units
 
 
@@ -69,6 +70,16 @@ def _add_missing_columns(engine) -> None:
                 connection.execute(
                     text("ALTER TABLE order_lines ADD COLUMN price_is_override BOOLEAN DEFAULT 0 NOT NULL")
                 )
+            if "vat_rate_percent" not in order_line_columns:
+                connection.execute(
+                    text("ALTER TABLE order_lines ADD COLUMN vat_rate_percent FLOAT DEFAULT 19.0 NOT NULL")
+                )
+        if "document_lines" in table_names:
+            document_line_columns = {column["name"] for column in inspector.get_columns("document_lines")}
+            if "vat_rate_percent" not in document_line_columns:
+                connection.execute(
+                    text("ALTER TABLE document_lines ADD COLUMN vat_rate_percent FLOAT DEFAULT 19.0 NOT NULL")
+                )
         if "open_items" in table_names:
             open_item_columns = {column["name"] for column in inspector.get_columns("open_items")}
             if "document_date" not in open_item_columns:
@@ -120,5 +131,6 @@ def _seed_defaults(engine) -> None:
     session = session_factory()
     try:
         ensure_default_product_units(session)
+        ensure_company_profile_seeded(session)
     finally:
         session.close()

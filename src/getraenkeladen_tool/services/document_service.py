@@ -8,10 +8,12 @@ from ..adapter.beleg_ausgabe import DateiBelegAusgabe
 from ..kern.ports import BelegAusgabe
 from ..kern.regeln.beleg import BelegParameter, BelegSummen, PfandRueckgabe, Position, berechne_beleg
 from ..kern.regeln.zahlung import faelligkeitsdatum, fusstext
-from ..models import Customer, Document, DocumentLine, OpenItem
+from ..models import Customer, DEFAULT_VAT_RATE_PERCENT, Document, DocumentLine, OpenItem
 from ..schemas import DocumentCreate
+from .company_profile_service import get_company_profile
 from .file_naming_service import build_document_paths
 from .file_service import ensure_parent_folder
+from .settings_service import is_e_invoice_enabled
 
 
 def create_document(
@@ -78,6 +80,9 @@ def create_document(
         )
 
     if "pdf" in requested_assets:
+        e_invoice_company_profile = None
+        if document_type == "Rechnung" and is_e_invoice_enabled(session):
+            e_invoice_company_profile = get_company_profile(session)
         ausgabe.schreibe_pdf(
             paths.pdf_path,
             document_type,
@@ -90,6 +95,8 @@ def create_document(
             lieferpauschale_aktiv=payload.delivery_fee_enabled,
             lieferhinweis=payload.delivery_comment,
             fusstext=footer_text,
+            company_profile=e_invoice_company_profile,
+            faelligkeitsdatum=due_date,
         )
 
     if document_type == "Rechnung" and datev_upload_dir is not None and "pdf" in requested_assets:
@@ -231,6 +238,7 @@ def _document_snapshot_lines(document_id: int, payload: DocumentCreate) -> list[
                 deposit_cents=item.deposit_cents,
                 total_cents=total_cents,
                 sort_order=sort_order,
+                vat_rate_percent=item.vat_rate_percent,
             )
         )
         sort_order += 1
@@ -245,6 +253,9 @@ def _document_snapshot_lines(document_id: int, payload: DocumentCreate) -> list[
                 deposit_cents=item.deposit_cents,
                 total_cents=total_cents,
                 sort_order=sort_order,
+                # Pfand wird steuerlich wie die zugehoerige Ware behandelt; ohne
+                # Artikelbezug ist der Standardsatz die praktikable Annahme.
+                vat_rate_percent=DEFAULT_VAT_RATE_PERCENT,
             )
         )
         sort_order += 1
@@ -259,6 +270,7 @@ def _document_snapshot_lines(document_id: int, payload: DocumentCreate) -> list[
                 deposit_cents=0,
                 total_cents=result.lieferpauschale_cents,
                 sort_order=sort_order,
+                vat_rate_percent=DEFAULT_VAT_RATE_PERCENT,
             )
         )
         sort_order += 1
@@ -272,6 +284,7 @@ def _document_snapshot_lines(document_id: int, payload: DocumentCreate) -> list[
             deposit_cents=0,
             total_cents=result.brutto_cents,
             sort_order=sort_order,
+            vat_rate_percent=DEFAULT_VAT_RATE_PERCENT,
         )
     )
     return lines
@@ -311,7 +324,7 @@ def _snapshot_matches_payload(session: Session, document_id: int, expected_lines
     ]
 
 
-def _snapshot_signature(line: DocumentLine) -> tuple[str, str, int, int, int, int]:
+def _snapshot_signature(line: DocumentLine) -> tuple[str, str, int, int, int, int, float]:
     return (
         line.line_type,
         line.name,
@@ -319,4 +332,5 @@ def _snapshot_signature(line: DocumentLine) -> tuple[str, str, int, int, int, in
         line.unit_price_cents,
         line.deposit_cents,
         line.total_cents,
+        line.vat_rate_percent,
     )

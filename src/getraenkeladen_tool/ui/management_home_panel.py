@@ -10,6 +10,7 @@ MANAGEMENT_ROUTES = (
     ("Prüfpunkte", "Prüfpunkte", "Import-Konflikte und Preisabweichungen klären."),
     ("Import", "Excel-Import", "Stammdaten aus Excel prüfen und übernehmen."),
     ("Belegarchiv", "Belegarchiv", "Erstellte Rechnungen und Lieferscheine finden."),
+    ("Firmendaten", "Firmendaten & E-Rechnung", "USt-IdNr, IBAN, Bankdaten – Pflichtangaben für die E-Rechnung."),
     ("Datenbank", "Datenbank & Zurücksetzen", "Bestellungen/Belege löschen oder alles zurücksetzen."),
 )
 

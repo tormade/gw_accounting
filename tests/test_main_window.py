@@ -618,6 +618,69 @@ def test_work_subscreen_back_buttons_click_to_work_overview():
     assert window.pages.currentWidget().widget() is window.work_start_panel
 
 
+def test_management_subsections_are_wired_back_to_the_management_home():
+    from pathlib import Path
+
+    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
+
+    assert "def open_management_home" in source
+    assert "self.management_workspace.setCurrentWidget(self.management_home_panel)" in source
+    for attribute in (
+        "customer_panel",
+        "product_panel",
+        "checklist_panel",
+        "settings_panel",
+        "document_archive_panel",
+        "company_profile_panel",
+        "data_admin_panel",
+    ):
+        assert f"self.{attribute}.back_requested.connect(self.open_management_home)" in source
+
+
+def test_management_subsection_back_buttons_return_to_the_tile_overview():
+    _app()
+    from getraenkeladen_tool.ui.main_window import MainWindow
+
+    window = MainWindow(session_factory=None)
+
+    sections_and_panels = (
+        ("Kunden", window.customer_panel),
+        ("Artikel", window.product_panel),
+        ("Prüfpunkte", window.checklist_panel),
+        ("Import", window.settings_panel),
+        ("Belegarchiv", window.document_archive_panel),
+        ("Firmendaten", window.company_profile_panel),
+        ("Datenbank", window.data_admin_panel),
+    )
+    for section, panel in sections_and_panels:
+        window.open_management_section(section)
+        assert window.management_workspace.currentWidget() is panel
+        panel.back_button.click()
+        assert window.management_workspace.currentWidget() is window.management_home_panel
+
+    # Die Lieferscheine-Instanz von DocumentArchivePanel ist ein eigener
+    # Hauptbereich, kein Verwaltungs-Unterbereich - bekommt bewusst keinen Button.
+    assert not hasattr(window.delivery_notes_panel, "back_button")
+
+
+def test_reselecting_verwaltung_in_the_sidebar_also_returns_to_the_tile_overview():
+    _app()
+    from getraenkeladen_tool.ui.main_window import MainWindow
+
+    window = MainWindow(session_factory=None)
+
+    window.navigation.setCurrentRow(MAIN_TABS.index("Verwaltung"))
+    window.open_management_section("Kunden")
+    assert window.management_workspace.currentWidget() is window.customer_panel
+
+    # currentRowChanged feuert hier nicht (die Zeile ist schon "Verwaltung") -
+    # itemClicked feuert aber immer, auch beim erneuten Klick auf dieselbe Zeile.
+    verwaltung_item = window.navigation.item(MAIN_TABS.index("Verwaltung"))
+    window.open_navigation_item(verwaltung_item)
+
+    assert window.management_workspace.currentWidget() is window.management_home_panel
+
+
 def test_customer_tab_exposes_master_data_actions():
     from getraenkeladen_tool.ui.customer_panel import (
         CUSTOMER_COLUMNS,
@@ -689,17 +752,19 @@ def test_settings_tab_focuses_on_master_data_import_without_number_sequences():
     from getraenkeladen_tool.ui.settings_panel import SETTINGS_PANEL_ACTIONS, SETTINGS_PANEL_SECTIONS
 
     assert SETTINGS_PANEL_ACTIONS == {
-        "chooseInputFolderButton": "Ordner wählen",
+        "chooseCustomerFileButton": "Kundenliste wählen",
+        "chooseArticleFileButton": "Artikelliste wählen",
         "previewMasterDataButton": "Import prüfen",
         "importMasterDataButton": "Import starten",
     }
     assert SETTINGS_PANEL_SECTIONS == ("Excel-Stammdaten importieren",)
     source = Path("src/getraenkeladen_tool/ui/settings_panel.py").read_text(encoding="utf-8")
-    assert "preview_master_data_from_folder" in source
+    assert "preview_master_data" in source
     assert "Import bestätigen" in source
     assert "preview.safety_report_text" in source
     assert '"Excel-Import",' in source
-    assert "preview.can_import" in source
+    assert "get_linked_article_path" in source
+    assert "get_linked_customer_path" in source
 
 
 def test_settings_panel_import_uses_a_background_task():

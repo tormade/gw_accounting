@@ -1,0 +1,287 @@
+"""Baut die E-Rechnung (ZUGFeRD/Factur-X, Profil EN16931) zu einer Rechnung.
+
+Ablauf: ``build_invoice_xml`` baut aus den Belegdaten + Firmenprofil eine
+EN16931-konforme XML (ueber ``drafthorse``, gegen das offizielle Schema
+geprueft). ``embed_invoice_pdf`` bettet sie in das bereits erzeugte,
+menschenlesbare PDF ein (ueber ``factur-x``) - das Ergebnis ist ein
+ZUGFeRD/Factur-X-Hybrid: fuer Menschen unveraendert lesbar, zusaetzlich
+maschinenlesbar.
+
+Bewusste Vereinfachungen fuers MVP (siehe docs/kritische-analyse und Plan):
+- Zahlungsart in der XML ist immer SEPA-Ueberweisung mit der IBAN aus dem
+  Firmenprofil, unabhaengig von der beim Kunden hinterlegten Zahlart.
+- Kundenadresse ist freier Text -> eine Adresszeile, Land fest "DE".
+- Pfand-Rueckgaben und die Lieferpauschale bekommen den Standard-Steuersatz.
+- Volle PDF/A-3-Konformitaet ist nicht Teil des MVP (siehe Plan, Phase 7);
+  die eingebettete XML ist trotzdem korrekt und EN16931-schema-valide.
+"""
+
+from datetime import date
+from pathlib import Path
+
+import pikepdf
+from drafthorse.models.accounting import ApplicableTradeTax
+from drafthorse.models.document import Document as ZugferdDocument
+from drafthorse.models.party import TaxRegistration
+from drafthorse.models.payment import PaymentMeans, PaymentTerms
+from drafthorse.models.tradelines import LineItem
+from facturx import generate_from_file
+from PIL import ImageCms
+
+from ..models import CompanyProfile, DEFAULT_VAT_RATE_PERCENT
+from ..kern.regeln.beleg import BelegParameter, MwstZeile, berechne_mwst_aufschluesselung, berechne_mwst_zeile
+
+PDFA_OUTPUT_CONDITION = "sRGB IEC61966-2.1"
+
+INVOICE_TYPE_CODE = "380"  # UNTDID 1001: Handelsrechnung
+GUIDELINE_EN16931 = "urn:cen.eu:en16931:2017"
+SEPA_CREDIT_TRANSFER_CODE = "58"  # UNTDID 4461
+VAT_CATEGORY_STANDARD = "S"  # UNTDID 5305: Normalsatz
+GENERIC_UNIT_CODE = "C62"  # UN/ECE Rec 20: Stueck - keine Einheitencode-Zuordnung im Datenmodell
+
+
+def build_invoice_xml(
+    *,
+    belegnummer: str,
+    belegdatum: str,
+    faelligkeitsdatum: str | None,
+    kundenname: str,
+    kundenadresse: str | None,
+    positionen: list[dict],
+    pfand_rueckgaben: list[dict],
+    lieferpauschale_aktiv: bool,
+    company_profile: CompanyProfile,
+) -> bytes:
+    """Baut die EN16931-XML als Bytes. Wirft bei ungueltiger XML (check_xsd)."""
+    doc = ZugferdDocument()
+    doc.context.guideline_parameter.id = GUIDELINE_EN16931
+    doc.header.id = belegnummer
+    doc.header.type_code = INVOICE_TYPE_CODE
+    doc.header.issue_date_time = date.today()
+
+    _fill_seller(doc, company_profile)
+    _fill_buyer(doc, kundenname, kundenadresse)
+
+    mwst_zeilen: list[MwstZeile] = []
+    line_id = 0
+    for position in positionen:
+        quantity = position["quantity"]
+        if quantity <= 0:
+            # Reine Merktext-Zeilen (Menge 0) tragen nichts zur Rechnung bei -
+            # das PDF zeigt sie als Hinweis, die E-Rechnung braucht sie nicht.
+            continue
+        line_id += 1
+        vat_rate_percent = position.get("vat_rate_percent", DEFAULT_VAT_RATE_PERCENT)
+        gross_cents = (position["unit_price_cents"] + position.get("deposit_cents", 0)) * quantity
+        zeile = berechne_mwst_zeile(gross_cents, vat_rate_percent / 100)
+        mwst_zeilen.append(zeile)
+        _add_line_item(doc, line_id, position["name"], quantity, gross_cents, zeile, vat_rate_percent)
+
+    for rueckgabe in pfand_rueckgaben:
+        quantity = rueckgabe["quantity"]
+        if quantity <= 0:
+            continue
+        line_id += 1
+        gross_cents = -rueckgabe["deposit_cents"] * quantity
+        zeile = berechne_mwst_zeile(gross_cents, DEFAULT_VAT_RATE_PERCENT / 100)
+        mwst_zeilen.append(zeile)
+        _add_line_item(
+            doc, line_id, f"Pfand-Rueckgabe: {rueckgabe['name']}", quantity, gross_cents, zeile, DEFAULT_VAT_RATE_PERCENT
+        )
+
+    if lieferpauschale_aktiv:
+        gross_cents = BelegParameter().lieferpauschale_cents
+        line_id += 1
+        zeile = berechne_mwst_zeile(gross_cents, DEFAULT_VAT_RATE_PERCENT / 100)
+        mwst_zeilen.append(zeile)
+        _add_line_item(doc, line_id, "Lieferpauschale", 1, gross_cents, zeile, DEFAULT_VAT_RATE_PERCENT)
+
+    lieferdatum = _parse_date(belegdatum)
+    if lieferdatum is not None:
+        doc.trade.delivery.event.occurrence = lieferdatum
+
+    doc.trade.settlement.currency_code = "EUR"
+    mwst_gruppen = berechne_mwst_aufschluesselung(mwst_zeilen)
+    for gruppe in mwst_gruppen:
+        doc.trade.settlement.trade_tax.add(
+            ApplicableTradeTax(
+                calculated_amount=_cents_to_euro(gruppe.mwst_cents),
+                type_code="VAT",
+                basis_amount=_cents_to_euro(gruppe.netto_cents),
+                category_code=VAT_CATEGORY_STANDARD,
+                rate_applicable_percent=gruppe.mwst_satz * 100,
+            )
+        )
+
+    _fill_payment(doc, company_profile, faelligkeitsdatum)
+
+    netto_gesamt_cents = sum(gruppe.netto_cents for gruppe in mwst_gruppen)
+    mwst_gesamt_cents = sum(gruppe.mwst_cents for gruppe in mwst_gruppen)
+    brutto_gesamt_cents = netto_gesamt_cents + mwst_gesamt_cents
+
+    summation = doc.trade.settlement.monetary_summation
+    summation.line_total = _cents_to_euro(netto_gesamt_cents)
+    summation.charge_total = 0.0
+    summation.allowance_total = 0.0
+    summation.tax_basis_total = _cents_to_euro(netto_gesamt_cents)
+    summation.tax_total = (_cents_to_euro(mwst_gesamt_cents), "EUR")
+    summation.grand_total = _cents_to_euro(brutto_gesamt_cents)
+    summation.due_amount = _cents_to_euro(brutto_gesamt_cents)
+
+    return doc.serialize(schema="FACTUR-X_EN16931")
+
+
+def embed_invoice_pdf(pdf_path: Path, xml_bytes: bytes) -> None:
+    """Bettet die XML in das PDF unter ``pdf_path`` ein (ersetzt es in-place).
+
+    Vorher wird das PDF um ein PDF/A-3-Farbprofil (OutputIntent) ergaenzt: ``factur-x``
+    setzt zwar die PDF/A-3-Kennzeichnung in die Metadaten, prueft/erzeugt aber selbst
+    keine strukturelle PDF/A-3-Konformitaet (siehe Paketdoku). Eingebettete Schriften
+    kommen bereits aus ``pdf_service.build_document_pdf(embed_fonts=True)``.
+    """
+    _ensure_pdfa3_output_intent(pdf_path)
+    ok = generate_from_file(
+        str(pdf_path),
+        xml_bytes,
+        flavor="factur-x",
+        level="en16931",
+        check_xsd=True,
+        output_pdf_file=str(pdf_path),
+    )
+    if not ok:
+        raise ValueError("E-Rechnung konnte nicht in das PDF eingebettet werden.")
+
+
+def _ensure_pdfa3_output_intent(pdf_path: Path) -> None:
+    """Fuegt ein sRGB-OutputIntent hinzu, falls noch keines vorhanden ist.
+
+    PDF/A-3 verlangt fuer jede verwendete Farbe (hier: DeviceRGB aus dem reportlab-PDF)
+    ein geraeteunabhaengiges Referenzprofil im Dokument. Das sRGB-Profil wird ueber
+    Pillow (``ImageCms``) im Speicher erzeugt - keine zusaetzliche Profildatei noetig,
+    lizenzrechtlich unproblematisch, auf jedem Rechner mit installiertem Pillow gleich.
+    """
+    with pikepdf.open(pdf_path, allow_overwriting_input=True) as pdf:
+        if "/OutputIntents" in pdf.Root:
+            return
+        icc_bytes = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        icc_stream = pikepdf.Stream(pdf, icc_bytes)
+        icc_stream["/N"] = 3
+        icc_stream["/Alternate"] = pikepdf.Name("/DeviceRGB")
+        output_intent = pdf.make_indirect(
+            pikepdf.Dictionary(
+                Type=pikepdf.Name("/OutputIntent"),
+                S=pikepdf.Name("/GTS_PDFA1"),
+                OutputConditionIdentifier=PDFA_OUTPUT_CONDITION,
+                Info=PDFA_OUTPUT_CONDITION,
+                DestOutputProfile=icc_stream,
+            )
+        )
+        pdf.Root.OutputIntents = pikepdf.Array([output_intent])
+        pdf.save(pdf_path)
+
+
+def build_and_embed_invoice(
+    pdf_path: Path,
+    *,
+    belegnummer: str,
+    belegdatum: str,
+    faelligkeitsdatum: str | None,
+    kundenname: str,
+    kundenadresse: str | None,
+    positionen: list[dict],
+    pfand_rueckgaben: list[dict],
+    lieferpauschale_aktiv: bool,
+    company_profile: CompanyProfile,
+) -> None:
+    xml_bytes = build_invoice_xml(
+        belegnummer=belegnummer,
+        belegdatum=belegdatum,
+        faelligkeitsdatum=faelligkeitsdatum,
+        kundenname=kundenname,
+        kundenadresse=kundenadresse,
+        positionen=positionen,
+        pfand_rueckgaben=pfand_rueckgaben,
+        lieferpauschale_aktiv=lieferpauschale_aktiv,
+        company_profile=company_profile,
+    )
+    embed_invoice_pdf(pdf_path, xml_bytes)
+
+
+def _fill_seller(doc: ZugferdDocument, company_profile: CompanyProfile) -> None:
+    seller = doc.trade.agreement.seller
+    seller.name = company_profile.legal_name
+    seller.address.postcode = company_profile.postal_code
+    seller.address.line_one = company_profile.street
+    seller.address.city_name = company_profile.city
+    seller.address.country_id = company_profile.country_code
+    if company_profile.ust_id_nr:
+        seller.tax_registrations.add(TaxRegistration(id=("VA", company_profile.ust_id_nr)))
+    if company_profile.steuernummer:
+        seller.tax_registrations.add(TaxRegistration(id=("FC", company_profile.steuernummer)))
+
+
+def _fill_buyer(doc: ZugferdDocument, kundenname: str, kundenadresse: str | None) -> None:
+    buyer = doc.trade.agreement.buyer
+    buyer.name = kundenname
+    if kundenadresse:
+        # Freitext-Adresse: erste Zeile reicht fuer EN16931 (nur Laendercode ist
+        # bei der Postanschrift zwingend vorgeschrieben).
+        buyer.address.line_one = kundenadresse.splitlines()[0].strip()
+    buyer.address.country_id = "DE"
+
+
+def _fill_payment(doc: ZugferdDocument, company_profile: CompanyProfile, faelligkeitsdatum: str | None) -> None:
+    means = PaymentMeans(type_code=SEPA_CREDIT_TRANSFER_CODE)
+    if company_profile.iban:
+        means.payee_account.iban = company_profile.iban
+    if company_profile.bic:
+        means.payee_institution.bic = company_profile.bic
+    doc.trade.settlement.payment_means.add(means)
+
+    terms = PaymentTerms(description="Zahlbar per Ueberweisung.")
+    faellig = _parse_date(faelligkeitsdatum) if faelligkeitsdatum else None
+    if faellig is not None:
+        terms.due = faellig
+    doc.trade.settlement.terms.add(terms)
+
+
+def _add_line_item(
+    doc: ZugferdDocument,
+    line_id: int,
+    name: str,
+    quantity: int,
+    gross_cents: int,
+    zeile: MwstZeile,
+    vat_rate_percent: float,
+) -> None:
+    # Netto/MwSt. kommen bereits fertig gerundet von berechne_mwst_zeile - hier NICHT
+    # nochmal runden, sonst laeuft die Positionssumme wieder von der Steuer-
+    # aufschluesselung auseinander (siehe kern/regeln/beleg.berechne_mwst_aufschluesselung).
+    unit_net_price = round((zeile.netto_cents / quantity) / 100, 4)
+
+    line = LineItem()
+    line.document.line_id = str(line_id)
+    line.product.name = name
+    line.agreement.gross.amount = _cents_to_euro(gross_cents)
+    line.agreement.net.amount = unit_net_price
+    line.delivery.billed_quantity = (quantity, GENERIC_UNIT_CODE)
+    line.settlement.trade_tax.type_code = "VAT"
+    line.settlement.trade_tax.category_code = VAT_CATEGORY_STANDARD
+    line.settlement.trade_tax.rate_applicable_percent = vat_rate_percent
+    # CalculatedAmount/BasisAmount duerfen auf Positionsebene laut Profil nicht
+    # gesetzt werden (Validator-Hinweise CII-SR-182/CII-DT-041) - nur Typ, Kategorie
+    # und Satz gehoeren hierher; Betraege stehen ausschliesslich in der
+    # Steueraufschluesselung auf Belegebene (BG-23).
+    line.settlement.monetary_summation.total_amount = _cents_to_euro(zeile.netto_cents)
+    doc.trade.items.add(line)
+
+
+def _cents_to_euro(cents: int) -> float:
+    return cents / 100
+
+
+def _parse_date(value: str) -> date | None:
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None

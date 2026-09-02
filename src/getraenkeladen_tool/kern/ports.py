@@ -6,7 +6,10 @@ Dateipfaden und lassen sich in Tests mit einfachen Attrappen pruefen.
 """
 
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ..models import CompanyProfile
 
 
 class BelegAusgabe(Protocol):
@@ -43,5 +46,10 @@ class BelegAusgabe(Protocol):
         lieferpauschale_aktiv: bool,
         lieferhinweis: str | None,
         fusstext: str | None,
+        # Nur gesetzt, wenn die E-Rechnung (ZUGFeRD/Factur-X) aktiv ist und der
+        # Beleg eine Rechnung ist; sonst bleibt das PDF wie bisher ein reines
+        # Sichtdokument.
+        company_profile: "CompanyProfile | None" = None,
+        faelligkeitsdatum: str | None = None,
     ) -> None:
         ...

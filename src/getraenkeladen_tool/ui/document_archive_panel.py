@@ -1,7 +1,6 @@
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -20,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from ..services.document_archive_service import list_documents_by_type, regenerate_document_asset
 from .date_input import to_display_date
+from .file_open import open_in_file_manager
 from .layouts import bind_table_height, ContentSurface, PageHeader, WorkspaceCard, set_button_role
 
 
@@ -34,6 +34,7 @@ DOCUMENT_ARCHIVE_ACTIONS = {
 class DocumentArchivePanel(QWidget):
     document_open_requested = Signal(str, int)
     order_open_requested = Signal(int)
+    back_requested = Signal()
 
     def __init__(
         self,
@@ -58,7 +59,16 @@ class DocumentArchivePanel(QWidget):
         surface = ContentSurface()
         root_layout.addWidget(surface)
         layout = surface.layout
-        layout.addWidget(PageHeader(page_title, page_subtitle))
+        # Nur die Verwaltung/Belegarchiv-Instanz (document_type_filter is None) ist ein
+        # Unterbereich mit Weg zurueck - die Lieferscheine-Instanz (document_type_filter
+        # gesetzt) ist selbst ein Hauptbereich in der Seitenleiste, braucht also keinen.
+        header_action = None
+        if self.document_type_filter is None:
+            self.back_button = QPushButton("Zurück zur Verwaltung")
+            set_button_role(self.back_button, "quiet")
+            self.back_button.clicked.connect(lambda _checked=False: self.back_requested.emit())
+            header_action = self.back_button
+        layout.addWidget(PageHeader(page_title, page_subtitle, header_action))
 
         self.search_field = QLineEdit()
         self.search_field.setObjectName("tableSearchField")
@@ -405,7 +415,7 @@ class DocumentArchivePanel(QWidget):
             button.setEnabled(enabled)
 
     def _open_url(self, path: Path, label: str) -> None:
-        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+        if not open_in_file_manager(path):
             self._show_missing_file(f"{label} konnte nicht geöffnet werden.")
             return
         self.status_label.setText(f"Geoeffnet: {label}")

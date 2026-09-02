@@ -52,3 +52,31 @@ def test_main_window_wires_document_archive_workspace_for_users():
     assert "self.pages.addWidget(self._scrollable_tab(self.document_archive_panel))" not in source
     assert "self.document_archive_panel.document_open_requested.connect(self.open_document_from_archive)" in source
     assert "self.document_archive_panel.order_open_requested.connect(self.open_order_for_id)" in source
+
+
+def _app():
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
+
+
+def test_document_archive_panel_back_button_only_for_the_belegarchiv_instance():
+    _app()
+    from unittest.mock import Mock
+    from getraenkeladen_tool.ui.document_archive_panel import DocumentArchivePanel
+
+    belegarchiv = DocumentArchivePanel(session_factory=None)
+    spy = Mock()
+    belegarchiv.back_requested.connect(spy)
+    belegarchiv.back_button.click()
+    spy.assert_called_once()
+
+    lieferscheine = DocumentArchivePanel(
+        session_factory=None,
+        document_type_filter="Lieferschein",
+        page_title="Lieferscheine",
+    )
+    assert not hasattr(lieferscheine, "back_button")

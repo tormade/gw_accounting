@@ -1,11 +1,39 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import DropdownOption
+from ..models import AppSetting, DropdownOption
 
 
 PRODUCT_UNIT_CATEGORY = "product_unit"
 DEFAULT_PRODUCT_UNITS = ("Kiste", "Flasche", "Fass", "Palette", "Stueck", "Karton")
+
+# Schalter fuer die E-Rechnung (ZUGFeRD/Factur-X). Standard: aus, bis die
+# Firmendaten echte Werte statt Platzhalter tragen und die Funktion bewusst
+# unter Verwaltung -> Firmendaten aktiviert wurde.
+E_INVOICE_ENABLED_SETTING_KEY = "e_invoice_enabled"
+
+
+def get_setting(session: Session, key: str) -> str | None:
+    """Liest einen einzelnen Einstellungswert (z. B. einen verlinkten Dateipfad)."""
+    return session.scalar(select(AppSetting.value).where(AppSetting.key == key))
+
+
+def set_setting(session: Session, key: str, value: str | None) -> None:
+    """Speichert einen Einstellungswert dauerhaft, damit er den Neustart uebersteht."""
+    existing = session.scalar(select(AppSetting).where(AppSetting.key == key))
+    if existing is None:
+        session.add(AppSetting(key=key, value=value))
+    else:
+        existing.value = value
+    session.commit()
+
+
+def is_e_invoice_enabled(session: Session) -> bool:
+    return get_setting(session, E_INVOICE_ENABLED_SETTING_KEY) == "true"
+
+
+def set_e_invoice_enabled(session: Session, enabled: bool) -> None:
+    set_setting(session, E_INVOICE_ENABLED_SETTING_KEY, "true" if enabled else "false")
 
 
 def ensure_default_product_units(session: Session) -> None:

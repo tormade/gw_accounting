@@ -435,8 +435,14 @@ def configure_form_layout(form: QFormLayout) -> None:
 
 
 def set_equal_button_widths(buttons: Iterable[QPushButton], width: int = DEFAULT_ACTION_BUTTON_WIDTH) -> None:
-    for button in buttons:
-        button.setFixedWidth(width)
+    # ``width`` ist eine Mindestbreite, keine feste Vorgabe: Ein laengerer Buttontext
+    # darf die Reihe nie kleiner schneiden, als er tatsaechlich braucht. Sonst wird
+    # der Text lautlos abgeschnitten, ohne Auslassungspunkte (bekannter Qt-Fallstrick).
+    button_list = list(buttons)
+    required = max((button.sizeHint().width() for button in button_list), default=0)
+    target_width = max(width, required)
+    for button in button_list:
+        button.setFixedWidth(target_width)
 
 
 def set_button_role(button: QPushButton, role: str) -> QPushButton:

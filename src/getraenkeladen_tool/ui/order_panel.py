@@ -37,6 +37,7 @@ from ..services.order_service import (
     update_order,
 )
 from ..services.product_service import list_active_products
+from .customer_search_items import customer_search_items
 from .date_input import DateInput, to_display_date
 from .deposit_return_presets import DEPOSIT_RETURN_PRESETS
 from .layouts import (
@@ -145,7 +146,8 @@ class OrderPanel(QWidget):
 
         self.order_mode_label = QLabel("Neue Bestellung")
         self.order_mode_label.setObjectName("stepTitle")
-        self.customer_select = SearchableSelect("Kunde suchen, z. B. Cafe oder Hotel")
+        self.customer_select = SearchableSelect("Kunde suchen, z. B. Cafe oder Hotel",
+            show_subtitle=True, group_alphabetically=True, list_height=340)
         self.customer_select.setMinimumWidth(320)
         self.customer_summary = QLabel("Noch kein Kunde ausgewählt.")
         self.customer_summary.setObjectName("sectionSubtitle")
@@ -169,7 +171,9 @@ class OrderPanel(QWidget):
         self.order_number.setPlaceholderText("z. B. 2606196 oder LS-3001")
         self.order_number.setMaximumWidth(520)
         self.suggest_order_number_button = self._button("suggestOrderNumberButton")
-        self.suggest_order_number_button.setFixedWidth(130)
+        self.suggest_order_number_button.setFixedWidth(
+            max(130, self.suggest_order_number_button.sizeHint().width())
+        )
         self.delivery_date = DateInput(date.today().isoformat())
         self.delivery_date.setMaximumWidth(320)
         self.delivery_slot = QComboBox()
@@ -599,23 +603,7 @@ class OrderPanel(QWidget):
         self.customers_by_id = {customer.id: customer for customer in customers}
         self.customer_rows = customers
         self.products_by_id = {product.id: product for product in products}
-        self.customer_select.set_items(
-            customer_items := [
-                (
-                    customer.name,
-                    customer.id,
-                    " | ".join(
-                        value
-                        for value in (
-                            customer.address or "",
-                            customer.delivery_notes or "",
-                        )
-                        if value
-                    ),
-                )
-                for customer in customers
-            ]
-        )
+        self.customer_select.set_items(customer_search_items(customers))
         self.refresh_product_picker_items()
         self.apply_selected_customer()
         self.status_label.setText(f"{len(customers)} Kunden und {len(products)} Produkte geladen.")

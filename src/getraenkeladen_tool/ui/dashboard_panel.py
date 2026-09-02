@@ -135,7 +135,7 @@ class DashboardPanel(QWidget):
             button = QPushButton(button_text)
             button.setObjectName("workflowStepButton")
             set_button_role(button, "secondary")
-            button.setFixedWidth(178)
+            button.setFixedWidth(max(178, button.sizeHint().width()))
             button.clicked.connect(signal.emit)
             self.quick_action_buttons.append(button)
             row_layout.addWidget(button, 0, 1, 2, 1)

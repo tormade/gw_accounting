@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from .checklist_panel import ChecklistPanel
+from .company_profile_panel import CompanyProfilePanel
 from .customer_folder_panel import CustomerFolderPanel
 from .data_admin_panel import DataAdminPanel
 from .customer_panel import CustomerPanel
@@ -121,6 +122,7 @@ class MainWindow(QMainWindow):
         )
         self.settings_panel = SettingsPanel(session_factory=session_factory)
         self.checklist_panel = ChecklistPanel(session_factory=session_factory)
+        self.company_profile_panel = CompanyProfilePanel(session_factory=session_factory)
         self.data_admin_panel = DataAdminPanel(session_factory=session_factory, config=config)
         self.management_home_panel = ManagementHomePanel()
         self.delivery_workspace = self._delivery_workspace()
@@ -152,6 +154,13 @@ class MainWindow(QMainWindow):
         self.return_invoice_panel.back_requested.connect(self.open_work_start_tab)
         self.return_invoice_panel.document_created.connect(self.open_work_start_tab)
         self.management_home_panel.route_requested.connect(self.open_management_section)
+        self.customer_panel.back_requested.connect(self.open_management_home)
+        self.product_panel.back_requested.connect(self.open_management_home)
+        self.checklist_panel.back_requested.connect(self.open_management_home)
+        self.settings_panel.back_requested.connect(self.open_management_home)
+        self.document_archive_panel.back_requested.connect(self.open_management_home)
+        self.company_profile_panel.back_requested.connect(self.open_management_home)
+        self.data_admin_panel.back_requested.connect(self.open_management_home)
 
         app_shell = QWidget()
         app_shell.setObjectName("appShell")
@@ -192,8 +201,16 @@ class MainWindow(QMainWindow):
             self.navigation.setCurrentRow(start_index)
 
     def open_navigation_item(self, item) -> None:
-        if self.navigation.row(item) == MAIN_TABS.index("Übersicht"):
+        row = self.navigation.row(item)
+        if row == MAIN_TABS.index("Übersicht"):
             self.open_work_start_tab()
+        elif row == MAIN_TABS.index("Verwaltung"):
+            # Erneutes Klicken auf "Verwaltung", waehrend man schon in einem
+            # Unterbereich ist, feuert kein currentRowChanged (Zeile bleibt
+            # gleich) - ohne diesen Zweig kaeme man so nicht zur Kachel-Startseite
+            # zurueck. Der explizite Zurueck-Button in jedem Unterbereich ist der
+            # Hauptweg, das hier ist der zusaetzliche, aus der Seitenleiste.
+            self.open_management_home()
 
     def open_open_items_tab(self) -> None:
         self.navigation.setCurrentRow(MAIN_TABS.index("Rechnungen"))
@@ -217,6 +234,7 @@ class MainWindow(QMainWindow):
             "Prüfpunkte": self.checklist_panel,
             "Import": self.settings_panel,
             "Belegarchiv": self.document_archive_panel,
+            "Firmendaten": self.company_profile_panel,
             "Datenbank": self.data_admin_panel,
         }
         panel = panels.get(section)
@@ -224,6 +242,9 @@ class MainWindow(QMainWindow):
             return
         self.management_workspace.setCurrentWidget(panel)
         self.refresh_active_management_panel()
+
+    def open_management_home(self) -> None:
+        self.management_workspace.setCurrentWidget(self.management_home_panel)
 
     def open_new_order_dialog(self) -> None:
         self.open_orders_tab()
@@ -336,6 +357,7 @@ class MainWindow(QMainWindow):
         stack.addWidget(self.checklist_panel)
         stack.addWidget(self.settings_panel)
         stack.addWidget(self.document_archive_panel)
+        stack.addWidget(self.company_profile_panel)
         stack.addWidget(self.data_admin_panel)
         return stack
 

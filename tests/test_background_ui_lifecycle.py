@@ -27,10 +27,11 @@ def test_settings_preview_disables_and_reactivates_its_triggers(monkeypatch, tmp
 
     _app()
     panel = settings_module.SettingsPanel(session_factory=lambda: object())
+    panel.article_path = tmp_path / "Artikel Liste Preise.xlsx"
     started = threading.Event()
     release = threading.Event()
 
-    def preview_operation(_session_factory, _input_dir):
+    def preview_operation(_session_factory, _article_path, _customer_path):
         started.set()
         release.wait(1)
         return object()
@@ -38,19 +39,19 @@ def test_settings_preview_disables_and_reactivates_its_triggers(monkeypatch, tmp
     monkeypatch.setattr(settings_module, "_preview_master_data_in_background", preview_operation)
     monkeypatch.setattr(panel, "_show_preview", lambda *_args, **_kwargs: None)
 
-    panel._start_preview(tmp_path, confirm_import=False)
+    panel._start_preview(confirm_import=False)
     _wait_until(started.is_set)
 
     assert panel.preview_master_data_button.isEnabled() is False
     assert panel.import_master_data_button.isEnabled() is False
-    assert panel.input_folder.isReadOnly() is True
+    assert panel.choose_article_file_button.isEnabled() is False
 
     release.set()
     _wait_until(lambda: not panel._preview_task.is_running)
 
     assert panel.preview_master_data_button.isEnabled() is True
     assert panel.import_master_data_button.isEnabled() is True
-    assert panel.input_folder.isReadOnly() is False
+    assert panel.choose_article_file_button.isEnabled() is True
 
 
 def test_settings_preview_reactivates_after_background_error(monkeypatch, tmp_path):
@@ -58,13 +59,14 @@ def test_settings_preview_reactivates_after_background_error(monkeypatch, tmp_pa
 
     _app()
     panel = settings_module.SettingsPanel(session_factory=lambda: object())
+    panel.article_path = tmp_path / "Artikel Liste Preise.xlsx"
     monkeypatch.setattr(
         settings_module,
         "_preview_master_data_in_background",
-        lambda _session_factory, _input_dir: (_ for _ in ()).throw(ValueError("Excel beschädigt")),
+        lambda _session_factory, _article_path, _customer_path: (_ for _ in ()).throw(ValueError("Excel beschädigt")),
     )
 
-    panel._start_preview(tmp_path, confirm_import=False)
+    panel._start_preview(confirm_import=False)
     _wait_until(lambda: not panel._preview_task.is_running)
 
     assert panel.preview_master_data_button.isEnabled() is True

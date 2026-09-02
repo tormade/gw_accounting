@@ -4,7 +4,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 from openpyxl import load_workbook
 
-from ..models import Document
+from ..kern.regeln.zahlung import faelligkeitsdatum
+from ..models import DEFAULT_VAT_RATE_PERCENT, Document
+from . import e_invoice_service
+from .company_profile_service import get_company_profile
 from .document_service import _latest_customer_excel
 from .excel_service import (
     FIRST_RETURN_ROW,
@@ -13,6 +16,7 @@ from .excel_service import (
     build_invoice_workbook,
 )
 from .pdf_service import build_document_pdf
+from .settings_service import is_e_invoice_enabled
 
 
 def list_documents_by_type(session: Session, document_type: str) -> list[Document]:
@@ -49,6 +53,7 @@ def regenerate_document_asset(session: Session, document_id: int, asset: str) ->
     line_items, deposit_returns = content
 
     if asset == "pdf":
+        e_rechnung_folgt = document.document_type == "Rechnung" and is_e_invoice_enabled(session)
         build_document_pdf(
             Path(document.pdf_path),
             document.document_type,
@@ -61,7 +66,25 @@ def regenerate_document_asset(session: Session, document_id: int, asset: str) ->
             delivery_fee_enabled=bool(document.delivery_fee_enabled),
             note_text=document.delivery_comment,
             footer_text=document.footer_text,
+            embed_fonts=e_rechnung_folgt,
         )
+        if e_rechnung_folgt:
+            e_invoice_service.build_and_embed_invoice(
+                Path(document.pdf_path),
+                belegnummer=document.document_number,
+                belegdatum=document.delivery_date or "ohne-datum",
+                faelligkeitsdatum=faelligkeitsdatum(
+                    belegart=document.document_type,
+                    zahlart=document.customer.payment_method,
+                    belegdatum=document.delivery_date or "ohne-datum",
+                ),
+                kundenname=document.customer.name,
+                kundenadresse=document.customer.address,
+                positionen=line_items,
+                pfand_rueckgaben=deposit_returns,
+                lieferpauschale_aktiv=bool(document.delivery_fee_enabled),
+                company_profile=get_company_profile(session),
+            )
         return document
 
     excel_path = Path(document.excel_path)
@@ -111,6 +134,7 @@ def _content_from_snapshot(document: Document) -> tuple[list[dict], list[dict]] 
             "quantity": line.quantity,
             "unit_price_cents": line.unit_price_cents,
             "deposit_cents": line.deposit_cents,
+            "vat_rate_percent": line.vat_rate_percent,
         }
         for line in document.lines
         if line.line_type == "position"
@@ -155,6 +179,8 @@ def _line_items_from_workbook(sheet) -> list[dict]:
                 "quantity": int(quantity),
                 "deposit_cents": _euro_to_cents(sheet.cell(row=row, column=3).value),
                 "unit_price_cents": _euro_to_cents(sheet.cell(row=row, column=4).value),
+                # Altbelege ohne Snapshot kennen keinen gespeicherten Satz mehr.
+                "vat_rate_percent": DEFAULT_VAT_RATE_PERCENT,
             }
         )
     return items

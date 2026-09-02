@@ -1,4 +1,4 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -27,6 +27,8 @@ RESET_CONFIRM_WORD = "LÖSCHEN"
 class DataAdminPanel(QWidget):
     """Verwaltungsbereich zum Loeschen von Bestellungen/Belegen und Zuruecksetzen der Datenbank."""
 
+    back_requested = Signal()
+
     def __init__(self, session_factory=None, config: AppConfig | None = None) -> None:
         super().__init__()
         self.session_factory = session_factory
@@ -40,12 +42,16 @@ class DataAdminPanel(QWidget):
         root_layout.addWidget(surface)
         layout = surface.layout
 
+        self.back_button = QPushButton("Zurück zur Verwaltung")
+        set_button_role(self.back_button, "quiet")
+        self.back_button.clicked.connect(lambda _checked=False: self.back_requested.emit())
         layout.addWidget(
             PageHeader(
                 "Datenbank & Zurücksetzen",
                 "Bestellungen, Rechnungen und Lieferscheine direkt aus der Datenbank löschen "
                 "oder die Datenbank vollständig zurücksetzen. Diese Aktionen können nicht "
                 "rückgängig gemacht werden.",
+                self.back_button,
             )
         )
 

@@ -1,5 +1,10 @@
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+# Bis eine Position ausdruecklich einen abweichenden Satz bekommt (z. B. 7%),
+# gilt fuer sie der volle Satz. Ein zentraler Ort dafuer, statt verstreuter
+# Literale, damit ein spaeterer Wechsel nur an einer Stelle passiert.
+DEFAULT_VAT_RATE_PERCENT = 19.0
 
 
 class Base(DeclarativeBase):
@@ -103,6 +108,16 @@ class CustomerAssortmentItem(Base):
     product: Mapped["Product | None"] = relationship()
 
 
+class AppSetting(Base):
+    """Kleine Key-Value-Ablage fuer Programmeinstellungen, z. B. verlinkte Excel-Dateien."""
+
+    __tablename__ = "app_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(150), unique=True)
+    value: Mapped[str | None] = mapped_column(Text(), nullable=True)
+
+
 class DropdownOption(Base):
     __tablename__ = "dropdown_options"
 
@@ -152,6 +167,7 @@ class DocumentLine(Base):
     deposit_cents: Mapped[int] = mapped_column(Integer(), default=0)
     total_cents: Mapped[int] = mapped_column(Integer())
     sort_order: Mapped[int] = mapped_column(Integer(), default=0)
+    vat_rate_percent: Mapped[float] = mapped_column(Float(), default=DEFAULT_VAT_RATE_PERCENT)
 
     document: Mapped[Document] = relationship(back_populates="lines")
 
@@ -204,6 +220,9 @@ class OrderLine(Base):
     # Sonderpreis: Nur wenn gesetzt, gilt der hier gespeicherte Preis auch auf dem
     # Beleg. Sonst zieht die Belegerzeugung den aktuellen zentralen Artikelpreis.
     price_is_override: Mapped[bool] = mapped_column(Boolean(), default=False)
+    # Fuer die E-Rechnung: Satz je Position, damit ein spaeterer Wechsel auf
+    # gemischte Saetze (7%/19%) keine weitere Datenbankaenderung braucht.
+    vat_rate_percent: Mapped[float] = mapped_column(Float(), default=DEFAULT_VAT_RATE_PERCENT)
 
     product: Mapped[Product | None] = relationship()
 
@@ -216,3 +235,32 @@ class OrderDepositReturn(Base):
     name: Mapped[str] = mapped_column(String(200))
     quantity: Mapped[int] = mapped_column(Integer())
     deposit_cents: Mapped[int] = mapped_column(Integer())
+
+
+class CompanyProfile(Base):
+    """Firmenstammdaten fuer den Rechnungskopf und die E-Rechnung (ZUGFeRD/Factur-X).
+
+    Es gibt bewusst genau eine Zeile (id=1): ein Wechsel des Rechnungsstellers
+    ist hier nicht vorgesehen. Wird beim ersten Start mit Platzhalterwerten
+    angelegt (siehe db.py::_seed_defaults) und unter Verwaltung -> Firmendaten
+    mit den echten Werten befuellt, bevor die E-Rechnung aktiviert wird.
+    """
+
+    __tablename__ = "company_profile"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    legal_name: Mapped[str] = mapped_column(String(200))
+    street: Mapped[str] = mapped_column(String(200))
+    postal_code: Mapped[str] = mapped_column(String(20))
+    city: Mapped[str] = mapped_column(String(100))
+    country_code: Mapped[str] = mapped_column(String(2), default="DE")
+    ust_id_nr: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    steuernummer: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    iban: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    bic: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    bank_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    handelsregister_nr: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    handelsregistergericht: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    geschaeftsfuehrer: Mapped[str | None] = mapped_column(String(200), nullable=True)

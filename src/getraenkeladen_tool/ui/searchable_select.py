@@ -1,9 +1,24 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import QLabel, QLineEdit, QListWidget, QListWidgetItem, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics
+from PySide6.QtWidgets import (
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QSizePolicy,
+    QStyle,
+    QStyledItemDelegate,
+    QVBoxLayout,
+    QWidget,
+)
+
+
+# Zusaetzliche Datenrolle fuer den sichtbaren Untertext (siehe _TwoLineDelegate).
+# Getrennt von Qt.ItemDataRole.UserRole, das bereits den Auswahlwert traegt.
+SUBTITLE_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
 @dataclass(slots=True)
@@ -12,22 +27,137 @@ class SearchableSelectItem:
     value: object
     detail: str = ""
     group: str = ""
+    # Zusaetzlicher Suchtext, der nicht zwingend sichtbar sein muss (z. B.
+    # Telefonnummer, Ansprechpartner, Ordnerpfad) - macht die Suche "variabler",
+    # ohne die sichtbare Zeile mit Informationen zu ueberladen.
+    search_extra: str = ""
 
 
 def filter_searchable_items(items: Iterable[SearchableSelectItem], search_text: str) -> list[SearchableSelectItem]:
     normalized = search_text.strip().casefold()
     if not normalized:
         return list(items)
-    return [item for item in items if normalized in f"{item.label} {item.detail}".casefold()]
+    return [
+        item
+        for item in items
+        if normalized in f"{item.label} {item.detail} {item.search_extra}".casefold()
+    ]
+
+
+def _alpha_group(label: str) -> str:
+    """Erster Buchstabe (Grossbuchstabe) fuer die alphabetische Durchstoeber-Ansicht."""
+    stripped = label.strip()
+    if not stripped:
+        return "#"
+    first = stripped[0].upper()
+    return first if first.isalpha() else "#"
+
+
+def _is_selectable(item: QListWidgetItem) -> bool:
+    return bool(item.flags() & Qt.ItemFlag.ItemIsSelectable)
+
+
+class _TwoLineDelegate(QStyledItemDelegate):
+    """Malt Name (fett) + Untertext (gedaempft) statt einer einzeiligen Zeile.
+
+    Rein datengetrieben: Eine Zeile ohne gesetzte SUBTITLE_ROLE (Gruppenkoepfe,
+    der "Kein Treffer gefunden"-Platzhalter, und jede Zeile in Widgets, die
+    ``show_subtitle`` nicht aktiviert haben) faellt einfach auf die
+    Standarddarstellung zurueck - fuer Produkt-/Belegsuche also unveraendert.
+    """
+
+    _PADDING_X = 10
+    _PADDING_Y = 6
+    _LINE_GAP = 2
+
+    def _subtitle(self, index) -> str | None:
+        if not (index.flags() & Qt.ItemFlag.ItemIsSelectable):
+            return None
+        subtitle = index.data(SUBTITLE_ROLE)
+        return subtitle or None
+
+    def _fonts(self, option) -> tuple[QFont, QFont]:
+        name_font = QFont(option.font)
+        name_font.setBold(True)
+        sub_font = QFont(option.font)
+        sub_font.setPointSize(max(sub_font.pointSize() - 1, 7))
+        return name_font, sub_font
+
+    def paint(self, painter, option, index) -> None:
+        subtitle = self._subtitle(index)
+        if not subtitle:
+            super().paint(painter, option, index)
+            return
+
+        painter.save()
+        if option.state & QStyle.StateFlag.State_Selected:
+            painter.fillRect(option.rect, option.palette.highlight())
+            name_color = option.palette.highlightedText().color()
+            sub_color = name_color
+        else:
+            if option.state & QStyle.StateFlag.State_MouseOver:
+                painter.fillRect(option.rect, QColor("#f5f5f7"))
+            name_color = QColor("#1d1d1f")
+            sub_color = QColor("#6e6e73")
+
+        name_font, sub_font = self._fonts(option)
+        name_metrics = QFontMetrics(name_font)
+        sub_metrics = QFontMetrics(sub_font)
+        text_rect = option.rect.adjusted(self._PADDING_X, self._PADDING_Y, -self._PADDING_X, -self._PADDING_Y)
+
+        name_rect = QRect(text_rect.left(), text_rect.top(), text_rect.width(), name_metrics.height())
+        painter.setFont(name_font)
+        painter.setPen(name_color)
+        painter.drawText(
+            name_rect,
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            name_metrics.elidedText(index.data(Qt.ItemDataRole.DisplayRole) or "", Qt.TextElideMode.ElideRight, name_rect.width()),
+        )
+
+        sub_rect = QRect(text_rect.left(), name_rect.bottom() + self._LINE_GAP, text_rect.width(), sub_metrics.height())
+        painter.setFont(sub_font)
+        painter.setPen(sub_color)
+        painter.drawText(
+            sub_rect,
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            sub_metrics.elidedText(subtitle, Qt.TextElideMode.ElideRight, sub_rect.width()),
+        )
+        painter.restore()
+
+    def sizeHint(self, option, index) -> QSize:
+        subtitle = self._subtitle(index)
+        base = super().sizeHint(option, index)
+        if not subtitle:
+            return base
+        name_font, sub_font = self._fonts(option)
+        height = (
+            QFontMetrics(name_font).height()
+            + QFontMetrics(sub_font).height()
+            + self._LINE_GAP
+            + 2 * self._PADDING_Y
+        )
+        return QSize(base.width(), max(height, base.height()))
 
 
 class SearchableSelect(QWidget):
     selection_changed = Signal()
     DEFAULT_LIST_HEIGHT = 190
 
-    def __init__(self, placeholder: str = "Suchen") -> None:
+    def __init__(
+        self,
+        placeholder: str = "Suchen",
+        *,
+        show_subtitle: bool = False,
+        group_alphabetically: bool = False,
+        list_height: int | None = None,
+    ) -> None:
         super().__init__()
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        # Standardmaessig aus: Produkt-/Belegsuche sehen und verhalten sich damit
+        # exakt wie bisher. Nur Kundenauswahl-Stellen schalten das gezielt ein.
+        self.show_subtitle = show_subtitle
+        self.group_alphabetically = group_alphabetically
+        self._list_height = list_height if list_height is not None else self.DEFAULT_LIST_HEIGHT
         self._items: list[SearchableSelectItem] = []
         self._current_value = None
         self.search_input = QLineEdit()
@@ -36,6 +166,8 @@ class SearchableSelect(QWidget):
         self.help_label.setObjectName("sectionSubtitle")
         self.help_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.result_list = QListWidget()
+        self._delegate = _TwoLineDelegate(self.result_list)
+        self.result_list.setItemDelegate(self._delegate)
         self._collapse_result_list()
 
         layout = QVBoxLayout(self)
@@ -46,9 +178,61 @@ class SearchableSelect(QWidget):
         layout.addWidget(self.result_list)
 
         self.search_input.textChanged.connect(self._filter_items)
-        self.search_input.returnPressed.connect(self.select_first_visible_item)
+        self.search_input.returnPressed.connect(self._handle_return_pressed)
+        self.search_input.installEventFilter(self)
         self.result_list.itemClicked.connect(self._select_item)
         self.result_list.itemDoubleClicked.connect(self._select_item)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt-Signatur
+        if obj is self.search_input and event.type() == QEvent.Type.KeyPress:
+            key = event.key()
+            if key in (Qt.Key.Key_Down, Qt.Key.Key_Up) and self._is_expanded():
+                self._move_highlight(1 if key == Qt.Key.Key_Down else -1)
+                return True
+            if key == Qt.Key.Key_Escape:
+                self._handle_escape()
+                return True
+        return super().eventFilter(obj, event)
+
+    def _move_highlight(self, step: int) -> None:
+        """Bewegt die Markierung in der Trefferliste, ohne die Textcursor-Tasten
+        im Suchfeld zu beeintraechtigen (siehe eventFilter). Kein Umlaufen an den
+        Raendern; ueberspringt Gruppenkoepfe und den Leer-Platzhalter."""
+        count = self.result_list.count()
+        if count == 0:
+            return
+        row = self.result_list.currentRow()
+        row = row if row >= 0 else (-1 if step > 0 else count)
+        next_row = row + step
+        while 0 <= next_row < count:
+            item = self.result_list.item(next_row)
+            if _is_selectable(item):
+                self.result_list.setCurrentRow(next_row)
+                self.result_list.scrollToItem(item)
+                return
+            next_row += step
+
+    def _handle_escape(self) -> None:
+        """Klappt die Liste zu, ohne current_value()/selection_changed zu aendern."""
+        self.result_list.clear()
+        self._collapse_result_list()
+        if self._current_value is None:
+            return
+        for searchable_item in self._items:
+            if searchable_item.value == self._current_value:
+                self.search_input.blockSignals(True)
+                self.search_input.setText(searchable_item.label)
+                self.search_input.blockSignals(False)
+                return
+
+    def _handle_return_pressed(self) -> None:
+        row = self.result_list.currentRow()
+        if row >= 0:
+            item = self.result_list.item(row)
+            if item is not None and _is_selectable(item):
+                self._select_item(item)
+                return
+        self.select_first_visible_item()
 
     def _collapse_result_list(self) -> None:
         """Liste komplett einklappen, ohne dass Leerraum im Layout zurückbleibt."""
@@ -56,8 +240,15 @@ class SearchableSelect(QWidget):
         self.result_list.setVisible(False)
         self.updateGeometry()
 
+    def _is_expanded(self) -> bool:
+        # Nicht ueber result_list.isVisible() pruefen: Das haengt zusaetzlich davon
+        # ab, ob das gesamte Fenster bereits angezeigt wurde (z. B. in Tests ohne
+        # sichtbares Top-Level-Fenster immer False) - die tatsaechliche Quelle der
+        # Wahrheit ist die von _expand_result_list/_collapse_result_list gesetzte Hoehe.
+        return self.result_list.maximumHeight() > 0
+
     def _expand_result_list(self) -> None:
-        self.result_list.setMaximumHeight(self.DEFAULT_LIST_HEIGHT)
+        self.result_list.setMaximumHeight(self._list_height)
         self.result_list.setVisible(True)
         self.updateGeometry()
 
@@ -68,6 +259,7 @@ class SearchableSelect(QWidget):
                 item[1],
                 item[2] if len(item) >= 3 else "",
                 item[3] if len(item) >= 4 else "",
+                item[4] if len(item) >= 5 else "",
             )
             for item in items
         ]
@@ -122,16 +314,31 @@ class SearchableSelect(QWidget):
                 return
         self.help_label.setText("Kein Treffer gefunden. Bitte Suchtext prüfen.")
 
+    def _ordered_matches_with_groups(
+        self, matches: list[SearchableSelectItem], text: str
+    ) -> list[tuple[SearchableSelectItem, str]]:
+        if not self.group_alphabetically:
+            return [(item, item.group) for item in matches]
+        if text.strip():
+            # Waehrend aktiv gesucht wird, zaehlt Relevanz - keine Buchstaben-
+            # Abschnitte, die die (ohnehin kurze) Trefferliste zerstueckeln wuerden.
+            return [(item, "") for item in matches]
+        # Zum Durchstoebern (leeres Suchfeld) alphabetisch sortieren, damit die
+        # Buchstaben-Abschnitte tatsaechlich zusammenhaengend erscheinen - die
+        # Reihenfolge von set_items() wird hier bewusst nicht vorausgesetzt.
+        ordered = sorted(matches, key=lambda item: item.label.casefold())
+        return [(item, _alpha_group(item.label)) for item in ordered]
+
     def _filter_items(self, text: str) -> None:
         self.result_list.clear()
         self._expand_result_list()
         self.help_label.setText("Treffer in der Liste anklicken." if text.strip() else "Aus Liste wählen oder Namen tippen.")
         matches = filter_searchable_items(self._items, text)
         current_group = None
-        for item in matches:
-            if item.group and item.group != current_group:
-                current_group = item.group
-                group_item = QListWidgetItem(item.group)
+        for item, group in self._ordered_matches_with_groups(matches, text):
+            if group and group != current_group:
+                current_group = group
+                group_item = QListWidgetItem(group)
                 group_item.setFlags(Qt.ItemFlag.NoItemFlags)
                 group_item.setData(Qt.ItemDataRole.UserRole, None)
                 group_font = QFont(group_item.font())
@@ -144,6 +351,8 @@ class SearchableSelect(QWidget):
             list_item = QListWidgetItem(item.label)
             list_item.setToolTip(item.detail)
             list_item.setData(Qt.ItemDataRole.UserRole, item.value)
+            if self.show_subtitle and item.detail:
+                list_item.setData(SUBTITLE_ROLE, item.detail)
             self.result_list.addItem(list_item)
         if not matches and text.strip():
             empty_item = QListWidgetItem("Kein Treffer gefunden")

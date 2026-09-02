@@ -3,8 +3,7 @@ from datetime import date
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -29,7 +28,9 @@ from ..services.customer_folder_service import CustomerFolderFile, get_customer_
 from ..services.customer_service import list_active_customers
 from ..services.report_service import CustomerInvoiceWarning, get_customer_invoice_warning
 from .background_task import BackgroundTask
+from .customer_search_items import customer_search_items
 from .date_input import to_display_date
+from .file_open import open_in_file_manager
 from .layouts import bind_table_height, ContentSurface, InspectorPanel, PageHeader, ResponsiveSplitter, WorkspaceCard, set_button_role
 from .searchable_select import SearchableSelect
 
@@ -156,7 +157,8 @@ class CustomerFolderPanel(QWidget):
             )
         )
 
-        self.customer_select = SearchableSelect("Kunde suchen, z. B. Cafe oder Metzgerei")
+        self.customer_select = SearchableSelect("Kunde suchen, z. B. Cafe oder Metzgerei",
+            show_subtitle=True, group_alphabetically=True, list_height=340)
         self.open_folder_button = QPushButton("Kundenordner")
         self.open_file_button = QPushButton("Datei öffnen")
         self.new_order_button = QPushButton("Bestellung neu")
@@ -297,9 +299,7 @@ class CustomerFolderPanel(QWidget):
         try:
             customers = list_active_customers(session)
             self.customers_by_id = {customer.id: customer for customer in customers}
-            self.customer_select.set_items(
-                (customer.name, customer.id, customer.folder_path or "") for customer in customers
-            )
+            self.customer_select.set_items(customer_search_items(customers))
         finally:
             session.close()
         self.status_label.setText(f"{len(self.customers_by_id)} Kunden geladen.")
@@ -493,7 +493,7 @@ class CustomerFolderPanel(QWidget):
         if not self.current_folder_exists:
             self._show_missing_file("Der Kundenordner wurde nicht gefunden.")
             return
-        self._open_url(self.current_folder_path)
+        self._open_url(self.current_folder_path, "Der Kundenordner konnte nicht geöffnet werden.")
 
     def open_selected_file(self) -> None:
         row = self.files_table.currentRow()
@@ -505,7 +505,7 @@ class CustomerFolderPanel(QWidget):
         if not path.exists():
             self._show_missing_file("Die Datei wurde nicht gefunden.")
             return
-        self._open_url(path)
+        self._open_url(path, "Die Datei konnte nicht geöffnet werden.")
 
     def request_new_order_for_customer(self) -> None:
         if self.current_customer_id is None:
@@ -608,8 +608,9 @@ class CustomerFolderPanel(QWidget):
     def _text(self, value: object) -> str:
         return str(value or "").strip()
 
-    def _open_url(self, path: Path) -> None:
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+    def _open_url(self, path: Path, error_message: str) -> None:
+        if not open_in_file_manager(path):
+            self._show_missing_file(f"{error_message} ({path})")
 
     def _show_missing_file(self, message: str) -> None:
         QMessageBox.warning(self, "Kundenordner", message)

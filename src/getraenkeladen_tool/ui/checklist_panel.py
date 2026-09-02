@@ -1,4 +1,4 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
 
 from ..services.checklist_service import (
@@ -28,6 +28,8 @@ CHECKLIST_ACTIONS = {
 
 
 class ChecklistPanel(QWidget):
+    back_requested = Signal()
+
     def __init__(self, session_factory=None) -> None:
         super().__init__()
         self.session_factory = session_factory
@@ -83,7 +85,16 @@ class ChecklistPanel(QWidget):
         surface = ContentSurface()
         root_layout.addWidget(surface)
         layout = surface.layout
-        layout.addWidget(PageHeader("Prüfpunkte", "Blockierende Konflikte bewusst entscheiden, bevor sie Bestellungen stören."))
+        self.back_button = QPushButton("Zurück zur Verwaltung")
+        set_button_role(self.back_button, "quiet")
+        self.back_button.clicked.connect(lambda _checked=False: self.back_requested.emit())
+        layout.addWidget(
+            PageHeader(
+                "Prüfpunkte",
+                "Blockierende Konflikte bewusst entscheiden, bevor sie Bestellungen stören.",
+                self.back_button,
+            )
+        )
 
         workspace = ResponsiveSplitter()
         layout.addWidget(workspace, 1)

@@ -131,3 +131,17 @@ def test_customer_panel_keeps_contact_and_invoice_email_separate(session):
     stored = session.query(Customer).filter(Customer.name == "Gasthof Sued").one()
     assert stored.invoice_email == "neu@steuerbuero.de"
     assert stored.contact_email == "theke@gasthof-sued.de"
+
+
+def test_customer_panel_back_button_emits_back_requested():
+    _app()
+    from unittest.mock import Mock
+    from getraenkeladen_tool.ui.customer_panel import CustomerPanel
+
+    panel = CustomerPanel(session_factory=None)
+    spy = Mock()
+    panel.back_requested.connect(spy)
+
+    panel.back_button.click()
+
+    spy.assert_called_once()

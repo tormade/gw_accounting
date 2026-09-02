@@ -1,6 +1,6 @@
 from PySide6.QtCore import Qt
 
-from getraenkeladen_tool.ui.searchable_select import SearchableSelectItem, filter_searchable_items
+from getraenkeladen_tool.ui.searchable_select import SearchableSelectItem, SUBTITLE_ROLE, filter_searchable_items
 
 
 def _app():
@@ -203,3 +203,242 @@ def test_searchable_select_group_headers_are_visual_separators_not_choices():
     assert select.current_value() is None
     assert select.search_input.text() == ""
     assert select.result_list.maximumHeight() == select.DEFAULT_LIST_HEIGHT
+
+
+def test_searchable_select_filters_against_search_extra_text():
+    items = [
+        SearchableSelectItem("Cafe Nord", 1, "Marktplatz 4", "", "0170 1234567"),
+        SearchableSelectItem("Hotel Sued", 2, "Bahnhofstr. 1", "", "Ansprechpartner: Max Muster"),
+    ]
+
+    matches = filter_searchable_items(items, "1234567")
+
+    assert [item.value for item in matches] == [1]
+    assert [item.value for item in filter_searchable_items(items, "max muster")] == [2]
+    assert filter_searchable_items(items, "nicht vorhanden") == []
+
+
+def test_searchable_select_set_items_accepts_five_tuples_and_stays_compatible_with_shorter_ones():
+    _app()
+    from getraenkeladen_tool.ui.searchable_select import SearchableSelect
+
+    select = SearchableSelect("Kunde suchen")
+    select.set_items(
+        [
+            ("Cafe Nord", 1, "Marktplatz 4", "", "0170 1234567"),
+            ("Hotel Sued", 2),
+        ]
+    )
+
+    select.set_search_text("1234567")
+    assert select.visible_labels() == ["Cafe Nord"]
+
+
+def test_searchable_select_groups_alphabetically_when_browsing_all_customers():
+    _app()
+    from getraenkeladen_tool.ui.searchable_select import SearchableSelect
+
+    select = SearchableSelect("Kunde suchen", group_alphabetically=True)
+    select.set_items(
+        [
+            ("Cafe Nord", 1),
+            ("Cafe Sued", 2),
+            ("Hotel Blau", 3),
+            ("123 Getraenke", 4),
+        ]
+    )
+
+    assert select.visible_labels() == [
+        "#",
+        "123 Getraenke",
+        "C",
+        "Cafe Nord",
+        "Cafe Sued",
+        "H",
+        "Hotel Blau",
+    ]
+
+
+def test_searchable_select_drops_alphabetical_groups_while_actively_filtering():
+    _app()
+    from getraenkeladen_tool.ui.searchable_select import SearchableSelect
+
+    select = SearchableSelect("Kunde suchen", group_alphabetically=True)
+    select.set_items([("Cafe Nord", 1), ("Cafe Sued", 2), ("Hotel Blau", 3)])
+
+    select.set_search_text("Cafe")
+
+    assert select.visible_labels() == ["Cafe Nord", "Cafe Sued"]
+
+
+def test_searchable_select_group_alphabetically_off_by_default_keeps_explicit_groups():
+    _app()
+    from getraenkeladen_tool.ui.searchable_select import SearchableSelect
+
+    select = SearchableSelect("Produkt suchen")
+    select.set_items(
+        [
+            ("Wasser 12x0,7", 1, "letzte Menge 4", "Empfohlen für diesen Kunden"),
+            ("Spezi 20x0,5", 2, "14,90 EUR", "Alle Artikel"),
+        ]
+    )
+
+    assert select.visible_labels() == [
+        "Empfohlen für diesen Kunden",
+        "Wasser 12x0,7",
+        "Alle Artikel",
+        "Spezi 20x0,5",
+    ]
+
+
+def test_searchable_select_show_subtitle_sets_subtitle_role_only_when_enabled():
+    _app()
+    from getraenkeladen_tool.ui.searchable_select import SearchableSelect
+
+    with_subtitle = SearchableSelect("Kunde suchen", show_subtitle=True)
+    with_subtitle.set_items([("Cafe Nord", 1, "Marktplatz 4 · 08161 1234")])
+    assert with_subtitle.result_list.item(0).data(SUBTITLE_ROLE) == "Marktplatz 4 · 08161 1234"
+
+    without_subtitle = SearchableSelect("Kunde suchen")
+    without_subtitle.set_items([("Cafe Nord", 1, "Marktplatz 4 · 08161 1234")])
+    assert without_subtitle.result_list.item(0).data(SUBTITLE_ROLE) is None
+
+
+def test_searchable_select_delegate_is_always_installed_but_inert_without_subtitle():
+    _app()
+    from getraenkeladen_tool.ui.searchable_select import SearchableSelect, _TwoLineDelegate
+
+    plain = SearchableSelect("Produkt suchen")
+    rich = SearchableSelect("Kunde suchen", show_subtitle=True)
+
+    assert isinstance(plain.result_list.itemDelegate(), _TwoLineDelegate)
+    assert isinstance(rich.result_list.itemDelegate(), _TwoLineDelegate)
+
+
+def test_searchable_select_custom_list_height_only_applies_when_requested():
+    _app()
+    from getraenkeladen_tool.ui.searchable_select import SearchableSelect
+
+    default_height = SearchableSelect("Kunde suchen")
+    default_height.set_items([("Cafe Nord", 1)])
+    assert default_height.result_list.maximumHeight() == SearchableSelect.DEFAULT_LIST_HEIGHT
+
+    taller = SearchableSelect("Kunde suchen", list_height=340)
+    taller.set_items([("Cafe Nord", 1)])
+    assert taller.result_list.maximumHeight() == 340
+
+
+def test_searchable_select_arrow_keys_move_highlight_and_skip_headers():
+    _app()
+    from PySide6.QtTest import QTest
+    from getraenkeladen_tool.ui.searchable_select import SearchableSelect
+
+    select = SearchableSelect("Produkt suchen")
+    select.set_items(
+        [
+            ("Wasser 12x0,7", 1, "", "Empfohlen"),
+            ("Spezi 20x0,5", 2, "", "Empfohlen"),
+        ]
+    )
+    assert select.visible_labels() == ["Empfohlen", "Wasser 12x0,7", "Spezi 20x0,5"]
+
+    QTest.keyClick(select.search_input, Qt.Key.Key_Down)
+    assert select.result_list.currentRow() == 1  # ueberspringt die Kopfzeile
+    assert select.result_list.item(select.result_list.currentRow()).text() == "Wasser 12x0,7"
+
+    QTest.keyClick(select.search_input, Qt.Key.Key_Down)
+    assert select.result_list.item(select.result_list.currentRow()).text() == "Spezi 20x0,5"
+
+    QTest.keyClick(select.search_input, Qt.Key.Key_Down)
+    assert select.result_list.item(select.result_list.currentRow()).text() == "Spezi 20x0,5"  # kein Umlaufen
+
+    QTest.keyClick(select.search_input, Qt.Key.Key_Up)
+    assert select.result_list.item(select.result_list.currentRow()).text() == "Wasser 12x0,7"
+
+    QTest.keyClick(select.search_input, Qt.Key.Key_Up)
+    assert select.result_list.item(select.result_list.currentRow()).text() == "Wasser 12x0,7"  # kein Umlaufen ueber Kopfzeile
+
+
+def test_searchable_select_arrow_keys_do_not_affect_text_cursor_movement():
+    _app()
+    from PySide6.QtTest import QTest
+    from getraenkeladen_tool.ui.searchable_select import SearchableSelect
+
+    select = SearchableSelect("Kunde suchen")
+    select.set_items([("Cafe Nord", 1)])
+    select.search_input.setText("Cafe Nord")
+    select.search_input.setCursorPosition(len("Cafe Nord"))
+
+    QTest.keyClick(select.search_input, Qt.Key.Key_Left)
+
+    assert select.search_input.cursorPosition() == len("Cafe Nord") - 1
+
+
+def test_searchable_select_enter_selects_the_highlighted_row_not_always_the_first():
+    _app()
+    from PySide6.QtTest import QTest
+    from getraenkeladen_tool.ui.searchable_select import SearchableSelect
+
+    select = SearchableSelect("Kunde suchen")
+    select.set_items([("Cafe Nord", 1), ("Cafe Sued", 2), ("Cafe West", 3)])
+
+    QTest.keyClick(select.search_input, Qt.Key.Key_Down)
+    QTest.keyClick(select.search_input, Qt.Key.Key_Down)
+    QTest.keyClick(select.search_input, Qt.Key.Key_Return)
+
+    assert select.current_value() == 2
+    assert select.search_input.text() == "Cafe Sued"
+
+
+def test_searchable_select_enter_without_highlight_still_selects_first_visible():
+    _app()
+    from PySide6.QtTest import QTest
+    from getraenkeladen_tool.ui.searchable_select import SearchableSelect
+
+    select = SearchableSelect("Kunde suchen")
+    select.set_items([("Cafe Nord", 1), ("Cafe Sued", 2)])
+
+    QTest.keyClick(select.search_input, Qt.Key.Key_Return)
+
+    assert select.current_value() == 1
+
+
+def test_searchable_select_escape_after_a_selection_is_a_harmless_no_op():
+    # Tippen loescht current_value() immer sofort (siehe
+    # test_searchable_select_collapses_results_after_selection_and_reopens_while_typing) -
+    # der einzige erreichbare Zustand mit "Auswahl vorhanden UND Liste eingeklappt"
+    # ist direkt nach select_value(), ohne dass danach getippt wurde.
+    _app()
+    from unittest.mock import Mock
+    from PySide6.QtTest import QTest
+    from getraenkeladen_tool.ui.searchable_select import SearchableSelect
+
+    select = SearchableSelect("Kunde suchen")
+    select.set_items([("Cafe Nord", 1), ("Cafe Sued", 2)])
+    select.select_value(1)
+    assert select.result_list.maximumHeight() == 0
+
+    spy = Mock()
+    select.selection_changed.connect(spy)
+    QTest.keyClick(select.search_input, Qt.Key.Key_Escape)
+
+    assert select.result_list.maximumHeight() == 0
+    assert select.current_value() == 1
+    assert select.search_input.text() == "Cafe Nord"
+    spy.assert_not_called()
+
+
+def test_searchable_select_escape_without_prior_selection_leaves_typed_text():
+    _app()
+    from PySide6.QtTest import QTest
+    from getraenkeladen_tool.ui.searchable_select import SearchableSelect
+
+    select = SearchableSelect("Kunde suchen")
+    select.set_items([("Cafe Nord", 1), ("Cafe Sued", 2)])
+    select.set_search_text("Cafe")
+
+    QTest.keyClick(select.search_input, Qt.Key.Key_Escape)
+
+    assert select.result_list.maximumHeight() == 0
+    assert select.current_value() is None
+    assert select.search_input.text() == "Cafe"

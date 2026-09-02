@@ -1,5 +1,7 @@
 from pydantic import BaseModel, Field
 
+from .models import DEFAULT_VAT_RATE_PERCENT
+
 
 class CustomerCreate(BaseModel):
     name: str = Field(min_length=1)
@@ -35,6 +37,9 @@ class DocumentLineItem(BaseModel):
     quantity: int = Field(ge=0)
     unit_price_cents: int = Field(ge=0)
     deposit_cents: int = Field(ge=0, default=0)
+    # Fuer die E-Rechnung. Bis Artikel einzeln einen abweichenden Satz bekommen,
+    # gilt fuer jede Position der volle Satz.
+    vat_rate_percent: float = Field(default=DEFAULT_VAT_RATE_PERCENT, ge=0, le=100)
 
 
 class DepositReturnCreate(BaseModel):
@@ -64,6 +69,7 @@ class OrderLineCreate(BaseModel):
     deposit_cents: int = Field(default=0, ge=0)
     # Nur mit diesem Kennzeichen gilt ein abweichender Preis auch auf dem Beleg.
     price_is_override: bool = False
+    vat_rate_percent: float = Field(default=DEFAULT_VAT_RATE_PERCENT, ge=0, le=100)
 
 
 class OrderCreate(BaseModel):
@@ -76,3 +82,21 @@ class OrderCreate(BaseModel):
     status: str = "geplant"
     lines: list[OrderLineCreate] = Field(min_length=1)
     deposit_returns: list[DepositReturnCreate] = Field(default_factory=list)
+
+
+class CompanyProfileUpdate(BaseModel):
+    legal_name: str = Field(min_length=1)
+    street: str = Field(min_length=1)
+    postal_code: str = Field(min_length=1)
+    city: str = Field(min_length=1)
+    country_code: str = Field(default="DE", min_length=2, max_length=2)
+    ust_id_nr: str | None = None
+    steuernummer: str | None = None
+    iban: str | None = None
+    bic: str | None = None
+    bank_name: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    handelsregister_nr: str | None = None
+    handelsregistergericht: str | None = None
+    geschaeftsfuehrer: str | None = None

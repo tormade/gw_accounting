@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 
 from ..models import Customer
 from ..schemas import CustomerCreate
@@ -67,6 +67,8 @@ CUSTOMER_BUTTON_ROLES = {
 
 
 class CustomerPanel(QWidget):
+    back_requested = Signal()
+
     def __init__(self, session_factory=None) -> None:
         super().__init__()
         self.session_factory = session_factory
@@ -113,7 +115,10 @@ class CustomerPanel(QWidget):
         root_layout.addWidget(surface)
         layout = surface.layout
 
-        layout.addWidget(PageHeader("Kunden", "Stammdaten, Lieferhinweise und Kontakttermine."))
+        self.back_button = QPushButton("Zurück zur Verwaltung")
+        set_button_role(self.back_button, "quiet")
+        self.back_button.clicked.connect(lambda _checked=False: self.back_requested.emit())
+        layout.addWidget(PageHeader("Kunden", "Stammdaten, Lieferhinweise und Kontakttermine.", self.back_button))
         layout.addWidget(self._guidance_box())
 
         edit_box, edit_layout = self._section(
@@ -217,7 +222,7 @@ class CustomerPanel(QWidget):
         layout.setSpacing(8)
         layout.addWidget(self.folder_path)
         self.choose_folder_button = self._button("chooseCustomerFolderButton")
-        self.choose_folder_button.setFixedWidth(150)
+        self.choose_folder_button.setFixedWidth(max(150, self.choose_folder_button.sizeHint().width()))
         self.choose_folder_button.clicked.connect(self.choose_folder)
         layout.addWidget(self.choose_folder_button)
         return row

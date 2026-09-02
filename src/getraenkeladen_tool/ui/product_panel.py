@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 
 from ..models import Product
 from ..schemas import ProductCreate
@@ -63,6 +63,8 @@ PRODUCT_CONTEXT_ACTIONS = {
 
 
 class ProductPanel(QWidget):
+    back_requested = Signal()
+
     def __init__(self, session_factory=None) -> None:
         super().__init__()
         self.session_factory = session_factory
@@ -97,7 +99,10 @@ class ProductPanel(QWidget):
         root_layout.addWidget(surface)
         layout = surface.layout
 
-        layout.addWidget(PageHeader("Produkte", "Zentrale Artikelliste und Standardpreise."))
+        self.back_button = QPushButton("Zurück zur Verwaltung")
+        set_button_role(self.back_button, "quiet")
+        self.back_button.clicked.connect(lambda _checked=False: self.back_requested.emit())
+        layout.addWidget(PageHeader("Produkte", "Zentrale Artikelliste und Standardpreise.", self.back_button))
         layout.addWidget(self._guidance_box())
 
         edit_box, edit_layout = self._section(

@@ -12,6 +12,13 @@ dependencies = [
   "openpyxl>=3.1,<4",
   "pydantic>=2.8,<3",
   "reportlab>=4.2,<5",
+  # Exakt gepinnt statt Bereich: E-Rechnung ist rechtlich verbindlich, eine
+  # unbemerkte Nebenversion darf die erzeugte XML nicht stillschweigend aendern.
+  "factur-x==6.8",
+  "drafthorse==2025.2.0",
+  # PDF/A-3-Faerbprofil (OutputIntent) fuer die E-Rechnung.
+  "pikepdf>=9,<11",
+  "Pillow>=10,<13",
 ]
 
 [project.optional-dependencies]

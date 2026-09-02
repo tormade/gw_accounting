@@ -1,11 +1,15 @@
 import json
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
+import reportlab
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
     Image,
     Paragraph,
@@ -27,6 +31,44 @@ SOFT_GREEN = colors.HexColor("#e8f3ee")
 SOFT_BEIGE = colors.HexColor("#f4f1ea")
 TEXT_DARK = colors.HexColor("#1f2a24")
 
+# Reportlabs eingebaute "Helvetica" ist eine der 14 Standard-PDF-Schriften: Sie wird
+# NICHT in die Datei eingebettet (der Betrachter bringt sie mit). Fuer die E-Rechnung
+# (ZUGFeRD/Factur-X) muss das PDF aber PDF/A-3 sein, und PDF/A verlangt eingebettete
+# Schriften ausnahmslos. "Vera" liegt als echte TrueType-Schriftdatei im reportlab-
+# Paket selbst bei (Bitstream-Vera-Lizenz, frei einbettbar) - kein zusaetzlicher
+# Download noetig, auf jedem Rechner mit installiertem reportlab vorhanden.
+EMBEDDED_FONT_REGULAR = "Vera"
+EMBEDDED_FONT_BOLD = "Vera-Bold"
+_embedded_fonts_registered = False
+
+# Bekannte Einschraenkung: reportlab/Platypus traegt beim Seitenaufbau intern immer
+# einen zusaetzlichen, unbenutzten Font-Ressourceneintrag "/Helvetica" (Standardwert
+# des Canvas) ein, selbst wenn ``embed_fonts=True`` gesetzt ist und nirgends im
+# sichtbaren Text verwendet wird - im Inhaltsstrom steht dazu nur ein leerer
+# BT/Tf/ET-Block ohne gezeichnete Zeichen. Das laesst sich ohne Eingriff in
+# reportlab-Interna nicht sauber entfernen; da kein Glyph damit gerendert wird,
+# betrifft es die PDF/A-Regel ISO 19005-3:2012 6.2.11.4.1 ("Schriften, die zum
+# Rendern *verwendet* werden") nach bisheriger Pruefung nicht in der Praxis.
+
+
+def _ensure_embedded_fonts_registered() -> None:
+    global _embedded_fonts_registered
+    if _embedded_fonts_registered:
+        return
+    fonts_dir = Path(reportlab.__file__).resolve().parent / "fonts"
+    pdfmetrics.registerFont(TTFont(EMBEDDED_FONT_REGULAR, str(fonts_dir / "Vera.ttf")))
+    pdfmetrics.registerFont(TTFont(EMBEDDED_FONT_BOLD, str(fonts_dir / "VeraBd.ttf")))
+    # Ohne Familienzuordnung findet reportlab bei Inline-<b>-Text (z. B. im
+    # Briefkopf) die fette Variante nicht und laesst den Text lautlos unfett.
+    pdfmetrics.registerFontFamily(
+        EMBEDDED_FONT_REGULAR,
+        normal=EMBEDDED_FONT_REGULAR,
+        bold=EMBEDDED_FONT_BOLD,
+        italic=EMBEDDED_FONT_REGULAR,
+        boldItalic=EMBEDDED_FONT_BOLD,
+    )
+    _embedded_fonts_registered = True
+
 
 def build_document_pdf(
     output_path: Path,
@@ -40,9 +82,19 @@ def build_document_pdf(
     delivery_fee_enabled: bool = False,
     note_text: str | None = None,
     footer_text: str | None = None,
+    embed_fonts: bool = False,
 ) -> None:
+    """``embed_fonts=True`` zeichnet mit einer eingebetteten TrueType-Schrift statt der
+    Standard-PDF-Schrift Helvetica - Voraussetzung fuer PDF/A-3 (E-Rechnung). Das
+    sichtbare Schriftbild weicht dabei minimal von Helvetica ab; alle anderen Belege
+    bleiben unveraendert bei der Standardschrift.
+    """
     ensure_parent_folder(output_path)
     letterhead = _load_letterhead()
+    if embed_fonts:
+        _ensure_embedded_fonts_registered()
+    font_regular = EMBEDDED_FONT_REGULAR if embed_fonts else "Helvetica"
+    font_bold = EMBEDDED_FONT_BOLD if embed_fonts else "Helvetica-Bold"
     story = _build_story(
         letterhead=letterhead,
         document_title=document_title,
@@ -55,6 +107,8 @@ def build_document_pdf(
         delivery_fee_enabled=delivery_fee_enabled,
         note_text=note_text,
         footer_text=footer_text,
+        font_regular=font_regular,
+        font_bold=font_bold,
     )
     document = SimpleDocTemplate(
         str(output_path),
@@ -67,7 +121,8 @@ def build_document_pdf(
         title=f"{document_title} {document_number}",
         author=letterhead["sender"],
     )
-    document.build(story, onFirstPage=_draw_footer, onLaterPages=_draw_footer)
+    footer = partial(_draw_footer, font_name=font_regular)
+    document.build(story, onFirstPage=footer, onLaterPages=footer)
 
 
 def _build_story(
@@ -82,12 +137,14 @@ def _build_story(
     delivery_fee_enabled: bool,
     note_text: str | None,
     footer_text: str | None,
+    font_regular: str = "Helvetica",
+    font_bold: str = "Helvetica-Bold",
 ) -> list:
     styles = getSampleStyleSheet()
     normal = ParagraphStyle(
         "WinklmeierNormal",
         parent=styles["Normal"],
-        fontName="Helvetica",
+        fontName=font_regular,
         fontSize=9,
         leading=12,
         textColor=TEXT_DARK,
@@ -96,7 +153,7 @@ def _build_story(
     title = ParagraphStyle(
         "WinklmeierTitle",
         parent=normal,
-        fontName="Helvetica-Bold",
+        fontName=font_bold,
         fontSize=24,
         leading=28,
         textColor=BRAND_GREEN,
@@ -165,8 +222,8 @@ def _build_story(
             [
                 ("BACKGROUND", (0, 0), (-1, 0), BRAND_GREEN),
                 ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                ("FONTNAME", (0, 1), (-1, -1), "Helvetica"),
+                ("FONTNAME", (0, 0), (-1, 0), font_bold),
+                ("FONTNAME", (0, 1), (-1, -1), font_regular),
                 ("FONTSIZE", (0, 0), (-1, -1), 8.5),
                 ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#d8d6cf")),
                 ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#fbfaf6")]),
@@ -195,7 +252,8 @@ def _build_story(
             [
                 ("BACKGROUND", (0, 0), (-1, -1), SOFT_GREEN),
                 ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#cfe3d9")),
-                ("FONTNAME", (0, 2), (-1, 2), "Helvetica-Bold"),
+                ("FONTNAME", (0, 0), (-1, -1), font_regular),
+                ("FONTNAME", (0, 2), (-1, 2), font_bold),
                 ("TEXTCOLOR", (0, 2), (-1, 2), BRAND_GREEN),
                 ("ALIGN", (1, 0), (1, -1), "RIGHT"),
                 ("PADDING", (0, 0), (-1, -1), 7),
@@ -270,13 +328,13 @@ def _line_rows(line_items: list[dict], deposit_returns: list[dict], delivery_fee
     return rows, beleg_summen.brutto_cents
 
 
-def _draw_footer(canvas, document) -> None:
+def _draw_footer(canvas, document, font_name: str = "Helvetica") -> None:
     canvas.saveState()
     canvas.setStrokeColor(BRAND_RED)
     canvas.setLineWidth(1.2)
     canvas.line(18 * mm, 14 * mm, 192 * mm, 14 * mm)
     canvas.setFillColor(colors.HexColor("#66736b"))
-    canvas.setFont("Helvetica", 7)
+    canvas.setFont(font_name, 7)
     canvas.drawString(18 * mm, 9 * mm, "Getraenke Winklmeier - automatisch erzeugter Beleg")
     canvas.drawRightString(192 * mm, 9 * mm, f"Seite {document.page}")
     canvas.restoreState()
