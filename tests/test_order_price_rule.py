@@ -160,6 +160,8 @@ def test_bootstrap_adds_price_override_column_to_existing_database(tmp_path):
     engine = _create_engine(config.database_path)
     with engine.begin() as connection:
         connection.execute(text("ALTER TABLE order_lines DROP COLUMN price_is_override"))
+        # Alt-Datenbanken stammen aus der Zeit vor der Schema-Version.
+        connection.execute(text("DROP TABLE schema_version"))
     assert "price_is_override" not in {c["name"] for c in inspect(engine).get_columns("order_lines")}
 
     bootstrap_database(config)

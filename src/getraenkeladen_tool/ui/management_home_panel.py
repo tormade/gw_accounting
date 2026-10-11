@@ -11,6 +11,7 @@ MANAGEMENT_ROUTES = (
     ("Import", "Excel-Import", "Stammdaten aus Excel prüfen und übernehmen."),
     ("Belegarchiv", "Belegarchiv", "Erstellte Rechnungen und Lieferscheine finden."),
     ("Firmendaten", "Firmendaten & E-Rechnung", "USt-IdNr, IBAN, Bankdaten – Pflichtangaben für die E-Rechnung."),
+    ("Einstellungen", "Einstellungen", "Fenstergröße, Rhythmus, Zahlungsziel und Ablageordner."),
     ("Datenbank", "Datenbank & Zurücksetzen", "Bestellungen/Belege löschen oder alles zurücksetzen."),
 )
 
@@ -29,7 +30,7 @@ class ManagementHomePanel(QWidget):
         layout.addWidget(
             PageHeader(
                 "Verwaltung",
-                "Seltener genutzte Pflegeaufgaben. Für die tägliche Arbeit zuerst „Arbeiten“ nutzen.",
+                "Seltener genutzte Pflegeaufgaben. Für die tägliche Arbeit zuerst „Übersicht“ nutzen.",
             )
         )
 
@@ -50,5 +51,12 @@ class ManagementHomePanel(QWidget):
         button.setObjectName("managementRouteButton")
         set_button_role(button, "secondary")
         button.setProperty("routeId", route_id)
+        # Einzige Kachel mit unwiderruflichem Loeschen dahinter - optisch von den
+        # harmlosen Pflegeaufgaben abheben, statt erst nach dem Klick zu warnen
+        # (Bedienbarkeits-Audit 2026-09-02, Punkt B.5).
+        if route_id == "Datenbank":
+            button.setProperty("tone", "critical")
+            button.style().unpolish(button)
+            button.style().polish(button)
         button.clicked.connect(lambda _checked=False, selected_route=route_id: self.route_requested.emit(selected_route))
         return button

@@ -1,4 +1,5 @@
 from PySide6.QtWidgets import (
+    QTabBar,
     QFileDialog,
     QFormLayout,
     QHeaderView,
@@ -6,7 +7,9 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMenu,
+    QMessageBox,
     QPushButton,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -14,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal
 
+from .components.message_bar import report
 from ..models import Customer
 from ..schemas import CustomerCreate
 from ..services.customer_service import (
@@ -26,7 +30,9 @@ from ..services.customer_service import (
     update_customer,
 )
 from .date_input import DateInput, to_display_date
-from .layouts import bind_table_height, ContentSurface, PageHeader, WorkspaceCard, configure_form_layout, set_button_role, set_equal_button_widths
+from .components.data_table import DataTable, configure_columns, connect_search_enter
+from .components.object_card import CardSection
+from .layouts import AdaptiveStack, ask_unsaved_changes, bind_table_height, ContentSurface, PageHeader, WorkspaceCard, configure_form_layout, set_button_role, set_equal_button_widths
 
 
 CUSTOMER_PANEL_ACTIONS = {
@@ -41,7 +47,16 @@ CUSTOMER_PANEL_ACTIONS = {
     "chooseCustomerFolderButton": "Ordner wählen",
 }
 CUSTOMER_COLUMNS = ("Name", "Adresse", "Nächster Kontakt", "Status")
+CUSTOMER_LIST_FILTERS = (("aktiv", "Aktiv"), ("archiviert", "Archiviert"), ("alle", "Alle"))
 CUSTOMER_PANEL_SECTIONS = ("1. Kunden erfassen", "2. Bestehende Kunden prüfen")
+CUSTOMER_PANEL_HELP_TEXT = (
+    "Neuen Kunden oben im Formular anlegen und speichern.\n\n"
+    "Vorhandenen Kunden unten in der Liste anklicken (oder Rechtsklick) und \"Auswahl "
+    "bearbeiten\" wählen - lädt ihn zurück ins Formular. Vor dem Speichern lassen sich "
+    "Eingaben mit \"Verwerfen\" zurücknehmen.\n\n"
+    "Kunden werden nie hart gelöscht, sondern über \"Kunde archivieren\" aus dem Alltag "
+    "entfernt - über \"Wiederherstellen\" jederzeit zurückholbar."
+)
 CUSTOMER_GUIDANCE_STEPS = (
     "Neuen Kunden links eintragen oder unten einen Kunden auswählen.",
     "Mit Auswahl bearbeiten Stammdaten in das Formular laden.",
@@ -68,6 +83,7 @@ CUSTOMER_BUTTON_ROLES = {
 
 class CustomerPanel(QWidget):
     back_requested = Signal()
+    customer_card_requested = Signal(int)
 
     def __init__(self, session_factory=None) -> None:
         super().__init__()
@@ -99,15 +115,25 @@ class CustomerPanel(QWidget):
         self.opening_hours.setPlaceholderText("z. B. Mo-Fr 08:00-16:00")
         self.internal_notes = QLineEdit()
         self.internal_notes.setPlaceholderText("Interner Hinweis, nicht auf Belegen")
+        # Rhythmus in Wochen wie in der Lieferkunden-Liste; 0 = Standard aus den Einstellungen.
+        self.rhythm_weeks = QSpinBox()
+        self.rhythm_weeks.setRange(0, 104)
+        self.rhythm_weeks.setSuffix(" Wochen")
+        self.rhythm_weeks.setSpecialValueText("Standard (Einstellungen)")
+        self.priority = QSpinBox()
+        self.priority.setRange(0, 9)
+        self.priority.setSpecialValueText("–")
+        self.abo_note = QLineEdit()
+        self.abo_note.setPlaceholderText("z. B. alle 2 Wochen 4 Kisten Adelholzener")
         self.status_label = QLabel("Noch kein Kunde gespeichert.")
         self.status_label.setObjectName("muted")
-        self.customers_table = QTableWidget(0, len(CUSTOMER_COLUMNS))
+        self.customers_table = DataTable(0, len(CUSTOMER_COLUMNS))
         self.customers_table.setHorizontalHeaderLabels(CUSTOMER_COLUMNS)
-        bind_table_height(self.customers_table, min_rows=5, max_rows=14)
-        self.customers_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        bind_table_height(self.customers_table, min_rows=8, max_rows=18)
+        configure_columns(self.customers_table, 0)
         self.customers_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.customers_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.customers_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.customers_table.set_status_column(3)
+        self.customers_table.bind_row_map(self.customer_ids_by_row)
 
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(0, 0, 0, 0)
@@ -117,21 +143,35 @@ class CustomerPanel(QWidget):
 
         self.back_button = QPushButton("Zurück zur Verwaltung")
         set_button_role(self.back_button, "quiet")
-        self.back_button.clicked.connect(lambda _checked=False: self.back_requested.emit())
-        layout.addWidget(PageHeader("Kunden", "Stammdaten, Lieferhinweise und Kontakttermine.", self.back_button))
-        layout.addWidget(self._guidance_box())
+        self.back_button.clicked.connect(lambda _checked=False: self._request_back())
+        self.help_button = QPushButton("?")
+        self.help_button.setObjectName("helpButton")
+        set_button_role(self.help_button, "quiet")
+        self.help_button.clicked.connect(self.show_help)
+        header_actions = QWidget()
+        header_actions_layout = QHBoxLayout(header_actions)
+        header_actions_layout.setContentsMargins(0, 0, 0, 0)
+        header_actions_layout.setSpacing(8)
+        header_actions_layout.addWidget(self.back_button)
+        header_actions_layout.addWidget(self.help_button)
+        layout.addWidget(PageHeader("Kunden", "", header_actions))
 
-        edit_box, edit_layout = self._section(
-            CUSTOMER_PANEL_SECTIONS[0],
-            "Pflicht ist der Kundenname. Ordner, Lieferhinweise und Kontakttermin helfen später beim Tagesablauf.",
-            tone="route",
-        )
+        # Liste zuerst; Doppelklick oeffnet die Kundenkarte (Bereich "Kunden"),
+        # das Formular erscheint nur zum Anlegen oder Aendern.
+        self.pages = AdaptiveStack()
+        layout.addWidget(self.pages, 1)
+        edit_box = CardSection()
+        edit_layout = edit_box.layout
+        self.form_title = QLabel("Neuer Kunde")
+        self.form_title.setObjectName("cardSectionTitle")
+        edit_layout.addWidget(self.form_title)
         form = QFormLayout()
         configure_form_layout(form)
         form.addRow("Kunde", self.customer_name)
         form.addRow("Kundenordner", self._folder_row())
         form.addRow("Adresse", self.address)
         form.addRow("Nächster Kontakt", self.next_contact_date)
+        form.addRow("Rhythmus", self.rhythm_weeks)
         form.addRow("Lieferhinweise", self.delivery_notes)
         edit_layout.addLayout(form)
 
@@ -154,47 +194,63 @@ class CustomerPanel(QWidget):
         additional_details_form.addRow("Zahlart", self.payment_method)
         additional_details_form.addRow("Öffnungszeiten", self.opening_hours)
         additional_details_form.addRow("Interne Notizen", self.internal_notes)
+        additional_details_form.addRow("Priorität", self.priority)
+        additional_details_form.addRow("Abo", self.abo_note)
         edit_layout.addWidget(self.additional_details_content)
 
-        action_row = QHBoxLayout()
         self.new_button = self._button("newCustomerButton")
         self.save_button = self._button("saveCustomerButton")
         self.discard_button = self._button("discardCustomerChangesButton")
         self.undo_change_button = self._button("undoCustomerChangeButton")
         self.load_button = self._button("loadCustomerButton")
-        set_equal_button_widths((self.new_button, self.save_button, self.load_button), 170)
-        set_equal_button_widths((self.discard_button, self.undo_change_button), 170)
-        action_row.addWidget(self.new_button)
-        action_row.addWidget(self.save_button)
-        action_row.addWidget(self.load_button)
-        action_row.addStretch()
-        edit_layout.addLayout(action_row)
-        correction_row = QHBoxLayout()
-        correction_row.addWidget(self.discard_button)
-        correction_row.addWidget(self.undo_change_button)
-        correction_row.addStretch()
-        edit_layout.addLayout(correction_row)
-        list_box, list_layout = self._section(
-            CUSTOMER_PANEL_SECTIONS[1],
-            "Kunden unten anklicken. Archivieren blendet sie aus dem Alltag aus, Wiederherstellen holt sie zurück.",
-            tone="document",
-        )
+        self.cancel_edit_button = QPushButton("Abbrechen")
+        set_button_role(self.cancel_edit_button, "quiet")
+        form_actions = QHBoxLayout()
+        form_actions.addWidget(self.undo_change_button)
+        form_actions.addStretch()
+        form_actions.addWidget(self.cancel_edit_button)
+        form_actions.addWidget(self.discard_button)
+        form_actions.addWidget(self.save_button)
+        edit_layout.addLayout(form_actions)
+
+        list_page = QWidget()
+        list_layout = QVBoxLayout(list_page)
+        list_layout.setContentsMargins(0, 0, 0, 0)
+        list_layout.setSpacing(10)
         list_actions = QHBoxLayout()
         self.refresh_button = self._button("refreshCustomersButton")
         self.archive_button = self._button("archiveCustomerButton")
         self.restore_button = self._button("restoreCustomerButton")
-        set_equal_button_widths((self.refresh_button, self.archive_button, self.restore_button), 170)
-        for button in (
-            self.refresh_button,
-            self.archive_button,
-            self.restore_button,
-        ):
-            list_actions.addWidget(button)
+        self.list_footer = QLabel("")
+        self.customers_table.attach_footer(self.list_footer, ("Kunde", "Kunden"))
+        list_actions.addWidget(self.list_footer)
         list_actions.addStretch()
-        list_layout.addLayout(list_actions)
+        for button in (self.refresh_button, self.load_button, self.archive_button, self.restore_button):
+            list_actions.addWidget(button)
+        self.search_field = QLineEdit()
+        self.search_field.setObjectName("tableSearchField")
+        self.search_field.setPlaceholderText("Name oder Adresse suchen")
+        self.search_field.setClearButtonEnabled(True)
+        self.filter_bar = QTabBar()
+        self.filter_bar.setExpanding(False)
+        for _key, label in CUSTOMER_LIST_FILTERS:
+            self.filter_bar.addTab(label)
+        top_row = QHBoxLayout()
+        top_row.addWidget(self.filter_bar)
+        top_row.addStretch()
+        top_row.addWidget(self.new_button)
+        list_layout.addLayout(top_row)
+        list_layout.addWidget(self.search_field)
         list_layout.addWidget(self.customers_table)
-        layout.addWidget(edit_box)
-        layout.addWidget(list_box, 1)
+        list_layout.addLayout(list_actions)
+        form_page = QWidget()
+        form_page_layout = QVBoxLayout(form_page)
+        form_page_layout.setContentsMargins(0, 0, 0, 0)
+        form_page_layout.addWidget(edit_box)
+        form_page_layout.addStretch()
+        self.pages.addWidget(list_page)
+        self.pages.addWidget(form_page)
+        self.list_page, self.form_page = list_page, form_page
 
         layout.addWidget(self.status_label)
 
@@ -207,7 +263,11 @@ class CustomerPanel(QWidget):
         self.archive_button.clicked.connect(self.archive_selected_customer)
         self.restore_button.clicked.connect(self.restore_selected_customer)
         self.additional_details_button.toggled.connect(self.additional_details_content.setVisible)
-        self.customers_table.itemDoubleClicked.connect(lambda _item: self.load_selected_customer())
+        self.customers_table.itemDoubleClicked.connect(lambda _item: self.request_card_for_selected())
+        self.cancel_edit_button.clicked.connect(self.cancel_edit)
+        connect_search_enter(self.search_field, self.customers_table, self.request_card_for_selected)
+        self.search_field.textChanged.connect(lambda _text: self.apply_list_filter())
+        self.filter_bar.currentChanged.connect(lambda _index: self.apply_list_filter())
         self.customers_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customers_table.customContextMenuRequested.connect(self.show_customer_context_menu)
 
@@ -255,11 +315,19 @@ class CustomerPanel(QWidget):
         if folder:
             self.folder_path.setText(folder)
 
+    def show_help(self) -> None:
+        QMessageBox.information(self, "Hilfe: Kunden (Stammdaten)", CUSTOMER_PANEL_HELP_TEXT)
+
     def save_customer(self) -> None:
         if self.session_factory is None:
             self.status_label.setText("Keine Datenbankverbindung vorhanden.")
             return
 
+        if not self.customer_name.text().strip() or not self.folder_path.text().strip():
+            missing = "Kundenname" if not self.customer_name.text().strip() else "Kundenordner"
+            report(self, f"Nicht gespeichert: Bitte {missing} eintragen.", "error")
+            (self.customer_name if missing == "Kundenname" else self.folder_path).setFocus()
+            return
         payload = self._payload_from_form()
         session = self.session_factory()
         try:
@@ -269,10 +337,18 @@ class CustomerPanel(QWidget):
                 customer = update_customer(session, self.current_customer_id, payload)
             self.current_customer_id = customer.id
             self.loaded_form_snapshot = self._snapshot_from_customer(customer)
-            self.status_label.setText(f"Erfolgreich gespeichert: Kunde gespeichert: {customer.name}.")
+            report(self, f"Kunde gespeichert: {customer.name}")
             self.show_customers(list_customers(session))
+            saved_id = customer.id
+        except Exception as error:
+            session.rollback()
+            report(self, f"Kunde konnte nicht gespeichert werden: {error}", "error")
+            return
         finally:
             session.close()
+        self.pages.setCurrentWidget(self.list_page)
+        # Wie in Dolibarr: nach dem Speichern die Karte des Kunden zeigen.
+        self.customer_card_requested.emit(saved_id)
 
     def refresh_customers(self) -> None:
         if self.session_factory is None:
@@ -287,7 +363,7 @@ class CustomerPanel(QWidget):
             session.close()
 
     def show_customers(self, customers: list) -> None:
-        self.customer_ids_by_row = {}
+        self.customer_ids_by_row.clear()
         self.customers_table.setUpdatesEnabled(False)
         try:
             self.customers_table.setRowCount(len(customers))
@@ -297,15 +373,45 @@ class CustomerPanel(QWidget):
                     customer.name,
                     customer.address or "",
                     to_display_date(customer.next_contact_date),
-                    "aktiv" if customer.is_active else "archiviert",
+                    "Aktiv" if customer.is_active else "Archiviert",
                 )
                 for column, value in enumerate(values):
                     self.customers_table.setItem(row, column, QTableWidgetItem(value))
         finally:
             self.customers_table.setUpdatesEnabled(True)
+        self.apply_list_filter()
         self.status_label.setText(f"{len(customers)} Kunden geladen.")
 
+    def apply_list_filter(self) -> None:
+        query = self.search_field.text().strip().casefold()
+        status_filter = CUSTOMER_LIST_FILTERS[max(self.filter_bar.currentIndex(), 0)][0]
+        for row in range(self.customers_table.rowCount()):
+            name = self.customers_table.item(row, 0).text().casefold()
+            address = self.customers_table.item(row, 1).text().casefold()
+            status = self.customers_table.item(row, 3).text().casefold()
+            matches_status = status_filter == "alle" or status == status_filter
+            matches_query = not query or query in name or query in address
+            self.customers_table.setRowHidden(row, not (matches_status and matches_query))
+
+    def load_customer_by_id(self, customer_id: int) -> None:
+        """Springt aus der Kundenakte direkt zum Bearbeiten dieses Kunden."""
+        self.ensure_loaded()
+        self.filter_bar.setCurrentIndex(len(CUSTOMER_LIST_FILTERS) - 1)
+        self.search_field.clear()
+        for row, candidate in self.customer_ids_by_row.items():
+            if candidate == customer_id:
+                self.customers_table.selectRow(row)
+                self.customers_table.scrollToItem(self.customers_table.item(row, 0))
+                self.load_selected_customer()
+                return
+        self.status_label.setText("Kunde wurde nicht gefunden.")
+
+    def set_back_target(self, label: str) -> None:
+        self.back_button.setText(label)
+
     def load_selected_customer(self) -> None:
+        if not self.confirm_leave_form():
+            return
         customer_id = self._selected_customer_id()
         if customer_id is None or self.session_factory is None:
             self.status_label.setText("Bitte zuerst einen Kunden auswählen.")
@@ -330,9 +436,14 @@ class CustomerPanel(QWidget):
             self.delivery_notes.setText(customer.delivery_notes or "")
             self.opening_hours.setText(customer.opening_hours or "")
             self.internal_notes.setText(customer.internal_notes or "")
+            self.rhythm_weeks.setValue(customer.rhythm_weeks or 0)
+            self.priority.setValue(customer.priority or 0)
+            self.abo_note.setText(customer.abo_note or "")
             self._set_additional_details_expanded(self._has_additional_details(customer))
             self.loaded_form_snapshot = self._snapshot_from_customer(customer)
             self.status_label.setText(f"Kunde geladen: {customer.name}")
+            self.form_title.setText(f"Kunde ändern: {customer.name}")
+            self.pages.setCurrentWidget(self.form_page)
         finally:
             session.close()
 
@@ -370,6 +481,11 @@ class CustomerPanel(QWidget):
 
         session = self.session_factory()
         try:
+            if not active:
+                target = session.get(Customer, customer_id)
+                if target is not None and not self.confirm_archive(target.name):
+                    self.status_label.setText("Archivieren abgebrochen.")
+                    return
             customer = restore_customer(session, customer_id) if active else archive_customer(session, customer_id)
             self.show_customers(list_customers(session))
             self.loaded_form_snapshot = self._snapshot_from_customer(customer)
@@ -377,6 +493,18 @@ class CustomerPanel(QWidget):
             self.status_label.setText(f"Kunde {action}: {customer.name}")
         finally:
             session.close()
+
+    def confirm_archive(self, customer_name: str) -> bool:
+        answer = QMessageBox.question(
+            self,
+            "Kunde archivieren?",
+            f"Kunde \"{customer_name}\" archivieren?\n\n"
+            "Er verschwindet aus Suche und Tagesarbeit. "
+            "Über \"Kunde wiederherstellen\" lässt er sich jederzeit zurückholen.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     def _selected_customer_id(self) -> int | None:
         row = self.customers_table.currentRow()
@@ -396,9 +524,14 @@ class CustomerPanel(QWidget):
             delivery_notes=self.delivery_notes.text().strip() or None,
             opening_hours=self.opening_hours.text().strip() or None,
             internal_notes=self.internal_notes.text().strip() or None,
+            rhythm_weeks=self.rhythm_weeks.value() or None,
+            priority=self.priority.value() or None,
+            abo_note=self.abo_note.text().strip() or None,
         )
 
     def new_customer(self) -> None:
+        if not self.confirm_leave_form():
+            return
         self.current_customer_id = None
         self.customer_name.clear()
         self.folder_path.clear()
@@ -412,16 +545,34 @@ class CustomerPanel(QWidget):
         self.delivery_notes.clear()
         self.opening_hours.clear()
         self.internal_notes.clear()
+        self.rhythm_weeks.setValue(0)
+        self.priority.setValue(0)
+        self.abo_note.clear()
         self._set_additional_details_expanded(False)
         self.loaded_form_snapshot = self._form_snapshot()
         self.status_label.setText("Neuer Kunde. Erst Speichern übernimmt die Angaben.")
+        self.form_title.setText("Neuer Kunde")
+        self.pages.setCurrentWidget(self.form_page)
+        self.customer_name.setFocus()
+
+    def request_card_for_selected(self) -> None:
+        customer_id = self._selected_customer_id()
+        if customer_id is not None:
+            self.customer_card_requested.emit(customer_id)
+
+    def cancel_edit(self) -> None:
+        if not self.confirm_leave_form():
+            return
+        self.loaded_form_snapshot = None
+        self.customer_name.clear()
+        self.pages.setCurrentWidget(self.list_page)
 
     def discard_changes(self) -> None:
         if self.loaded_form_snapshot is None:
             self.new_customer()
             return
         self._apply_snapshot(self.loaded_form_snapshot)
-        self.status_label.setText("Änderungen verworfen. Der zuletzt geladene Stand ist wiederhergestellt.")
+        report(self, "Änderungen verworfen. Der zuletzt geladene Stand ist wiederhergestellt.")
 
     def show_customer_context_menu(self, position) -> None:
         if self.customers_table.currentRow() < 0:
@@ -438,6 +589,33 @@ class CustomerPanel(QWidget):
         elif selected == restore_action:
             self.restore_selected_customer()
 
+    def has_unsaved_changes(self) -> bool:
+        if self.loaded_form_snapshot is None:
+            return bool(self.customer_name.text().strip())
+        return self._form_snapshot() != self.loaded_form_snapshot
+
+    def confirm_leave_form(self) -> bool:
+        """Vor Laden/Neu/Zurueck: ungespeicherte Eingaben nicht still verlieren."""
+        if not self.has_unsaved_changes():
+            return True
+        subject = self.customer_name.text().strip() or "dem neuen Eintrag"
+        choice = self.ask_unsaved_changes(f"„{subject}“" if self.customer_name.text().strip() else subject)
+        if choice == "save":
+            self.save_customer()
+            return not self.has_unsaved_changes()
+        if choice == "discard":
+            if self.loaded_form_snapshot is not None:
+                self._apply_snapshot(self.loaded_form_snapshot)
+            return True
+        return False
+
+    def ask_unsaved_changes(self, subject: str) -> str:
+        return ask_unsaved_changes(self, subject)
+
+    def _request_back(self) -> None:
+        if self.confirm_leave_form():
+            self.back_requested.emit()
+
     def _form_snapshot(self) -> dict:
         return {
             "id": self.current_customer_id,
@@ -453,6 +631,9 @@ class CustomerPanel(QWidget):
             "delivery_notes": self.delivery_notes.text(),
             "opening_hours": self.opening_hours.text(),
             "internal_notes": self.internal_notes.text(),
+            "rhythm_weeks": self.rhythm_weeks.value(),
+            "priority": self.priority.value(),
+            "abo_note": self.abo_note.text(),
             "additional_details_expanded": self.additional_details_button.isChecked(),
         }
 
@@ -471,6 +652,9 @@ class CustomerPanel(QWidget):
             "delivery_notes": customer.delivery_notes or "",
             "opening_hours": customer.opening_hours or "",
             "internal_notes": customer.internal_notes or "",
+            "rhythm_weeks": customer.rhythm_weeks or 0,
+            "priority": customer.priority or 0,
+            "abo_note": customer.abo_note or "",
             "additional_details_expanded": self._has_additional_details(customer),
         }
 
@@ -488,6 +672,9 @@ class CustomerPanel(QWidget):
         self.delivery_notes.setText(snapshot["delivery_notes"])
         self.opening_hours.setText(snapshot["opening_hours"])
         self.internal_notes.setText(snapshot["internal_notes"])
+        self.rhythm_weeks.setValue(snapshot["rhythm_weeks"])
+        self.priority.setValue(snapshot["priority"])
+        self.abo_note.setText(snapshot["abo_note"])
         self._set_additional_details_expanded(snapshot["additional_details_expanded"])
 
     def _set_additional_details_expanded(self, expanded: bool) -> None:

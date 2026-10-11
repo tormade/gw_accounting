@@ -45,6 +45,15 @@ SETTINGS_BUTTON_ROLES = {
 }
 SETTINGS_PANEL_SECTIONS = ("Excel-Stammdaten importieren",)
 AUTO_SYNC_DEFAULT_MINUTES = 30
+SETTINGS_HELP_TEXT = (
+    "Kundenliste und Artikelliste (die zwei führenden Excel-Dateien) hier einmal verlinken - "
+    "die App liest sie danach regelmäßig automatisch neu ein, aktuellste Preise und neue "
+    "Kunden/Artikel eingeschlossen.\n\n"
+    "\"Import prüfen\" zeigt vorher eine Vorschau der Änderungen, \"Import starten\" übernimmt "
+    "sie erst dann wirklich in die Datenbank.\n\n"
+    "Die Originaldateien werden dabei nur gelesen, nie verändert. Bereits vorhandene Kunden/"
+    "Artikel werden anhand des Namens aktualisiert, nicht doppelt angelegt."
+)
 AUTO_SYNC_MIN_MINUTES = 5
 AUTO_SYNC_MAX_MINUTES = 240
 
@@ -166,11 +175,21 @@ class SettingsPanel(QWidget):
         self.back_button = QPushButton("Zurück zur Verwaltung")
         set_button_role(self.back_button, "quiet")
         self.back_button.clicked.connect(lambda _checked=False: self.back_requested.emit())
+        self.help_button = QPushButton("?")
+        self.help_button.setObjectName("helpButton")
+        set_button_role(self.help_button, "quiet")
+        self.help_button.clicked.connect(self.show_help)
+        header_actions = QWidget()
+        header_actions_layout = QHBoxLayout(header_actions)
+        header_actions_layout.setContentsMargins(0, 0, 0, 0)
+        header_actions_layout.setSpacing(8)
+        header_actions_layout.addWidget(self.back_button)
+        header_actions_layout.addWidget(self.help_button)
         layout.addWidget(
             PageHeader(
                 "Excel-Import",
                 "Die Excel-Tabellen sind führend. Einmal verlinken, überarbeitet wird vorerst nur in Excel.",
-                self.back_button,
+                header_actions,
             )
         )
 
@@ -336,6 +355,9 @@ class SettingsPanel(QWidget):
             self.status_label.setText("Keine Datenbankverbindung vorhanden.")
             return
         self._start_preview(confirm_import=True)
+
+    def show_help(self) -> None:
+        QMessageBox.information(self, "Hilfe: Excel-Import", SETTINGS_HELP_TEXT)
 
     def preview_master_data(self) -> None:
         if self.session_factory is None:

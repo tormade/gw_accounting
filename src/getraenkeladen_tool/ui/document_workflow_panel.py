@@ -1,10 +1,11 @@
-from datetime import date, timedelta
+from datetime import date
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFormLayout,
     QGroupBox,
@@ -21,6 +22,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .components.format import euro
+from ..kern.regeln.betrag import parse_euro_cents, parse_euro_cents_or_zero
+from ..kern.regeln import status as status_regeln
+from ..kern.regeln.zahlung import fusstext
 from ..kern.regeln.beleg import BelegParameter, PfandRueckgabe, Position, berechne_beleg
 from ..schemas import DepositReturnCreate, DocumentLineItem
 from ..services.automation_service import verify_document_assets
@@ -28,15 +33,20 @@ from ..services.number_suggestion_service import suggest_document_number
 from ..services.order_service import (
     create_order_delivery_order,
     create_order_invoice,
+    delivery_note_content,
+    delivery_note_matches_order,
     get_order,
+    linked_documents,
     list_active_orders,
-    order_uses_delivery_fee,
+    order_delivery_fee_cents,
+    resolve_line_unit_price,
 )
 from .background_task import BackgroundTask
+from .components.message_bar import report
 from .date_input import to_display_date
 from .deposit_return_presets import DEPOSIT_RETURN_PRESETS
 from .file_open import open_in_file_manager
-from .layouts import bind_table_height, ContentSurface, PageHeader, ResponsiveSplitter, WorkspaceCard, configure_form_layout, set_button_role
+from .layouts import LinkedDocumentsLabel, NumberSuggestionHint, bind_table_height, ContentSurface, PageHeader, ResponsiveSplitter, WorkspaceCard, configure_form_layout, set_button_role
 from .searchable_select import SearchableSelect
 
 
@@ -52,8 +62,15 @@ DOCUMENT_WORKFLOW_BUTTON_ROLES = {
     "addDocumentDepositReturnButton": "secondary",
     "removeDocumentDepositReturnButton": "danger",
 }
-DOCUMENT_LINE_COLUMNS = ("Artikel", "Menge", "Preis je Einheit EUR", "Pfand je Einheit EUR", "Summe EUR")
-DOCUMENT_RETURN_COLUMNS = ("Pfandart", "Menge", "Pfand EUR", "Gutschrift EUR")
+DOCUMENT_LINE_COLUMNS = ("Artikel", "Menge", "Preis je Einheit €", "Pfand je Einheit €", "Summe €")
+DOCUMENT_RETURN_COLUMNS = ("Pfandart", "Menge", "Pfand €", "Gutschrift €")
+# Vorbelegung des Betragsfelds; ueber die Haekchen-Checkbox bleibt die Pauschale
+# an/aus, der Betrag selbst ist danach frei aenderbar (z. B. 4,50 EUR).
+DEFAULT_DELIVERY_FEE_CENTS = 390
+
+
+def _format_euro_amount(cents: int) -> str:
+    return f"{cents / 100:.2f}".replace(".", ",")
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +82,8 @@ class DocumentCreationRequest:
     delivery_fee_enabled: bool
     note: str | None
     assets: frozenset[str]
+    delivery_fee_cents: int = DEFAULT_DELIVERY_FEE_CENTS
+    datev_upload_dir: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,10 +130,16 @@ class DocumentWorkflowPanel(QWidget):
     create_pdf_button_text = ""
     create_both_button_text = ""
     show_work_overview_button = False
+    creation_action = status_regeln.LIEFERSCHEIN_ERSTELLEN
+    page_subtitle = "Mengen, Preise und Pfand aus der Bestellung prüfen, dann Excel und PDF erstellen."
 
-    def __init__(self, session_factory=None) -> None:
+    def __init__(self, session_factory=None, datev_upload_dir: Path | None = None) -> None:
         super().__init__()
         self.session_factory = session_factory
+        self.creation_block_reason: str | None = None
+        # Kommt aus der App-Konfiguration statt aus dem Startordner: Unter Windows
+        # per Verknuepfung gestartet, waere ``Path.cwd()`` ein beliebiger Ort.
+        self.datev_upload_dir = datev_upload_dir
         self.order_ids_by_row = {}
         self.current_order_id = None
         self.last_excel_path: Path | None = None
@@ -128,17 +153,26 @@ class DocumentWorkflowPanel(QWidget):
         self.order_summary = QLabel("Noch keine Bestellung ausgewählt.")
         self.order_summary.setObjectName("sectionSubtitle")
         self.order_summary.setWordWrap(True)
+        self.linked_documents_label = LinkedDocumentsLabel()
+        self.linked_documents_label.document_requested.connect(lambda path: self._open_local_file(Path(path)))
         self.document_number = QLineEdit()
         self.document_number.setPlaceholderText(self.number_label)
+        self.number_hint = NumberSuggestionHint(self.document_number)
         self.suggest_document_number_button = self._button("suggestDocumentNumberButton")
-        self.delivery_fee_choice = QComboBox()
-        self.delivery_fee_choice.addItem("Keine Pauschale", False)
-        self.delivery_fee_choice.addItem("3,90 EUR hinzufügen", True)
+        # Ob ueberhaupt eine Pauschale berechnet wird, bleibt ein Haken; der Betrag ist
+        # aber frei einstellbar (mal 3,90, mal 4,50 oder mehr) statt fest auf 3,90 EUR.
+        self.delivery_fee_checkbox = QCheckBox("Lieferpauschale berechnen")
+        self.delivery_fee_amount = QLineEdit(_format_euro_amount(DEFAULT_DELIVERY_FEE_CENTS))
+        self.delivery_fee_amount.setPlaceholderText(_format_euro_amount(DEFAULT_DELIVERY_FEE_CENTS))
+        self.delivery_fee_amount.setMaximumWidth(90)
+        self.delivery_fee_amount.setEnabled(False)
         self.document_note = QLineEdit()
         self.document_note.setPlaceholderText(self.default_note_text)
         self.lines_table = QTableWidget(0, len(DOCUMENT_LINE_COLUMNS))
         self.lines_table.setHorizontalHeaderLabels(DOCUMENT_LINE_COLUMNS)
-        self.lines_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        # Artikelnamen bekommen den Platz, Zahlen nur so viel wie noetig (vorher abgeschnitten).
+        self.lines_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.lines_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         bind_table_height(self.lines_table, min_rows=4, max_rows=14)
         self.returns_table = QTableWidget(0, len(DOCUMENT_RETURN_COLUMNS))
         self.returns_table.setHorizontalHeaderLabels(DOCUMENT_RETURN_COLUMNS)
@@ -151,7 +185,7 @@ class DocumentWorkflowPanel(QWidget):
         self.deposit_return_quantity.setPlaceholderText("z. B. 1")
         self.deposit_return_eur = QLineEdit()
         self.deposit_return_eur.setPlaceholderText("z. B. 4,80")
-        self.total_label = QLabel("Gesamtsumme: 0,00 EUR")
+        self.total_label = QLabel("Gesamtsumme: 0,00 €")
         self.total_label.setObjectName("stepTitle")
         self.status_label = QLabel("Bestellung auswählen, Artikel prüfen, dann als Excel oder PDF erstellen.")
         self.status_label.setObjectName("muted")
@@ -174,11 +208,7 @@ class DocumentWorkflowPanel(QWidget):
             page_action = self.back_button
 
         layout.addWidget(
-            PageHeader(
-                self.page_title or self.document_type,
-                "Die Bestellung kommt aus der Kunden-Excel/Vorlage. Mengen, Preise und Pfand prüfen, dann Excel oder PDF erstellen.",
-                page_action,
-            )
+            PageHeader(self.page_title or self.document_type, "", page_action)
         )
 
         body = ResponsiveSplitter()
@@ -212,6 +242,7 @@ class DocumentWorkflowPanel(QWidget):
             tone="document",
         )
         document_layout.addWidget(self.order_summary)
+        document_layout.addWidget(self.linked_documents_label)
         self.change_order_button = QPushButton("Andere Bestellung wählen")
         self.change_order_button.setObjectName("secondaryActionButton")
         set_button_role(self.change_order_button, "quiet")
@@ -255,7 +286,7 @@ class DocumentWorkflowPanel(QWidget):
         configure_form_layout(return_form)
         return_form.addRow("Pfandart", self.deposit_return_select)
         return_form.addRow("Menge", self.deposit_return_quantity)
-        return_form.addRow("Pfandwert EUR", self.deposit_return_eur)
+        return_form.addRow("Pfandwert €", self.deposit_return_eur)
         deposit_layout.addLayout(return_form)
         return_action_row = QHBoxLayout()
         self.add_return_button = QPushButton(DOCUMENT_WORKFLOW_ACTIONS["addDocumentDepositReturnButton"])
@@ -294,6 +325,11 @@ class DocumentWorkflowPanel(QWidget):
         secondary_action_row = QHBoxLayout()
         secondary_action_row.addWidget(self.create_excel_button)
         secondary_action_row.addWidget(self.create_pdf_button)
+        # Ein Hauptweg pro Beleg: immer Excel + PDF zusammen. Teil-Exporte fuehrten
+        # zu Belegen mit nur einer Datei; fehlende Dateien erzeugt das Belegarchiv
+        # gezielt aus dem gespeicherten Belegstand neu.
+        self.create_excel_button.setVisible(False)
+        self.create_pdf_button.setVisible(False)
         secondary_action_row.addWidget(self.open_excel_button)
         secondary_action_row.addWidget(self.open_pdf_button)
         secondary_action_row.addStretch()
@@ -314,7 +350,13 @@ class DocumentWorkflowPanel(QWidget):
         document_number_row.addWidget(self.document_number)
         document_number_row.addWidget(self.suggest_document_number_button)
         finish_form.addRow(self.number_label, document_number_row)
-        finish_form.addRow("Lieferpauschale hinzufügen?", self.delivery_fee_choice)
+        finish_form.addRow("", self.number_hint)
+        delivery_fee_row = QHBoxLayout()
+        delivery_fee_row.addWidget(self.delivery_fee_checkbox)
+        delivery_fee_row.addWidget(self.delivery_fee_amount)
+        delivery_fee_row.addWidget(QLabel("€"))
+        delivery_fee_row.addStretch()
+        finish_form.addRow("Lieferpauschale", delivery_fee_row)
         finish_form.addRow(self.note_label, self.document_note)
         finish_layout.addLayout(finish_form, 1)
         finish_layout.addWidget(self.create_both_button)
@@ -342,6 +384,9 @@ class DocumentWorkflowPanel(QWidget):
         self.open_pdf_button.clicked.connect(lambda: self._open_local_file(self.last_pdf_path))
         self.lines_table.itemChanged.connect(self.update_total)
         self.returns_table.itemChanged.connect(self.update_total)
+        self.delivery_fee_checkbox.toggled.connect(self.delivery_fee_amount.setEnabled)
+        self.delivery_fee_checkbox.toggled.connect(self.update_total)
+        self.delivery_fee_amount.textChanged.connect(self.update_total)
         self.refresh_master_data()
         self.refresh_orders()
         self.apply_selected_deposit_return()
@@ -352,8 +397,8 @@ class DocumentWorkflowPanel(QWidget):
             DOCUMENT_WORKFLOW_BUTTON_ROLES[object_name],
         )
 
-    def _section(self, title: str, subtitle: str, tone: str = "default", kicker: str = "") -> tuple[QWidget, QVBoxLayout]:
-        box = WorkspaceCard(title, subtitle, tone=tone, kicker=kicker)
+    def _section(self, title: str, subtitle: str = "", tone: str = "default", kicker: str = "") -> tuple[QWidget, QVBoxLayout]:
+        box = WorkspaceCard(title, "", tone=tone)
         return box, box.layout
 
     def refresh_master_data(self) -> None:
@@ -374,7 +419,7 @@ class DocumentWorkflowPanel(QWidget):
                 (
                     f"{order.order_number} | {order.customer.name} | Lieferung {to_display_date(order.delivery_date)}",
                     order.id,
-                    f"{order.status} {order.delivery_slot or ''}",
+                    f"{status_regeln.anzeige(order.status)} {order.delivery_slot or ''}",
                 )
                 for order in orders
             )
@@ -397,17 +442,21 @@ class DocumentWorkflowPanel(QWidget):
         self.lines_table.setRowCount(0)
         self.returns_table.setRowCount(0)
         self.document_number.clear()
+        self.number_hint.set_suggestion(None)
         self.document_note.clear()
-        self.delivery_fee_choice.setCurrentIndex(0)
+        self.delivery_fee_checkbox.setChecked(False)
+        self.delivery_fee_amount.setText(_format_euro_amount(DEFAULT_DELIVERY_FEE_CENTS))
         self.deposit_return_quantity.clear()
         self.last_excel_path = None
         self.last_pdf_path = None
         self.open_excel_button.setEnabled(False)
         self.open_pdf_button.setEnabled(False)
         self.result_label.setText("Noch keine Datei erstellt.")
-        self.total_label.setText("Gesamtsumme: 0,00 EUR")
+        self.total_label.setText("Gesamtsumme: 0,00 €")
         self.document_tabs.setCurrentIndex(0)
         self.status_label.setText("Bitte Kundenbestellung suchen und verwenden.")
+        self._apply_creation_block(None)
+        self.linked_documents_label.set_links(None, [])
 
     def select_order(self, order_id: int) -> None:
         if self.session_factory is None:
@@ -426,16 +475,37 @@ class DocumentWorkflowPanel(QWidget):
             self.lines_table.setRowCount(0)
             self.returns_table.setRowCount(0)
             self.document_note.setText(self._default_note_for_order(order))
-            for line in order.lines:
-                self._append_line(line.product_name, line.quantity, line.unit_price_cents, line.deposit_cents)
-            for deposit_return in order.deposit_returns:
-                self._append_return(deposit_return.name, deposit_return.quantity, deposit_return.deposit_cents)
-            fee_hint = self._apply_delivery_fee_from_existing_documents(session, order.id)
-            self.status_label.setText(
-                "Bestellung verwendet. Artikel prüfen und danach Excel oder PDF erstellen." + fee_hint
-            )
+            source_hint = self._fill_from_delivery_note(session, order)
+            if source_hint is None:
+                # Zentraler Preis zum Zeitpunkt des Belegs; nur Sonderpreise bleiben.
+                for line in order.lines:
+                    self._append_line(line.product_name, line.quantity, resolve_line_unit_price(line), line.deposit_cents)
+                for deposit_return in order.deposit_returns:
+                    self._append_return(deposit_return.name, deposit_return.quantity, deposit_return.deposit_cents)
+                fee_hint = self._apply_delivery_fee_from_existing_documents(session, order.id)
+                source_hint = "Bestellung verwendet. Artikel prüfen und danach Excel oder PDF erstellen." + fee_hint
+            self.status_label.setText(source_hint)
+            self._apply_creation_block(getattr(order, "status", None))
+            self.linked_documents_label.set_links(order.order_number, linked_documents(session, order.id))
+            if self.creation_block_reason is None:
+                self._prefill_document_number(session)
         finally:
             session.close()
+
+    def _fill_from_delivery_note(self, session, order) -> str | None:
+        """Lieferschein-Panels fuellen immer aus der Bestellung (``None``)."""
+        return None
+
+    def _apply_creation_block(self, order_status: str | None) -> None:
+        """Gesperrte Erstellung sichtbar machen statt erst beim Klick scheitern zu lassen."""
+        self.creation_block_reason = status_regeln.sperrgrund(order_status, self.creation_action)
+        for button in (self.create_both_button, self.create_excel_button, self.create_pdf_button):
+            button.setEnabled(self.creation_block_reason is None)
+            button.setToolTip(self.creation_block_reason or "")
+        if self.creation_block_reason:
+            self.status_label.setText(
+                f"{self.document_singular} kann nicht mehr erstellt werden: {self.creation_block_reason}"
+            )
 
     def create_excel_document(self) -> None:
         self.create_document({"excel"})
@@ -460,12 +530,68 @@ class DocumentWorkflowPanel(QWidget):
             self.status_label.setText(message)
             QMessageBox.critical(self, "Erstellung fehlgeschlagen", message)
             return
+        if self.creation_block_reason:
+            QMessageBox.warning(self, f"{self._document_name()} erstellen", self.creation_block_reason)
+            return
         try:
             request = self._document_creation_request(assets)
         except Exception as error:
             self._show_document_creation_error(asset_label, error)
             return
+        if not self._confirm_before_creation(request):
+            return
         self._start_document_creation(request, asset_label)
+
+    def _confirm_before_creation(self, request: DocumentCreationRequest) -> bool:
+        """Zusammenfassung wie in Dolibarr vor allem, was sich nicht zuruecknehmen laesst."""
+        session = self.session_factory()
+        try:
+            customer_name = get_order(session, request.order_id).customer.name
+        finally:
+            session.close()
+        if self.confirm_document_summary(self._creation_summary(request, customer_name)):
+            return True
+        self.status_label.setText(f"{self.document_singular} nicht erstellt.")
+        return False
+
+    def _creation_summary(self, request: DocumentCreationRequest, customer_name: str) -> str:
+        totals = berechne_beleg(
+            positionen=[
+                Position(item.name, item.quantity, item.unit_price_cents, item.deposit_cents)
+                for item in request.line_items
+            ],
+            ruecknahmen=[
+                PfandRueckgabe(item.name, item.quantity, item.deposit_cents) for item in request.deposit_returns
+            ],
+            parameter=BelegParameter(
+                lieferpauschale_aktiv=request.delivery_fee_enabled,
+                lieferpauschale_cents=request.delivery_fee_cents,
+            ),
+        )
+        delivered = sum(1 for item in request.line_items if item.quantity > 0)
+        fee = (
+            f"Lieferpauschale {self._format_euro_cents(request.delivery_fee_cents)}"
+            if request.delivery_fee_enabled
+            else "ohne Lieferpauschale"
+        )
+        lines = [
+            f"{self.document_singular} {request.document_number} für {customer_name}",
+            f"{delivered} Positionen mit Menge, {len(request.deposit_returns)} Pfand-Rückgaben, {fee}",
+            f"Gesamt: {self._format_euro_cents(totals.brutto_cents)}",
+        ]
+        return "\n".join(lines)
+
+    def confirm_document_summary(self, summary: str) -> bool:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(f"{self.document_singular} erstellen?")
+        box.setText(summary)
+        box.setInformativeText("Excel und PDF werden im Kundenordner abgelegt.")
+        create_button = box.addButton("Erstellen", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(create_button)
+        box.exec()
+        return box.clickedButton() == create_button
 
     def _document_creation_request(self, assets: set[str]) -> DocumentCreationRequest:
         if self.current_order_id is None:
@@ -478,6 +604,8 @@ class DocumentWorkflowPanel(QWidget):
             delivery_fee_enabled=self._delivery_fee_enabled(),
             note=self.document_note.text().strip() or None,
             assets=frozenset(assets),
+            delivery_fee_cents=self._delivery_fee_cents(),
+            datev_upload_dir=self.datev_upload_dir,
         )
 
     def _start_document_creation(self, request: DocumentCreationRequest, asset_label: str) -> None:
@@ -511,11 +639,8 @@ class DocumentWorkflowPanel(QWidget):
             self.remove_line_button,
             self.add_return_button,
             self.remove_return_button,
-            self.create_both_button,
-            self.create_excel_button,
-            self.create_pdf_button,
             self.document_number,
-            self.delivery_fee_choice,
+            self.delivery_fee_checkbox,
             self.document_note,
             self.deposit_return_select,
             self.deposit_return_quantity,
@@ -524,6 +649,11 @@ class DocumentWorkflowPanel(QWidget):
             self.returns_table,
         ):
             control.setEnabled(enabled)
+        for button in (self.create_both_button, self.create_excel_button, self.create_pdf_button):
+            button.setEnabled(enabled and self.creation_block_reason is None)
+        # Betragsfeld nur mit-freischalten, wenn die Pauschale ueberhaupt angehakt ist -
+        # sonst wuerde ein blindes Wieder-Freischalten den deaktivierten Zustand aufheben.
+        self.delivery_fee_amount.setEnabled(enabled and self.delivery_fee_checkbox.isChecked())
 
     def _finish_document_task(self) -> None:
         self._set_document_creation_running(False)
@@ -536,16 +666,8 @@ class DocumentWorkflowPanel(QWidget):
         self.open_pdf_button.setEnabled(result.pdf_exists)
         self.result_label.setText(self._created_asset_result(asset_label))
         check_text = "Belegprüfung: OK."
-        self.status_label.setText(
-            f"Erfolgreich erstellt: {self._document_name()} {result.document_number} als {asset_label}. {check_text}"
-        )
+        report(self, f"{self._document_name()} {result.document_number} erstellt ({asset_label}). {check_text}")
         self.document_created.emit(result.document_id)
-        QMessageBox.information(
-            self,
-            f"{self._document_name()} erstellt",
-            f"{self._document_name()} {result.document_number} wurde als {asset_label} erstellt.\n\n"
-            f"Datei: {self._created_asset_path(asset_label)}\n\n{check_text}",
-        )
 
     def _show_document_creation_error(self, asset_label: str, error: Exception | str) -> None:
         self.status_label.setText(f"Erstellung fehlgeschlagen: {error}")
@@ -643,15 +765,25 @@ class DocumentWorkflowPanel(QWidget):
             return
         session = self.session_factory()
         try:
-            suggestion = suggest_document_number(
-                session,
-                self.document_singular,
-                fallback_date=date.today().isoformat(),
-            )
+            suggestion = self._number_suggestion(session)
         finally:
             session.close()
         self.document_number.setText(suggestion)
         self.status_label.setText(f"Vorschlag übernommen: {suggestion}. Die Nummer kann frei geändert werden.")
+
+    def _number_suggestion(self, session) -> str:
+        suggestion = suggest_document_number(session, self.document_singular, fallback_date=date.today().isoformat())
+        self.number_hint.set_suggestion(suggestion)
+        return suggestion
+
+    def _prefill_document_number(self, session) -> None:
+        """Vorschlag direkt ins leere Feld - bleibt frei ueberschreibbar."""
+        try:
+            suggestion = self._number_suggestion(session)
+        except Exception:
+            return
+        if not self.document_number.text().strip():
+            self.document_number.setText(suggestion)
 
     def remove_selected_line(self) -> None:
         row = self.lines_table.currentRow()
@@ -726,7 +858,10 @@ class DocumentWorkflowPanel(QWidget):
                     for row in range(self.returns_table.rowCount())
                     if self._item_text(self.returns_table.item(row, 0)).strip()
                 ],
-                parameter=BelegParameter(lieferpauschale_aktiv=self._delivery_fee_enabled()),
+                parameter=BelegParameter(
+                    lieferpauschale_aktiv=self._delivery_fee_enabled(),
+                    lieferpauschale_cents=self._delivery_fee_cents(),
+                ),
             )
             for row in range(self.lines_table.rowCount()):
                 total = result.positionssummen_cents[row] if row < len(result.positionssummen_cents) else 0
@@ -781,37 +916,40 @@ class DocumentWorkflowPanel(QWidget):
         return item.text() if item is not None else ""
 
     def _parse_euro_cents(self, value: str) -> int:
-        normalized = value.strip().replace(".", "").replace(",", ".").replace(" EUR", "")
-        return int(round(float(normalized) * 100))
+        return parse_euro_cents(value)
 
     def _parse_euro_cents_or_zero(self, value: str) -> int:
-        try:
-            return self._parse_euro_cents(value)
-        except ValueError:
-            return 0
+        return parse_euro_cents_or_zero(value)
 
     def _format_euro_cents(self, cents: int) -> str:
-        return f"{cents / 100:.2f} EUR".replace(".", ",")
+        return euro(cents)
 
     def _delivery_fee_enabled(self) -> bool:
-        return bool(self.delivery_fee_choice.currentData())
+        return self.delivery_fee_checkbox.isChecked()
+
+    def _delivery_fee_cents(self) -> int:
+        cents = self._parse_euro_cents_or_zero(self.delivery_fee_amount.text())
+        return cents if cents > 0 else DEFAULT_DELIVERY_FEE_CENTS
 
     def _apply_delivery_fee_from_existing_documents(self, session, order_id: int) -> str:
         """Uebernimmt eine bereits berechnete Lieferpauschale in den naechsten Beleg.
 
         Stand die Pauschale auf dem Lieferschein, muss sie auch auf der Rechnung
-        stehen. Ohne diese Uebernahme wich die Rechnung still vom ausgelieferten
-        Lieferschein ab. Der Vorschlag bleibt aenderbar.
+        stehen - mit demselben Betrag, sonst weicht die Rechnung still vom
+        ausgelieferten Lieferschein ab. Der Vorschlag bleibt aenderbar.
         """
-        if not order_uses_delivery_fee(session, order_id):
+        fee_cents = order_delivery_fee_cents(session, order_id)
+        if fee_cents is None:
             return ""
         self._set_delivery_fee_enabled(True)
+        self._set_delivery_fee_cents(fee_cents)
         return " Die Lieferpauschale vom Lieferschein wurde übernommen."
 
     def _set_delivery_fee_enabled(self, enabled: bool) -> None:
-        index = self.delivery_fee_choice.findData(enabled)
-        if index >= 0:
-            self.delivery_fee_choice.setCurrentIndex(index)
+        self.delivery_fee_checkbox.setChecked(enabled)
+
+    def _set_delivery_fee_cents(self, cents: int) -> None:
+        self.delivery_fee_amount.setText(_format_euro_amount(cents))
 
 
 class DeliveryNotePanel(DocumentWorkflowPanel):
@@ -834,6 +972,7 @@ class DeliveryNotePanel(DocumentWorkflowPanel):
             line_items=list(request.line_items),
             deposit_returns=list(request.deposit_returns),
             delivery_fee_enabled=request.delivery_fee_enabled,
+            delivery_fee_cents=request.delivery_fee_cents,
             delivery_comment=request.note,
             footer_text=None,
             assets=set(request.assets),
@@ -841,6 +980,7 @@ class DeliveryNotePanel(DocumentWorkflowPanel):
 
 
 class InvoicePanel(DocumentWorkflowPanel):
+    creation_action = status_regeln.RECHNUNG_ERSTELLEN
     document_type = "Rechnungen"
     document_singular = "Rechnung"
     page_title = "Rechnung aus Bestellung erstellen"
@@ -851,17 +991,78 @@ class InvoicePanel(DocumentWorkflowPanel):
     create_pdf_button_text = "Nur PDF-Rechnung"
     create_both_button_text = "Rechnung als Excel + PDF erstellen"
 
+    def _confirm_before_creation(self, request: DocumentCreationRequest) -> bool:
+        session = self.session_factory()
+        try:
+            customer = get_order(session, request.order_id).customer
+            customer_name, payment_method = customer.name, (customer.payment_method or "").strip()
+        finally:
+            session.close()
+        if not payment_method and not self.confirm_missing_payment_method(customer_name):
+            self.status_label.setText("Rechnung nicht erstellt. Bitte zuerst die Zahlart beim Kunden eintragen.")
+            return False
+        return super()._confirm_before_creation(request)
+
+    def confirm_missing_payment_method(self, customer_name: str) -> bool:
+        answer = QMessageBox.question(
+            self,
+            "Zahlart fehlt",
+            f"Für {customer_name} ist keine Zahlart hinterlegt.\n\n"
+            "Die Rechnung bekommt dann keinen Lastschrift- oder Überweisungstext und kein "
+            "Fälligkeitsdatum (außer Sie haben unten einen Zahlungshinweis eingetragen).\n\n"
+            "Trotzdem erstellen?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
     def _default_note_for_order(self, order) -> str:
-        payment_method = (order.customer.payment_method or "").lower().replace("ü", "ue")
-        if "ueberweisung" in payment_method:
-            try:
-                due_date = (date.fromisoformat(order.delivery_date) + timedelta(days=7)).isoformat()
-            except ValueError:
-                return "Bitte überweisen Sie den Rechnungsbetrag."
-            return f"Bitte überweisen Sie den Rechnungsbetrag bis zum {due_date}."
-        if "sepa" in payment_method or "lastschrift" in payment_method:
-            return self.default_note_text
-        return ""
+        # Gleicher Text wie auf dem Beleg: eine Regel im Kern statt einer UI-Kopie.
+        return fusstext("Rechnung", order.customer.payment_method, order.delivery_date or "ohne-datum") or ""
+
+    def _fill_from_delivery_note(self, session, order) -> str | None:
+        """Die Rechnung uebernimmt den Stand des Lieferscheins.
+
+        Wurde die Bestellung nach dem Lieferschein noch geaendert (Ruecklauf-
+        Korrektur in der Bestellung), wird nachgefragt, welcher Stand gilt.
+        """
+        content = delivery_note_content(session, order.id)
+        if content is None:
+            return None
+        if not delivery_note_matches_order(content, order) and not self.use_delivery_note_for_invoice(
+            content.document_number
+        ):
+            return None
+        for item in content.line_items:
+            self._append_line(item.name, item.quantity, item.unit_price_cents, item.deposit_cents)
+        for item in content.deposit_returns:
+            self._append_return(item.name, item.quantity, item.deposit_cents)
+        self._set_delivery_fee_enabled(content.delivery_fee_enabled)
+        if content.delivery_fee_enabled:
+            self._set_delivery_fee_cents(content.delivery_fee_cents)
+        fee_hint = " Die Lieferpauschale vom Lieferschein wurde übernommen." if content.delivery_fee_enabled else ""
+        return (
+            f"Positionen aus Lieferschein {content.document_number} übernommen. "
+            "Rücklauf-Mengen prüfen und danach die Rechnung erstellen." + fee_hint
+        )
+
+    def use_delivery_note_for_invoice(self, delivery_note_number: str) -> bool:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Welcher Stand gilt für die Rechnung?")
+        box.setText(
+            f"Bestellung und Lieferschein {delivery_note_number} unterscheiden sich "
+            "(Artikel, Mengen oder Pfand)."
+        )
+        box.setInformativeText(
+            "Lieferschein: so wie ausgeliefert.\n"
+            "Bestellung: mit den Änderungen, die danach in der Bestellung gemacht wurden."
+        )
+        note_button = box.addButton("Lieferschein übernehmen", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Bestellung übernehmen", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(note_button)
+        box.exec()
+        return box.clickedButton() == note_button
 
     @staticmethod
     def _create_document_for_order(session, request: DocumentCreationRequest):
@@ -872,13 +1073,15 @@ class InvoicePanel(DocumentWorkflowPanel):
             line_items=list(request.line_items),
             deposit_returns=list(request.deposit_returns),
             delivery_fee_enabled=request.delivery_fee_enabled,
+            delivery_fee_cents=request.delivery_fee_cents,
             footer_text=request.note,
-            datev_upload_dir=Path.cwd() / "outputs" / "datev_upload",
+            datev_upload_dir=request.datev_upload_dir,
             assets=set(request.assets),
         )
 
 
 class ReturnInvoicePanel(InvoicePanel):
     page_title = "Rücklauf bearbeiten und Rechnung erstellen"
+    page_subtitle = "Mengen vom zurückgebrachten Lieferschein prüfen und die Rechnung erstellen."
     create_both_button_text = "Rechnung aus Rücklauf als Excel + PDF erstellen"
     show_work_overview_button = True

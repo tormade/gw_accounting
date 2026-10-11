@@ -11,7 +11,6 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
-    Image,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -24,9 +23,19 @@ from .file_service import ensure_parent_folder
 
 
 LETTERHEAD_PATH = Path(__file__).resolve().parents[3] / "templates" / "briefkopf.json"
-LOGO_PATH = Path(__file__).resolve().parents[3] / "assets" / "brand" / "logo_winklmeier.png"
+# Offizieller Briefbogen (rote Seitenleiste mit Logo, Kontakt, Oeffnungszeiten,
+# Bankverbindung und Handelsregister-Angaben) - wird als Vollseiten-Hintergrund auf
+# jede Seite gezeichnet. Ersetzt den frueheren, selbst gebauten Kopf/Fuss.
+LETTERHEAD_IMAGE_PATH = Path(__file__).resolve().parents[3] / "assets" / "brand" / "briefbogen.png"
+# Breite der roten Seitenleiste im Briefbogen-Bild (gemessen: 213 von 906px Bildbreite)
+# umgerechnet auf A4 (210mm) - der Textbereich muss rechts davon beginnen, sonst
+# ueberdeckt der Beleginhalt die Seitenleiste.
+LETTERHEAD_SIDEBAR_WIDTH = 213 / 906 * 210 * mm
+PAGE_WIDTH, PAGE_HEIGHT = A4
+CONTENT_LEFT_MARGIN = LETTERHEAD_SIDEBAR_WIDTH + 9 * mm
+CONTENT_RIGHT_MARGIN = 16 * mm
+CONTENT_WIDTH = PAGE_WIDTH - CONTENT_LEFT_MARGIN - CONTENT_RIGHT_MARGIN
 BRAND_GREEN = colors.HexColor("#116149")
-BRAND_RED = colors.HexColor("#c4312f")
 SOFT_GREEN = colors.HexColor("#e8f3ee")
 SOFT_BEIGE = colors.HexColor("#f4f1ea")
 TEXT_DARK = colors.HexColor("#1f2a24")
@@ -80,6 +89,7 @@ def build_document_pdf(
     document_date: str | None = None,
     customer_address: str | None = None,
     delivery_fee_enabled: bool = False,
+    delivery_fee_cents: int = 390,
     note_text: str | None = None,
     footer_text: str | None = None,
     embed_fonts: bool = False,
@@ -105,6 +115,7 @@ def build_document_pdf(
         deposit_returns=deposit_returns or [],
         document_date=document_date,
         delivery_fee_enabled=delivery_fee_enabled,
+        delivery_fee_cents=delivery_fee_cents,
         note_text=note_text,
         footer_text=footer_text,
         font_regular=font_regular,
@@ -113,16 +124,16 @@ def build_document_pdf(
     document = SimpleDocTemplate(
         str(output_path),
         pagesize=A4,
-        rightMargin=18 * mm,
-        leftMargin=18 * mm,
-        topMargin=16 * mm,
+        rightMargin=CONTENT_RIGHT_MARGIN,
+        leftMargin=CONTENT_LEFT_MARGIN,
+        topMargin=45 * mm,
         bottomMargin=15 * mm,
         pageCompression=0,
         title=f"{document_title} {document_number}",
         author=letterhead["sender"],
     )
-    footer = partial(_draw_footer, font_name=font_regular)
-    document.build(story, onFirstPage=footer, onLaterPages=footer)
+    page_background = partial(_draw_page_background, font_name=font_regular)
+    document.build(story, onFirstPage=page_background, onLaterPages=page_background)
 
 
 def _build_story(
@@ -135,6 +146,7 @@ def _build_story(
     deposit_returns: list[dict],
     document_date: str | None,
     delivery_fee_enabled: bool,
+    delivery_fee_cents: int,
     note_text: str | None,
     footer_text: str | None,
     font_regular: str = "Helvetica",
@@ -160,29 +172,6 @@ def _build_story(
     )
 
     story = []
-    logo = Image(str(LOGO_PATH), width=58 * mm, height=25 * mm) if LOGO_PATH.exists() else Paragraph("Getraenke Winklmeier", title)
-    header = Table(
-        [
-            [
-                logo,
-                Paragraph(
-                    f"<b>{letterhead['sender']}</b><br/>{letterhead['claim']}<br/>{letterhead['phone']}",
-                    normal,
-                ),
-            ]
-        ],
-        colWidths=[92 * mm, 67 * mm],
-    )
-    header.setStyle(
-        TableStyle(
-            [
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("ALIGN", (1, 0), (1, 0), "RIGHT"),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 14),
-            ]
-        )
-    )
-    story.extend([header, Spacer(1, 8 * mm)])
 
     recipient_lines = [customer_name]
     if customer_address:
@@ -200,7 +189,9 @@ def _build_story(
                 ),
             ]
         ],
-        colWidths=[92 * mm, 67 * mm],
+        # Verhaeltnis 92:67 des urspruenglichen Layouts beibehalten, nur auf die
+        # durch die Briefbogen-Seitenleiste schmalere Inhaltsbreite skaliert.
+        colWidths=[CONTENT_WIDTH * 0.579, CONTENT_WIDTH * 0.421],
     )
     meta_table.setStyle(
         TableStyle(
@@ -215,8 +206,30 @@ def _build_story(
     )
     story.extend([meta_table, Spacer(1, 8 * mm), Paragraph(_display_title(document_title).upper(), title), Spacer(1, 5 * mm)])
 
-    rows, gross_total_cents = _line_rows(line_items, deposit_returns, delivery_fee_enabled)
-    table = Table(rows, colWidths=[18 * mm, 72 * mm, 24 * mm, 24 * mm, 25 * mm], repeatRows=1)
+    rows, gross_total_cents = _line_rows(line_items, deposit_returns, delivery_fee_enabled, delivery_fee_cents)
+    # Artikelnamen sind als reiner String sonst NICHT umbruchfaehig - eine zu lange
+    # Bezeichnung wuerde ueber die Spaltengrenze hinaus geschrieben und die Nachbarspalte
+    # (Preis) ueberlappen, statt in eine zweite Zeile umzubrechen. Als Paragraph bekommt
+    # die Zelle automatischen Zeilenumbruch und die Tabellenzeile waechst mit.
+    cell_style = ParagraphStyle(
+        "WinklmeierTableCell", parent=normal, fontName=font_regular, fontSize=8.5, leading=10.5
+    )
+    for row in rows[1:]:
+        row[1] = Paragraph(row[1], cell_style)
+    # Verhaeltnis 18:72:24:24:25 des urspruenglichen Layouts beibehalten (nicht staerker
+    # zugunsten von Artikel verschoben) - die Kopfzelle "Menge" braucht ihre urspruengliche
+    # Breite, sonst wird ihr eigener Text an der Zellkante abgeschnitten.
+    table = Table(
+        rows,
+        colWidths=[
+            CONTENT_WIDTH * (18 / 163),
+            CONTENT_WIDTH * (72 / 163),
+            CONTENT_WIDTH * (24 / 163),
+            CONTENT_WIDTH * (24 / 163),
+            CONTENT_WIDTH * (25 / 163),
+        ],
+        repeatRows=1,
+    )
     table.setStyle(
         TableStyle(
             [
@@ -267,7 +280,9 @@ def _build_story(
     return story
 
 
-def _line_rows(line_items: list[dict], deposit_returns: list[dict], delivery_fee_enabled: bool) -> tuple[list[list[str]], int]:
+def _line_rows(
+    line_items: list[dict], deposit_returns: list[dict], delivery_fee_enabled: bool, delivery_fee_cents: int
+) -> tuple[list[list[str]], int]:
     rows = [["Menge", "Artikel", "Preis", "Pfand", "Summe"]]
     beleg_summen = berechne_beleg(
         positionen=[
@@ -287,7 +302,7 @@ def _line_rows(line_items: list[dict], deposit_returns: list[dict], delivery_fee
             )
             for deposit_return in deposit_returns
         ],
-        parameter=BelegParameter(lieferpauschale_aktiv=delivery_fee_enabled),
+        parameter=BelegParameter(lieferpauschale_aktiv=delivery_fee_enabled, lieferpauschale_cents=delivery_fee_cents),
     )
     for index, item in enumerate(line_items):
         deposit_cents = item.get("deposit_cents", 0)
@@ -328,15 +343,26 @@ def _line_rows(line_items: list[dict], deposit_returns: list[dict], delivery_fee
     return rows, beleg_summen.brutto_cents
 
 
-def _draw_footer(canvas, document, font_name: str = "Helvetica") -> None:
+def _draw_page_background(canvas, document, font_name: str = "Helvetica") -> None:
+    """Zeichnet den offiziellen Briefbogen (rote Seitenleiste, Vollseiten-Hintergrund)
+    auf jede Seite, bevor der Beleginhalt darueber in den Frame flieSSt. Kontakt-,
+    Bank- und Handelsregister-Angaben stehen bereits im Bild - ein eigener Fuss
+    (wie frueher die duenne rote Linie) ist daher nicht mehr noetig, nur die
+    Seitenzahl bei mehrseitigen Belegen.
+    """
     canvas.saveState()
-    canvas.setStrokeColor(BRAND_RED)
-    canvas.setLineWidth(1.2)
-    canvas.line(18 * mm, 14 * mm, 192 * mm, 14 * mm)
+    canvas.drawImage(
+        str(LETTERHEAD_IMAGE_PATH),
+        0,
+        0,
+        width=PAGE_WIDTH,
+        height=PAGE_HEIGHT,
+        preserveAspectRatio=False,
+        mask=None,
+    )
     canvas.setFillColor(colors.HexColor("#66736b"))
     canvas.setFont(font_name, 7)
-    canvas.drawString(18 * mm, 9 * mm, "Getraenke Winklmeier - automatisch erzeugter Beleg")
-    canvas.drawRightString(192 * mm, 9 * mm, f"Seite {document.page}")
+    canvas.drawRightString(PAGE_WIDTH - CONTENT_RIGHT_MARGIN, 9 * mm, f"Seite {document.page}")
     canvas.restoreState()
 
 

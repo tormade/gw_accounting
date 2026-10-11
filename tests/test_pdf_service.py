@@ -16,8 +16,10 @@ def test_build_document_pdf_uses_letterhead_config(tmp_path: Path):
 
     pdf_bytes = output_path.read_bytes()
     assert pdf_bytes.startswith(b"%PDF-")
+    # "Getraenke Winklmeier" steht als PDF-Autor-Metadatum (aus briefkopf.json); der
+    # Claim "Wir bringen's einfach" ist Teil der Briefbogen-Grafik (assets/brand/
+    # briefbogen.png), also nicht als PDF-Text extrahierbar.
     assert b"Getraenke Winklmeier" in pdf_bytes
-    assert b"Wir bringen" in pdf_bytes
     assert b"/Image" in pdf_bytes
     assert b"RECHNUNG" in pdf_bytes
 

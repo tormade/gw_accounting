@@ -13,21 +13,35 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .components.data_table import DataTable, configure_columns
+from ..kern.regeln import status as status_regeln
 from ..config import AppConfig
 from ..services import data_admin_service
 from .date_input import to_display_date
+from .components.message_bar import report
 from .layouts import bind_table_height, ContentSurface, PageHeader, WorkspaceCard, set_button_role
 
 
 ORDER_COLUMNS = ("Bestellnummer", "Kunde", "Bestelldatum", "Lieferdatum", "Status", "Positionen", "Belege")
 DOCUMENT_COLUMNS = ("Art", "Belegnummer", "Kunde", "Lieferdatum", "Offene Posten")
 RESET_CONFIRM_WORD = "LÖSCHEN"
+DATA_ADMIN_HELP_TEXT = (
+    "Oben: eine einzelne Bestellung oder einen einzelnen Beleg markieren und löschen "
+    "(zugehörige Rechnungen/Lieferscheine bzw. offene Posten werden mitgelöscht).\n\n"
+    "Unten (rot umrandet): die zwei Aktionen, die nicht eine Zeile, sondern alles auf einmal "
+    "unwiderruflich löschen. \"Bestell- und Belegdaten löschen\" lässt Kunden und Artikel "
+    "stehen; \"Komplette Datenbank zurücksetzen\" löscht wirklich alles.\n\n"
+    "Beide sind extra abgesichert: erst eine Rückfrage, dann muss \"LÖSCHEN\" eingetippt "
+    "werden. Excel-/PDF-Dateien im Kundenordner bleiben in jedem Fall erhalten - nur die "
+    "Datenbank wird geändert."
+)
 
 
 class DataAdminPanel(QWidget):
     """Verwaltungsbereich zum Loeschen von Bestellungen/Belegen und Zuruecksetzen der Datenbank."""
 
     back_requested = Signal()
+    cancel_invoice_requested = Signal(int)
 
     def __init__(self, session_factory=None, config: AppConfig | None = None) -> None:
         super().__init__()
@@ -45,13 +59,23 @@ class DataAdminPanel(QWidget):
         self.back_button = QPushButton("Zurück zur Verwaltung")
         set_button_role(self.back_button, "quiet")
         self.back_button.clicked.connect(lambda _checked=False: self.back_requested.emit())
+        self.help_button = QPushButton("?")
+        self.help_button.setObjectName("helpButton")
+        set_button_role(self.help_button, "quiet")
+        self.help_button.clicked.connect(self.show_help)
+        header_actions = QWidget()
+        header_actions_layout = QHBoxLayout(header_actions)
+        header_actions_layout.setContentsMargins(0, 0, 0, 0)
+        header_actions_layout.setSpacing(8)
+        header_actions_layout.addWidget(self.back_button)
+        header_actions_layout.addWidget(self.help_button)
         layout.addWidget(
             PageHeader(
                 "Datenbank & Zurücksetzen",
                 "Bestellungen, Rechnungen und Lieferscheine direkt aus der Datenbank löschen "
                 "oder die Datenbank vollständig zurücksetzen. Diese Aktionen können nicht "
                 "rückgängig gemacht werden.",
-                self.back_button,
+                header_actions,
             )
         )
 
@@ -68,6 +92,7 @@ class DataAdminPanel(QWidget):
             "Posten werden mitgelöscht.",
         )
         self.order_table = self._table(ORDER_COLUMNS)
+        self.order_table.bind_row_map(self.order_ids_by_row)
         orders_card.layout.addWidget(self.order_table)
         self.delete_order_button = self._danger_button("Ausgewählte Bestellung löschen")
         self.delete_order_button.clicked.connect(self.delete_selected_order)
@@ -83,6 +108,7 @@ class DataAdminPanel(QWidget):
             "Kundenordner bleibt erhalten.",
         )
         self.document_table = self._table(DOCUMENT_COLUMNS)
+        self.document_table.bind_row_map(self.document_ids_by_row)
         documents_card.layout.addWidget(self.document_table)
         self.delete_document_button = self._danger_button("Ausgewählten Beleg löschen")
         self.delete_document_button.clicked.connect(self.delete_selected_document)
@@ -97,11 +123,11 @@ class DataAdminPanel(QWidget):
             "Alles auf einmal löschen. Zur Sicherheit muss der Vorgang doppelt bestätigt werden.",
             tone="danger",
         )
-        self.reset_transactions_button = self._danger_button(
+        self.reset_transactions_button = self._critical_button(
             "Bestell- und Belegdaten löschen"
         )
         self.reset_transactions_button.clicked.connect(self.reset_transactional_data)
-        self.reset_all_button = self._danger_button("Komplette Datenbank zurücksetzen")
+        self.reset_all_button = self._critical_button("Komplette Datenbank zurücksetzen")
         self.reset_all_button.clicked.connect(self.reset_all_data)
         danger_card.layout.addWidget(
             self._hint(
@@ -157,7 +183,7 @@ class DataAdminPanel(QWidget):
         return card
 
     def _table(self, columns: tuple[str, ...]) -> QTableWidget:
-        table = QTableWidget(0, len(columns))
+        table = DataTable(0, len(columns))
         table.setHorizontalHeaderLabels(columns)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -171,6 +197,13 @@ class DataAdminPanel(QWidget):
     def _danger_button(self, text: str) -> QPushButton:
         button = QPushButton(text)
         set_button_role(button, "danger")
+        return button
+
+    def _critical_button(self, text: str) -> QPushButton:
+        # Kraeftiger als _danger_button: nur fuer die zwei Aktionen, die nicht
+        # eine Zeile, sondern alles auf einmal unwiderruflich loeschen.
+        button = QPushButton(text)
+        set_button_role(button, "critical")
         return button
 
     def _hint(self, text: str) -> QLabel:
@@ -210,7 +243,7 @@ class DataAdminPanel(QWidget):
                 order.customer_name,
                 to_display_date(order.order_date),
                 to_display_date(order.delivery_date),
-                order.status,
+                status_regeln.anzeige(order.status),
                 str(order.line_count),
                 str(order.document_count),
             )
@@ -267,6 +300,8 @@ class DataAdminPanel(QWidget):
             "Bereits erzeugte Excel-/PDF-Dateien im Kundenordner bleiben erhalten.\n\n"
             "Diese Aktion kann nicht rückgängig gemacht werden."
         )
+        if not self._invoice_delete_allowed(order_id=order_id):
+            return
         if not self._confirm("Bestellung löschen", message):
             return
         self._run_delete(
@@ -288,12 +323,57 @@ class DataAdminPanel(QWidget):
             "Die Excel-/PDF-Datei im Kundenordner bleibt erhalten.\n\n"
             "Diese Aktion kann nicht rückgängig gemacht werden."
         )
+        if not self._invoice_delete_allowed(document_id=document_id):
+            return
         if not self._confirm("Beleg löschen", message):
             return
         self._run_delete(
             lambda session: data_admin_service.delete_document(session, document_id),
             f"{document_type} {document_number} gelöscht.",
         )
+
+    def _invoice_delete_allowed(self, *, order_id: int | None = None, document_id: int | None = None) -> bool:
+        """Vor dem Loeschen einer Rechnung auf das Stornieren hinweisen (Entscheidung E1).
+
+        Loeschen bleibt moeglich; der Hinweis bietet den sauberen Weg an.
+        """
+        if self.session_factory is None:
+            return True
+        session = self.session_factory()
+        try:
+            invoice_ids = data_admin_service.active_invoice_ids(session, order_id=order_id, document_id=document_id)
+        finally:
+            session.close()
+        if not invoice_ids:
+            return True
+        choice = self.ask_cancel_instead()
+        if choice == "cancel_invoice":
+            self.cancel_invoice_requested.emit(invoice_ids[0])
+            return False
+        return choice == "delete"
+
+    def ask_cancel_instead(self) -> str:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Rechnung besser stornieren")
+        box.setText("Rechnungen sollten normalerweise storniert werden (Rechnungen → Rechnung stornieren).")
+        box.setInformativeText(
+            "Löschen entfernt die Rechnung und den offenen Posten endgültig; "
+            "die Rechnungsnummer fehlt danach in der Reihe."
+        )
+        cancel_button = box.addButton("Stattdessen stornieren", QMessageBox.ButtonRole.AcceptRole)
+        delete_button = box.addButton("Trotzdem löschen", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel_button)
+        box.exec()
+        if box.clickedButton() == cancel_button:
+            return "cancel_invoice"
+        if box.clickedButton() == delete_button:
+            return "delete"
+        return "abort"
+
+    def show_help(self) -> None:
+        QMessageBox.information(self, "Hilfe: Datenbank & Zurücksetzen", DATA_ADMIN_HELP_TEXT)
 
     def reset_transactional_data(self) -> None:
         message = (
@@ -356,8 +436,7 @@ class DataAdminPanel(QWidget):
                 f"offene Posten: {result.open_items}, Kunden: {result.customers}, "
                 f"Artikel: {result.products}."
             )
-        self.status_label.setText(success_message.splitlines()[0])
-        QMessageBox.information(self, "Erledigt", success_message)
+        report(self, " ".join(line for line in success_message.splitlines() if line))
 
     # -- Bestaetigung ------------------------------------------------------
     def _confirm(self, title: str, message: str) -> bool:
@@ -379,10 +458,6 @@ class DataAdminPanel(QWidget):
         if not ok:
             return False
         if text.strip().upper() != RESET_CONFIRM_WORD:
-            QMessageBox.information(
-                self,
-                "Abgebrochen",
-                "Es wurde nichts gelöscht, weil die Bestätigung nicht übereinstimmt.",
-            )
+            report(self, "Es wurde nichts gelöscht, weil die Bestätigung nicht übereinstimmt.", "warning")
             return False
         return True

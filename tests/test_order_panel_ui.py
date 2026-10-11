@@ -24,7 +24,7 @@ def test_order_panel_can_start_new_order_for_preselected_customer():
     source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
 
     assert "back_requested = Signal()" in source
-    assert "Zurück zur Übersicht" in source
+    assert 'QPushButton("Zurück")' in source
     assert "def open_new_order_for_customer" in source
     assert "self.customer_select.select_value(customer_id)" in source
     assert "Neue Bestellung für diesen Kunden" in source
@@ -177,7 +177,7 @@ def test_order_panel_confirms_direct_invoice_before_emitting_signal():
     assert "Sofort-Rechnung erstellen?" in source
     assert "überspringt den Rücklauf" in source
     assert "Mengen und Pfand-Rückgabe bereits final" in source
-    assert "if not self.confirm_instant_invoice():" in source
+    assert "not self.confirm_instant_invoice():" in source
 
 
 def test_order_panel_prefills_zero_quantity_assortment_lines_as_empty_order_placeholders(session):
@@ -462,7 +462,7 @@ def test_order_panel_uses_searchable_customer_and_product_selects():
     source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
 
     assert "self.customer_select = SearchableSelect(\"Kunde suchen" in source
-    assert "self.product_select = SearchableSelect(\"Produkt suchen" in source
+    assert "self.product_select = SearchableSelect(\"Artikel suchen" in source
     assert "self.customer_select.set_items(" in source
     assert "self.product_select.set_items(" in source
     assert "self.customer_select.current_value()" in source
@@ -485,7 +485,7 @@ def test_document_workflow_panels_make_excel_pdf_generation_flow_visible():
     assert "self.create_pdf_button.clicked.connect(self.create_pdf_document)" in source
     assert "self._created_asset_label(assets)" in source
     assert 'return "Excel + PDF"' in source
-    assert "QMessageBox.information" in source
+    assert "report(self" in source
     assert "QMessageBox.critical" in source
     assert "QMessageBox.warning" in source
     assert "Erstellung fehlgeschlagen" in source
@@ -499,8 +499,9 @@ def test_document_workflow_panels_make_excel_pdf_generation_flow_visible():
     assert "PDF:" in source
     assert "Nummer vorschlagen" in source
     assert "suggest_document_number" in source
-    assert "Lieferpauschale hinzufügen?" in source
-    assert "self.delivery_fee_choice = QComboBox()" in source
+    assert 'finish_form.addRow("Lieferpauschale", delivery_fee_row)' in source
+    assert 'self.delivery_fee_checkbox = QCheckBox("Lieferpauschale berechnen")' in source
+    assert "self.delivery_fee_amount = QLineEdit(" in source
     assert "self.document_note = QLineEdit()" in source
     assert "rote Hauptbutton" not in source
 
@@ -656,17 +657,16 @@ def test_document_workflow_preview_uses_shared_core_calculation():
     source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
 
     assert "berechne_beleg" in source
-    assert "BelegParameter(lieferpauschale_aktiv=self._delivery_fee_enabled())" in source
+    assert "lieferpauschale_aktiv=self._delivery_fee_enabled()" in source
+    assert "lieferpauschale_cents=self._delivery_fee_cents()" in source
 
 
 def test_document_workflow_uses_clearer_deposit_and_delivery_fee_labels():
     source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
 
-    assert 'DOCUMENT_LINE_COLUMNS = ("Artikel", "Menge", "Preis je Einheit EUR", "Pfand je Einheit EUR", "Summe EUR")' in source
+    assert 'DOCUMENT_LINE_COLUMNS = ("Artikel", "Menge", "Preis je Einheit €", "Pfand je Einheit €", "Summe €")' in source
     assert '"addDocumentDepositReturnButton": "Pfand-Rückgabe eintragen"' in source
-    assert "Lieferpauschale hinzufügen?" in source
-    assert "Keine Pauschale" in source
-    assert "3,90 EUR hinzufügen" in source
+    assert 'QCheckBox("Lieferpauschale berechnen")' in source
     assert "Nur Beleg-Korrektur" in source
     assert "Lieferschein-Nummer" in source
     assert "Hinweis auf dem Lieferschein" in source
@@ -735,7 +735,7 @@ def test_order_panel_keeps_product_ids_when_existing_orders_are_loaded():
 def test_order_panel_shows_running_order_total():
     source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
 
-    assert '"Summe EUR"' in source
+    assert '"Summe €"' in source
     assert "self.order_total_label" in source
     assert "itemChanged.connect(self.update_order_total)" in source
     assert "def update_order_total" in source
@@ -746,7 +746,7 @@ def test_order_panel_exposes_deposit_returns_new_order_and_copy_actions():
     source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
 
     assert '"newOrderButton": "Neue Bestellung"' in source
-    assert '"copyOrderButton": "Als Vorlage kopieren"' in source
+    assert '"copyOrderButton": "Als neue Bestellung kopieren"' in source
     assert '"addDepositReturnButton": "Pfand-Rückgabe eintragen"' in source
     assert "self.deposit_returns_table" in source
     assert "self.deposit_return_select = QComboBox()" in source
@@ -775,16 +775,13 @@ def test_order_panel_has_price_mismatch_confirmation_dialog():
     assert "unit_price_cents = product.standard_price_cents" in source
 
 
-def test_order_panel_guides_next_step_after_successful_save():
+def test_order_panel_hands_over_to_the_order_card_after_saving():
+    """Kein Folge-Popup mehr: Nach dem Speichern zeigt die Bestellkarte die naechsten Schritte."""
     source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
 
-    assert "def show_saved_order_next_steps" in source
-    assert "Bestellung gespeichert" in source
-    assert "Was möchten Sie als Nächstes tun?" in source
-    assert "Nur speichern" in source
-    assert "Lieferschein erstellen" in source
-    assert "Rechnung erstellen" in source
-    assert "Weitere Bestellung" in source
+    assert "order_saved = Signal(int)" in source
+    assert "self.order_saved.emit(order.id)" in source
+    assert "def show_saved_order_next_steps" not in source
     assert "self.delivery_note_requested.emit(order_id)" in source
     assert "self.invoice_requested.emit(order_id)" in source
 
@@ -801,10 +798,10 @@ def test_order_panel_warns_clearly_before_invalid_save():
 def test_order_panel_uses_clearer_labels_for_less_technical_users():
     source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
 
-    assert '"copyOrderButton": "Als Vorlage kopieren"' in source
+    assert '"copyOrderButton": "Als neue Bestellung kopieren"' in source
     assert '"addDepositReturnButton": "Pfand-Rückgabe eintragen"' in source
     assert '"removeDepositReturnButton": "Pfand-Rückgabe entfernen"' in source
-    assert 'ORDER_LINE_COLUMNS = ("Produkt", "Menge", "Preis EUR", "Pfand EUR", "Summe EUR")' in source
+    assert 'ORDER_LINE_COLUMNS = ("Artikel", "Menge", "Preis €", "Pfand €", "Summe €")' in source
     assert 'customer_form.addRow("Bestellnummer", order_number_row)' in source
     assert "Auftragssumme" not in source
 
@@ -828,7 +825,7 @@ def test_order_panel_loads_customer_assortment_into_order_dialog():
 def test_order_panel_keeps_legacy_order_loading_out_of_visible_order_entry():
     source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
 
-    assert '"copyOrderButton": "Als Vorlage kopieren"' in source
+    assert '"copyOrderButton": "Als neue Bestellung kopieren"' in source
     assert "self.order_table_search = QLineEdit()" in source
     assert "self.order_table_search.textChanged.connect(self.apply_order_table_search)" not in source
     assert "def apply_order_table_search" in source
@@ -1003,3 +1000,37 @@ def test_deposit_return_block_opens_when_a_return_is_recorded(session):
 
     assert panel.deposit_return_toggle.isChecked() is True
     assert panel.deposit_returns_table.rowCount() == 1
+
+
+def test_order_lines_table_shows_hint_only_while_empty():
+    # Bedienbarkeits-Audit 2026-09-02, Punkt B.4: eine leere Mengenliste soll
+    # sagen, was zu tun ist, statt nur eine leere weisse Flaeche zu zeigen.
+    _app()
+    from getraenkeladen_tool.ui.order_panel import OrderPanel
+
+    panel = OrderPanel(session_factory=None)
+
+    assert panel.order_lines_table.rowCount() == 0
+    assert not panel.order_lines_empty_hint.isHidden()
+
+    panel.order_lines_table.insertRow(0)
+
+    assert panel.order_lines_empty_hint.isHidden()
+
+    panel.order_lines_table.removeRow(0)
+
+    assert not panel.order_lines_empty_hint.isHidden()
+
+
+def test_order_editor_is_compact_like_the_cards():
+    # Q4.5: kurzer Zurueck-Knopf, keine Zeilennummern, Positions-Knoepfe in einer Reihe.
+    _app()
+    from getraenkeladen_tool.ui.order_panel import OrderPanel
+
+    panel = OrderPanel(session_factory=None)
+    assert panel.back_button.text() == "Zurück"
+    for table in (panel.order_lines_table, panel.deposit_returns_table, panel.assortment_table):
+        assert table.verticalHeader().isVisible() is False
+    row = panel.position_actions_row
+    widgets = [row.itemAt(index).widget() for index in range(row.count()) if row.itemAt(index).widget() is not None]
+    assert widgets == [panel.add_product_toggle, panel.deposit_return_toggle, panel.remove_line_button]

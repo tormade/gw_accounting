@@ -67,12 +67,16 @@ def test_vscode_task_runs_app_without_debug_adapter():
 
 
 def test_user_guide_explains_guided_daily_workflow():
+    # Beschreibt die tatsaechliche Objektnavigation (Uebersicht/Kunden/Auftraege/
+    # Lieferscheine/Rechnungen/Verwaltung) - vor dem Bedienbarkeits-Audit
+    # 2026-09-02 beschrieb dieser Leitfaden noch die laengst abgeloeste
+    # "Startseite" mit drei Startbuttons.
     guide = Path("docs/bedienhilfe.md").read_text(encoding="utf-8")
 
-    assert "Startseite" in guide
-    assert "Kundenordner und Bestellung" in guide
-    assert "Neue Bestellung aus letzten Mengen starten" in guide
+    assert "Übersicht" in guide
+    assert "Bestellung aufnehmen" in guide
     assert "Archivieren statt loeschen" in guide
+    assert "Firmendaten & E-Rechnung" in guide
     assert "Windows" in guide
 
 

@@ -26,6 +26,7 @@ class BelegAusgabe(Protocol):
         belegdatum: str,
         pfand_rueckgaben: list[dict],
         lieferpauschale_aktiv: bool,
+        lieferpauschale_cents: int,
         lieferhinweis: str | None,
         fusstext: str | None,
         vorlage: Path | None,
@@ -44,6 +45,7 @@ class BelegAusgabe(Protocol):
         pfand_rueckgaben: list[dict],
         kundenadresse: str | None,
         lieferpauschale_aktiv: bool,
+        lieferpauschale_cents: int,
         lieferhinweis: str | None,
         fusstext: str | None,
         # Nur gesetzt, wenn die E-Rechnung (ZUGFeRD/Factur-X) aktiv ist und der
@@ -51,5 +53,7 @@ class BelegAusgabe(Protocol):
         # Sichtdokument.
         company_profile: "CompanyProfile | None" = None,
         faelligkeitsdatum: str | None = None,
+        # Nur bei Gutschriften: (Nummer, Datum) der stornierten Rechnung.
+        bezug: tuple[str, str | None] | None = None,
     ) -> None:
         ...

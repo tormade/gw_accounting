@@ -6,6 +6,7 @@ from openpyxl import load_workbook
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..kern.regeln.betrag import parse_euro_cents
 from ..models import Customer, MasterDataChange, Product
 from ..schemas import CustomerCreate, ProductCreate
 from .customer_service import create_customer, update_customer
@@ -264,8 +265,13 @@ def _import_customers(session: Session, path: Path, result: MasterDataImportResu
             customer = create_customer(session, payload)
             result.customers_created += 1
         else:
-            payload.is_active = existing.is_active
-            customer = update_customer(session, existing.id, payload)
+            update = {
+                "name": existing.name,
+                "folder_path": existing.folder_path or payload.folder_path,
+                "source_file": payload.source_file,
+                **_customer_list_updates(existing, payload),
+            }
+            customer = update_customer(session, existing.id, CustomerCreate(**update))
             result.customers_updated += 1
         result.customers.append(customer)
 
@@ -282,19 +288,81 @@ def _product_payload_from_row(path: Path, row_number: int, row: dict, name: str)
 
 
 def _customer_payload_from_row(path: Path, row_number: int, row: dict, name: str) -> CustomerCreate:
+    # Spaltenkoepfe sind beim Einlesen schon ohne Randleerzeichen ("ABO ", "Festnetz ").
     return CustomerCreate(
         name=name,
         folder_path=f"Kunden/{name}",
         address=_address_from_customer_row(row),
+        phone=_phone_from_customer_row(row),
         contact_name=_clean_text(row.get("Ansprechpartner")),
         contact_email=_clean_text(row.get("e-mail (Kontakt)")) or _clean_text(row.get("e-mail (Re Versand)")),
+        invoice_email=_clean_text(row.get("e-mail (Re Versand)")),
         next_contact_date=_date_to_iso(row.get("nächster Kontakt")),
         delivery_notes=_delivery_notes_from_customer_row(row),
         opening_hours=_opening_hours_from_customer_row(row),
-        internal_notes=_clean_text(row.get("ABO ")),
+        abo_note=_clean_text(row.get("ABO")),
+        rhythm_weeks=_positive_int_or_none(row.get("Rhythmus")),
+        priority=_positive_int_or_none(row.get("Priorität")),
+        last_delivery_date=_date_or_none(row.get("Lieferung")),
         source_file=str(path),
         source_row=row_number,
     )
+
+
+# Felder, fuer die die Lieferkunden-Liste die Wahrheit ist (AGENTS.md, Onboarding).
+# Leere Zellen loeschen nichts. Zahlart, Ordner und eigene Notizen stehen nicht in
+# der Liste und bleiben beim erneuten Import unberuehrt.
+LIST_OWNED_CUSTOMER_FIELDS = (
+    "address",
+    "phone",
+    "contact_name",
+    "contact_email",
+    "invoice_email",
+    "delivery_notes",
+    "opening_hours",
+    "abo_note",
+    "rhythm_weeks",
+    "priority",
+    "source_row",
+)
+# Termine schreibt nach dem Onboarding das Programm fort ("Anruf erledigt",
+# Lieferung). Ein aelterer Stand aus der Liste darf sie nicht zurueckdrehen.
+LATER_DATE_WINS_FIELDS = ("next_contact_date", "last_delivery_date")
+
+
+def _customer_list_updates(customer: Customer, payload: CustomerCreate) -> dict:
+    updates = {}
+    for field_name in LIST_OWNED_CUSTOMER_FIELDS:
+        value = getattr(payload, field_name)
+        if value not in (None, "") and value != getattr(customer, field_name):
+            updates[field_name] = value
+    for field_name in LATER_DATE_WINS_FIELDS:
+        value = getattr(payload, field_name)
+        current = getattr(customer, field_name)
+        if value and (not current or value > current):
+            updates[field_name] = value
+    if not customer.folder_path and payload.folder_path:
+        updates["folder_path"] = payload.folder_path
+    return updates
+
+
+def _phone_from_customer_row(row: dict) -> str | None:
+    numbers = [_clean_text(row.get("Festnetz")), _clean_text(row.get("Handy"))]
+    return " / ".join(number for number in numbers if number) or None
+
+
+def _positive_int_or_none(value) -> int | None:
+    try:
+        number = int(float(str(value).replace(",", ".")))
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def _date_or_none(value) -> str | None:
+    if isinstance(value, (datetime, date)):
+        return _date_to_iso(value)
+    return None
 
 
 def _product_preview_changes(product: Product, payload: ProductCreate) -> tuple[tuple[str, str | None, str | None], ...]:
@@ -306,21 +374,10 @@ def _product_preview_changes(product: Product, payload: ProductCreate) -> tuple[
 
 
 def _customer_preview_changes(customer: Customer, payload: CustomerCreate) -> tuple[tuple[str, str | None, str | None], ...]:
-    return _preview_changes(
-        customer,
-        payload,
-        (
-            "folder_path",
-            "address",
-            "contact_name",
-            "contact_email",
-            "next_contact_date",
-            "delivery_notes",
-            "opening_hours",
-            "internal_notes",
-            "source_file",
-            "source_row",
-        ),
+    # Dieselbe Regel wie beim echten Import, damit die Vorschau nichts anderes zeigt.
+    return tuple(
+        (field_name, _string_or_none(getattr(customer, field_name)), _string_or_none(value))
+        for field_name, value in _customer_list_updates(customer, payload).items()
     )
 
 
@@ -378,7 +435,6 @@ def _address_from_customer_row(row: dict) -> str | None:
 def _delivery_notes_from_customer_row(row: dict) -> str | None:
     notes = [
         _clean_text(row.get("Bemerkungen")),
-        _clean_text(row.get("ABO ")),
         _clean_text(row.get(None)),
     ]
     if _clean_text(row.get("Vormittag")):
@@ -404,10 +460,7 @@ def _price_to_cents(value) -> int:
     if value in (None, ""):
         return 0
     if isinstance(value, str):
-        normalized = value.replace(".", "").replace(",", ".").strip()
-        if not normalized:
-            return 0
-        return int(round(float(normalized) * 100))
+        return parse_euro_cents(value)
     return int(round(float(value) * 100))
 
 

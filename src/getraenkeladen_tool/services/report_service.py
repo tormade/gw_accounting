@@ -1,9 +1,12 @@
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from datetime import date, datetime, timezone
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
 from pathlib import Path
 from dataclasses import dataclass
 
-from ..models import Customer, Document, OpenItem, Order
+from ..models import Customer, Document, OpenItem, Order, Payment
+from .document_event_service import log_document_event
 from .file_service import ensure_parent_folder
 
 
@@ -27,6 +30,9 @@ class InvoiceWorkItem:
     payment_method: str
     status: str
     status_bucket: str
+    paid_cents: int = 0
+    remaining_cents: int = 0
+    document_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,14 +79,22 @@ def list_open_items(session: Session, payment_method: str | None = None) -> list
 
 
 def list_invoice_worklist(session: Session, status_filter: str = "offen", target_date: str | None = None) -> list[InvoiceWorkItem]:
+    """Rechnungsliste je Filter.
+
+    "alle" = alle noch offenen (inkl. teilbezahlt), "gesamt" = wirklich alle
+    (auch bezahlt und storniert), sonst ein Status-/Faelligkeitsfilter.
+    """
     statement = select(OpenItem).order_by(OpenItem.due_date, OpenItem.customer_name, OpenItem.document_number)
-    if status_filter != "bezahlt":
-        statement = statement.where(OpenItem.status != "bezahlt")
+    if status_filter not in ("bezahlt", "storniert", "gesamt"):
+        statement = statement.where(OpenItem.status.not_in(("bezahlt", "storniert")))
+    paid_by_item = dict(
+        session.execute(select(Payment.open_item_id, func.sum(Payment.amount_cents)).group_by(Payment.open_item_id)).all()
+    )
     items = sorted(
-        (_invoice_work_item(item, target_date) for item in session.scalars(statement)),
+        (_invoice_work_item(item, target_date, int(paid_by_item.get(item.id) or 0)) for item in session.scalars(statement)),
         key=_invoice_sort_key,
     )
-    if status_filter == "alle":
+    if status_filter in ("alle", "gesamt"):
         return items
     return [item for item in items if item.status_bucket == status_filter or item.status == status_filter]
 
@@ -118,10 +132,16 @@ def list_open_delivery_returns(session: Session) -> list[DeliveryReturnWorkItem]
     )
     items: list[DeliveryReturnWorkItem] = []
     for order in orders:
+        cancelled_invoices = (
+            select(Document.reference_document_id)
+            .where(Document.document_type == "Gutschrift")
+            .where(Document.reference_document_id.is_not(None))
+        )
         invoice_exists = session.scalar(
             select(Document.id)
             .where(Document.order_id == order.id)
             .where(Document.document_type == "Rechnung")
+            .where(Document.id.not_in(cancelled_invoices))
             .limit(1)
         )
         if invoice_exists is not None:
@@ -148,18 +168,99 @@ def list_open_delivery_returns(session: Session) -> list[DeliveryReturnWorkItem]
     return items
 
 
-def mark_open_item_paid(session: Session, open_item_id: int) -> OpenItem:
+def paid_cents(session: Session, open_item_id: int) -> int:
+    return int(
+        session.scalar(
+            select(func.coalesce(func.sum(Payment.amount_cents), 0)).where(Payment.open_item_id == open_item_id)
+        )
+        or 0
+    )
+
+
+def list_payments(session: Session, open_item_id: int) -> list[Payment]:
+    return list(
+        session.scalars(
+            select(Payment).where(Payment.open_item_id == open_item_id).order_by(Payment.payment_date, Payment.id)
+        )
+    )
+
+
+def record_payment(
+    session: Session,
+    open_item_id: int,
+    amount_cents: int,
+    payment_date: str | None = None,
+    note: str | None = None,
+) -> OpenItem:
+    """Zahlungseingang erfassen; der Status folgt aus der Summe aller Zahlungen."""
     open_item = session.get(OpenItem, open_item_id)
     if open_item is None:
         raise ValueError("Offener Posten wurde nicht gefunden.")
+    if open_item.status == "storniert":
+        raise ValueError("Die Rechnung ist storniert. Zahlungen sind nicht mehr möglich.")
+    if amount_cents <= 0:
+        raise ValueError("Bitte einen Betrag größer 0 eingeben.")
+    session.add(
+        Payment(
+            open_item_id=open_item.id,
+            payment_date=payment_date or date.today().isoformat(),
+            amount_cents=amount_cents,
+            note=(note or "").strip() or None,
+            created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        )
+    )
+    session.flush()
+    _sync_open_item_status(session, open_item)
+    log_document_event(session, open_item.document_id, "zahlung_erfasst", f"{_format_cents(amount_cents)} EUR")
+    session.commit()
+    session.refresh(open_item)
+    return open_item
 
+
+def delete_payment(session: Session, payment_id: int) -> OpenItem:
+    payment = session.get(Payment, payment_id)
+    if payment is None:
+        raise ValueError("Zahlung wurde nicht gefunden.")
+    open_item = session.get(OpenItem, payment.open_item_id)
+    log_document_event(session, open_item.document_id, "zahlung_geloescht", f"{_format_cents(payment.amount_cents)} EUR")
+    session.delete(payment)
+    session.flush()
+    _sync_open_item_status(session, open_item)
+    session.commit()
+    session.refresh(open_item)
+    return open_item
+
+
+def _sync_open_item_status(session: Session, open_item: OpenItem) -> None:
+    if open_item.status == "storniert":
+        return
+    paid = paid_cents(session, open_item.id)
+    if paid <= 0:
+        open_item.status = "offen"
+    elif paid < open_item.amount_cents:
+        open_item.status = "teilbezahlt"
+    else:
+        open_item.status = "bezahlt"
+
+
+def mark_open_item_paid(session: Session, open_item_id: int) -> OpenItem:
+    """Restbetrag als Zahlung von heute erfassen."""
+    open_item = session.get(OpenItem, open_item_id)
+    if open_item is None:
+        raise ValueError("Offener Posten wurde nicht gefunden.")
+    remaining = open_item.amount_cents - paid_cents(session, open_item.id)
+    if remaining > 0:
+        return record_payment(session, open_item.id, remaining)
     open_item.status = "bezahlt"
     session.commit()
     session.refresh(open_item)
     return open_item
 
 
-def mark_open_item_partially_paid(session: Session, open_item_id: int) -> OpenItem:
+def mark_open_item_partially_paid(session: Session, open_item_id: int, amount_cents: int | None = None) -> OpenItem:
+    """Teilzahlung erfassen. Ohne Betrag (Altweg) nur den Status setzen."""
+    if amount_cents is not None:
+        return record_payment(session, open_item_id, amount_cents)
     open_item = session.get(OpenItem, open_item_id)
     if open_item is None:
         raise ValueError("Offener Posten wurde nicht gefunden.")
@@ -180,6 +281,38 @@ def list_due_contacts(session: Session, target_date: str) -> list[Customer]:
     )
 
 
+def list_contacts_due_until(session: Session, target_date: str, since: str | None = None) -> list[Customer]:
+    """Aktive Kunden mit Wiedervorlage bis zum Stichtag, die neuesten zuerst.
+
+    ``since`` begrenzt nach hinten: Uralte, nie gepflegte Wiedervorlagen aus der
+    Datenuebernahme sollen die heutigen Anrufe nicht verdraengen.
+    """
+    query = (
+        select(Customer)
+        .where(Customer.is_active == True)  # noqa: E712
+        .where(Customer.next_contact_date.is_not(None))
+        .where(Customer.next_contact_date != "")
+        .where(Customer.next_contact_date <= target_date)
+        .order_by(Customer.next_contact_date.desc(), Customer.name)
+    )
+    if since is not None:
+        query = query.where(Customer.next_contact_date >= since)
+    return list(session.scalars(query))
+
+
+def list_orders_for_delivery_date(session: Session, target_date: str) -> list[Order]:
+    """Noch nicht berechnete Bestellungen mit Lieferdatum am Stichtag, nach Zeitfenster."""
+    return list(
+        session.scalars(
+            select(Order)
+            .options(selectinload(Order.customer))
+            .where(Order.delivery_date == target_date)
+            .where(Order.status.in_(("geplant", "lieferauftrag_erstellt")))
+            .order_by(Order.delivery_slot, Order.order_number)
+        )
+    )
+
+
 def list_daily_deliveries(session: Session, target_date: str) -> list[Document]:
     return list(
         session.scalars(
@@ -193,8 +326,8 @@ def list_daily_deliveries(session: Session, target_date: str) -> list[Document]:
 
 
 def export_open_items_csv(session: Session, output_path: Path) -> Path:
-    rows = [["Kunde", "Rechnungsnr.", "Rechnungsdatum", "Faelligkeit", "Zahlart", "Betrag EUR", "Status"]]
-    for item in list_open_items(session):
+    rows = [["Kunde", "Rechnungsnr.", "Rechnungsdatum", "Faelligkeit", "Zahlart", "Betrag EUR", "Bezahlt EUR", "Rest EUR", "Status"]]
+    for item in list_invoice_worklist(session, "alle", date.today().isoformat()):
         rows.append(
             [
                 item.customer_name,
@@ -203,6 +336,8 @@ def export_open_items_csv(session: Session, output_path: Path) -> Path:
                 item.due_date or "",
                 item.payment_method,
                 _format_cents(item.amount_cents),
+                _format_cents(item.paid_cents),
+                _format_cents(item.remaining_cents),
                 item.status,
             ]
         )
@@ -244,7 +379,7 @@ def _format_cents(value: int) -> str:
     return f"{value / 100:.2f}".replace(".", ",")
 
 
-def _invoice_work_item(item: OpenItem, target_date: str | None) -> InvoiceWorkItem:
+def _invoice_work_item(item: OpenItem, target_date: str | None, paid: int = 0) -> InvoiceWorkItem:
     return InvoiceWorkItem(
         id=item.id,
         customer_name=item.customer_name,
@@ -255,14 +390,19 @@ def _invoice_work_item(item: OpenItem, target_date: str | None) -> InvoiceWorkIt
         payment_method=item.payment_method,
         status=item.status,
         status_bucket=_invoice_status_bucket(item, target_date),
+        paid_cents=paid,
+        remaining_cents=max(item.amount_cents - paid, 0) if item.status != "storniert" else 0,
+        document_id=item.document_id,
     )
 
 
 def _invoice_status_bucket(item: OpenItem, target_date: str | None) -> str:
+    if item.status in ("bezahlt", "storniert"):
+        return item.status
+    if item.due_date and target_date and item.due_date < target_date:
+        return "ueberfaellig"
     if item.status == "teilbezahlt":
         return "teilbezahlt"
-    if item.status == "bezahlt":
-        return "bezahlt"
     if item.due_date and target_date:
         if item.due_date < target_date:
             return "ueberfaellig"
@@ -278,6 +418,7 @@ def _invoice_sort_key(item: InvoiceWorkItem) -> tuple[int, str, str, str]:
         "teilbezahlt": 2,
         "offen": 3,
         "bezahlt": 4,
+        "storniert": 5,
     }.get(item.status_bucket, 9)
     return (priority, item.due_date or "9999-12-31", item.customer_name, item.document_number)
 

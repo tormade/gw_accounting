@@ -17,23 +17,47 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..services.document_archive_service import list_documents_by_type, regenerate_document_asset
+from .components.format import euro
+from .components.data_table import DataTable, configure_columns, connect_search_enter
+from ..services.document_archive_service import document_totals, list_documents_by_type, regenerate_document_asset
+from ..services.document_event_service import describe_event, list_document_events
+from ..services.order_service import latest_order_document_number
+from .components.message_bar import report
 from .date_input import to_display_date
 from .file_open import open_in_file_manager
-from .layouts import bind_table_height, ContentSurface, PageHeader, WorkspaceCard, set_button_role
+from .layouts import bind_table_height, ContentSurface, PageHeader, set_button_role
 
 
-DOCUMENT_ARCHIVE_COLUMNS = ("Art", "Lieferdatum", "Belegnummer", "Kunde", "Excel-Datei", "PDF-Datei", "Kundenordner", "Status")
+DOCUMENT_ARCHIVE_COLUMNS = ("Art", "Datum", "Belegnummer", "Kunde", "Summe", "Dateien")
+# Eigene, fachliche Spalten fuer den Bereich "Lieferscheine": statt dreier
+# "vorhanden"-Spalten der Ruecklaufstatus; fehlende Dateien nur als Hinweis.
+DELIVERY_NOTE_COLUMNS = ("Lieferdatum", "Lieferschein", "Kunde", "Summe", "Rücklauf", "Dateien")
 DOCUMENT_ARCHIVE_ACTIONS = {
     "openExcelButton": "Excel öffnen",
     "openPdfButton": "PDF öffnen",
     "openFolderButton": "Ordner öffnen",
 }
+BELEGARCHIV_HELP_TEXT = (
+    "Alle bisher erstellten Rechnungen und Lieferscheine an einem Ort, unabhängig vom Kunden.\n\n"
+    "Oben suchen (Kunde, Nummer oder Datum) und über die Auswahl auf \"Nur Rechnungen\", "
+    "\"Nur Lieferscheine\" oder \"Fehlende Dateien\" eingrenzen.\n\n"
+    "Beleg anklicken, dann rechts Excel/PDF öffnen, in den Kundenordner springen oder direkt "
+    "zur zugehörigen Bestellung wechseln."
+)
+LIEFERSCHEINE_HELP_TEXT = (
+    "Alle bisher erstellten Lieferscheine, unabhängig vom Kunden. Die Spalte \"Rücklauf\" "
+    "zeigt, ob schon eine Rechnung erstellt wurde.\n\n"
+    "Oben suchen (Kunde, Nummer oder Datum) oder auf \"Rücklauf offen\" eingrenzen.\n\n"
+    "Zurückgebrachten Lieferschein anklicken und \"Rücklauf abrechnen\" wählen: Die "
+    "Mengen vom Lieferschein werden übernommen, Korrekturen eintragen, Rechnung erstellen."
+)
 
 
 class DocumentArchivePanel(QWidget):
     document_open_requested = Signal(str, int)
+    document_card_requested = Signal(int)
     order_open_requested = Signal(int)
+    return_requested = Signal(int)
     back_requested = Signal()
 
     def __init__(
@@ -52,6 +76,8 @@ class DocumentArchivePanel(QWidget):
         self.document_type_filter = document_type_filter
         self.document_ids_by_row = {}
         self.documents_by_id = {}
+        # Fachliche Merkmale je Tabellenzeile fuer die Filter (nicht aus Spaltentexten raten).
+        self.row_flags: dict[int, dict] = {}
         self.document_action_buttons = []
 
         root_layout = QVBoxLayout(self)
@@ -62,13 +88,25 @@ class DocumentArchivePanel(QWidget):
         # Nur die Verwaltung/Belegarchiv-Instanz (document_type_filter is None) ist ein
         # Unterbereich mit Weg zurueck - die Lieferscheine-Instanz (document_type_filter
         # gesetzt) ist selbst ein Hauptbereich in der Seitenleiste, braucht also keinen.
-        header_action = None
+        # Kontexthilfe bekommen beide, ihr Text unterscheidet sich je Instanz.
+        self.help_button = QPushButton("?")
+        self.help_button.setObjectName("helpButton")
+        set_button_role(self.help_button, "quiet")
+        self.help_button.clicked.connect(self.show_help)
         if self.document_type_filter is None:
             self.back_button = QPushButton("Zurück zur Verwaltung")
             set_button_role(self.back_button, "quiet")
             self.back_button.clicked.connect(lambda _checked=False: self.back_requested.emit())
-            header_action = self.back_button
-        layout.addWidget(PageHeader(page_title, page_subtitle, header_action))
+            header_actions = QWidget()
+            header_actions_layout = QHBoxLayout(header_actions)
+            header_actions_layout.setContentsMargins(0, 0, 0, 0)
+            header_actions_layout.setSpacing(8)
+            header_actions_layout.addWidget(self.back_button)
+            header_actions_layout.addWidget(self.help_button)
+            header_action = header_actions
+        else:
+            header_action = self.help_button
+        layout.addWidget(PageHeader(page_title, "", header_action))
 
         self.search_field = QLineEdit()
         self.search_field.setObjectName("tableSearchField")
@@ -78,60 +116,93 @@ class DocumentArchivePanel(QWidget):
             self.document_filter.addItem("Alle Belege", "all")
             self.document_filter.addItem("Nur Rechnungen", "Rechnung")
             self.document_filter.addItem("Nur Lieferscheine", "Lieferschein")
+            self.document_filter.addItem("Nur Gutschriften", "Gutschrift")
         else:
-            self.document_filter.addItem("Alle", self.document_type_filter)
+            self.document_filter.addItem("Alle Lieferscheine", "all")
+            self.document_filter.addItem("Rücklauf offen", "return_open")
         self.document_filter.addItem("Fehlende Dateien", "missing")
-        search_box = WorkspaceCard(
-            "Suchen",
-            "Rechnungen und Lieferscheine gemeinsam durchsuchen. Tippen reicht: Kunde, Nummer oder Datum.",
-        )
-        search_box.layout.addWidget(self.search_field)
-        search_box.layout.addWidget(self.document_filter)
-        self.context_hint = QLabel("Alle Aktionen stehen auch als Buttons bereit. Rechtsklick bietet zusaetzlich Neu-Erzeugen.")
-        self.context_hint.setObjectName("sectionSubtitle")
-        search_box.layout.addWidget(self.context_hint)
-        layout.addWidget(search_box)
+        self.search_field.setClearButtonEnabled(True)
+        filter_row = QHBoxLayout()
+        filter_row.setSpacing(10)
+        filter_row.addWidget(self.document_filter)
+        filter_row.addWidget(self.search_field, 1)
+        layout.addLayout(filter_row)
 
         self.document_table = self._document_table()
+        self.document_table.bind_row_map(self.document_ids_by_row, self.row_flags)
         self.document_table.customContextMenuRequested.connect(
             lambda position: self.show_document_context_menu(self.document_table, self.document_ids_by_row, position)
         )
-        archive_box = WorkspaceCard(
-            "Alle Belege",
-            "Eine gemeinsame Liste für Rechnungen und Lieferscheine. Beleg markieren und Aktion wählen.",
+        # Liste ohne Rahmenkarte und Erklaersatz: Filter, Tabelle, Fusszeile mit Aktionen.
+        self.document_table.empty_text = "Keine Belege gefunden."
+        layout.addWidget(self.document_table)
+        footer_row = QHBoxLayout()
+        self.list_footer = QLabel("")
+        self.document_table.attach_footer(
+            self.list_footer,
+            ("Lieferschein", "Lieferscheine") if self.is_delivery_note_list else ("Beleg", "Belege"),
+            sum_column=3 if self.is_delivery_note_list else None,
         )
-        archive_box.layout.addWidget(self.document_table)
-        self.empty_state_label = QLabel("Keine Belege gefunden.")
-        self.empty_state_label.setObjectName("sectionSubtitle")
-        self.empty_state_label.setVisible(False)
-        archive_box.layout.addWidget(self.empty_state_label)
-        archive_box.layout.addLayout(self._action_row(self.document_table, self.document_ids_by_row, self.document_action_buttons))
-        layout.addWidget(archive_box, 1)
+        footer_row.addWidget(self.list_footer)
+        footer_row.addStretch()
+        footer_row.addLayout(self._action_row(self.document_table, self.document_ids_by_row, self.document_action_buttons))
+        layout.addLayout(footer_row)
+        self.history_label = QLabel("")
+        self.history_label.setObjectName("sectionSubtitle")
+        self.history_label.setWordWrap(True)
+        self.history_label.setVisible(False)
+        layout.addWidget(self.history_label)
 
         self.status_label = QLabel("Noch keine Belege geladen.")
         self.status_label.setObjectName("muted")
         layout.addWidget(self.status_label)
+        layout.addStretch()
 
         self.search_field.textChanged.connect(self.apply_search)
         self.document_filter.currentIndexChanged.connect(self.apply_search)
         self.document_table.itemSelectionChanged.connect(self.update_action_buttons)
+        self.document_table.itemDoubleClicked.connect(lambda _item: self.request_card_for_selected())
+        connect_search_enter(self.search_field, self.document_table, self.request_card_for_selected)
         self.refresh_archive()
 
+    def request_card_for_selected(self) -> None:
+        document_id = self._selected_document_id(self.document_table, self.document_ids_by_row, warn=False)
+        if document_id is not None:
+            self.document_card_requested.emit(document_id)
+
+    def visible_document_ids(self) -> list[int]:
+        return [
+            self.document_ids_by_row[row]
+            for row in range(self.document_table.rowCount())
+            if not self.document_table.isRowHidden(row) and row in self.document_ids_by_row
+        ]
+
+    @property
+    def is_delivery_note_list(self) -> bool:
+        return self.document_type_filter == "Lieferschein"
+
     def _document_table(self) -> QTableWidget:
-        table = QTableWidget(0, len(DOCUMENT_ARCHIVE_COLUMNS))
+        if self.is_delivery_note_list:
+            return self._delivery_note_table()
+        table = DataTable(0, len(DOCUMENT_ARCHIVE_COLUMNS))
         table.setHorizontalHeaderLabels(DOCUMENT_ARCHIVE_COLUMNS)
+        configure_columns(table, 3)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        bind_table_height(table, min_rows=4, max_rows=14)
+        return table
+
+    def _delivery_note_table(self) -> QTableWidget:
+        table = DataTable(0, len(DELIVERY_NOTE_COLUMNS))
+        table.set_status_column(4)
+        table.setHorizontalHeaderLabels(DELIVERY_NOTE_COLUMNS)
         header = table.horizontalHeader()
-        header.setMinimumSectionSize(96)
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(7, QHeaderView.ResizeMode.Interactive)
-        table.setColumnWidth(1, 180)
-        table.setColumnWidth(6, 190)
+        for column in range(len(DELIVERY_NOTE_COLUMNS)):
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        table.verticalHeader().setVisible(False)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -141,6 +212,13 @@ class DocumentArchivePanel(QWidget):
 
     def _action_row(self, table: QTableWidget, row_map: dict[int, int], buttons: list[QPushButton]) -> QHBoxLayout:
         row = QHBoxLayout()
+        if self.is_delivery_note_list:
+            self.return_button = QPushButton("Rücklauf abrechnen")
+            self.return_button.setObjectName("returnButton")
+            set_button_role(self.return_button, "primary")
+            self.return_button.setEnabled(False)
+            self.return_button.clicked.connect(self.request_return_for_selected)
+            row.addWidget(self.return_button)
         excel_button = self._button("openExcelButton")
         pdf_button = self._button("openPdfButton")
         folder_button = self._button("openFolderButton")
@@ -151,7 +229,6 @@ class DocumentArchivePanel(QWidget):
         row.addWidget(excel_button)
         row.addWidget(pdf_button)
         row.addWidget(folder_button)
-        row.addStretch()
         return row
 
     def _button(self, object_name: str) -> QPushButton:
@@ -160,6 +237,11 @@ class DocumentArchivePanel(QWidget):
         set_button_role(button, "secondary")
         button.setEnabled(False)
         return button
+
+    def show_help(self) -> None:
+        title = "Hilfe: Belegarchiv" if self.document_type_filter is None else "Hilfe: Lieferscheine"
+        text = BELEGARCHIV_HELP_TEXT if self.document_type_filter is None else LIEFERSCHEINE_HELP_TEXT
+        QMessageBox.information(self, title, text)
 
     def refresh_archive(self) -> None:
         if self.session_factory is None:
@@ -174,8 +256,15 @@ class DocumentArchivePanel(QWidget):
                 invoices = list_documents_by_type(session, "Rechnung")
                 delivery_notes = []
             else:
-                invoices = list_documents_by_type(session, "Rechnung")
+                # Gutschriften erscheinen im Archiv zusammen mit den Rechnungen.
+                invoices = [*list_documents_by_type(session, "Rechnung"), *list_documents_by_type(session, "Gutschrift")]
                 delivery_notes = list_documents_by_type(session, "Lieferschein")
+            invoice_numbers = {
+                document.order_id: latest_order_document_number(session, document.order_id, "Rechnung")
+                for document in delivery_notes
+                if document.order_id is not None
+            }
+            totals = document_totals(session, [document.id for document in [*invoices, *delivery_notes]])
             self.documents_by_id = {
                 document.id: {
                     "excel_path": Path(document.excel_path),
@@ -184,6 +273,9 @@ class DocumentArchivePanel(QWidget):
                     "document_number": document.document_number,
                     "document_type": document.document_type,
                     "order_id": document.order_id,
+                    "invoice_number": invoice_numbers.get(document.order_id),
+                    "order_status": document.order.status if document.order is not None else None,
+                    "total_cents": totals.get(document.id),
                 }
                 for document in [*invoices, *delivery_notes]
             }
@@ -196,25 +288,62 @@ class DocumentArchivePanel(QWidget):
         finally:
             session.close()
         self.apply_search()
-        self.status_label.setText(f"{len(invoices)} Rechnungen und {len(delivery_notes)} Lieferscheine geladen.")
+        if self.is_delivery_note_list:
+            open_returns = sum(1 for flags in self.row_flags.values() if flags["return_open"])
+            self.status_label.setText(f"{len(delivery_notes)} Lieferscheine, davon {open_returns} mit offenem Rücklauf.")
+        else:
+            self.status_label.setText(f"{len(invoices)} Rechnungen und {len(delivery_notes)} Lieferscheine geladen.")
 
     def _show_documents(self, table: QTableWidget, row_map: dict[int, int], documents: list) -> None:
         row_map.clear()
+        self.row_flags.clear()
         table.setRowCount(len(documents))
         for row, document in enumerate(documents):
             row_map[row] = document.id
             excel_path = Path(document.excel_path)
             pdf_path = Path(document.pdf_path)
             folder_path = excel_path.parent
+            info = self.documents_by_id.get(document.id, {})
+            return_open = (
+                document.document_type == "Lieferschein"
+                and info.get("invoice_number") is None
+                and info.get("order_status") == "lieferauftrag_erstellt"
+            )
+            self.row_flags[row] = {
+                "type": document.document_type,
+                "missing": not (excel_path.exists() and pdf_path.exists()),
+                "return_open": return_open,
+            }
+            if self.is_delivery_note_list:
+                total = info.get("total_cents")
+                if info.get("invoice_number"):
+                    return_text = f"abgerechnet ({info['invoice_number']})"
+                elif return_open:
+                    return_text = "offen"
+                else:
+                    return_text = "–"
+                files_ok = excel_path.exists() and pdf_path.exists()
+                self._set_row(
+                    table,
+                    row,
+                    (
+                        to_display_date(document.delivery_date),
+                        document.document_number,
+                        document.customer.name,
+                        euro(total) if total is not None else "",
+                        return_text,
+                        "ok" if files_ok else "⚠ " + self._status_text(excel_path, pdf_path, folder_path),
+                    ),
+                )
+                continue
+            total = info.get("total_cents")
             values = (
                 document.document_type,
                 to_display_date(document.delivery_date),
                 document.document_number,
                 document.customer.name,
-                "vorhanden" if excel_path.exists() else "fehlt",
-                "vorhanden" if pdf_path.exists() else "fehlt",
-                "vorhanden" if folder_path.exists() else "fehlt",
-                self._status_text(excel_path, pdf_path, folder_path),
+                euro(total) if total is not None else "",
+                "ok" if excel_path.exists() and pdf_path.exists() else "⚠ " + self._status_text(excel_path, pdf_path, folder_path),
             )
             self._set_row(table, row, values)
 
@@ -248,18 +377,20 @@ class DocumentArchivePanel(QWidget):
             if row_matches:
                 visible_count += 1
         self.update_action_buttons()
-        self.empty_state_label.setVisible(visible_count == 0)
         if query:
             self.status_label.setText(f"{visible_count} Belege gefunden.")
         elif visible_count == 0:
             self.status_label.setText("Keine Belege gefunden. Filter oder Suche prüfen.")
 
     def _row_matches_filter(self, table: QTableWidget, row: int, filter_value: str) -> bool:
+        flags = self.row_flags.get(row, {})
         if filter_value == "all":
             return True
         if filter_value == "missing":
-            return "fehlt" in self._item_text(table, row, 7).lower()
-        return self._item_text(table, row, 0) == filter_value
+            return bool(flags.get("missing"))
+        if filter_value == "return_open":
+            return bool(flags.get("return_open"))
+        return flags.get("type") == filter_value
 
     def _row_matches_query(self, table: QTableWidget, row: int, query: str) -> bool:
         if not query:
@@ -353,12 +484,7 @@ class DocumentArchivePanel(QWidget):
             session.close()
         asset_label = "PDF" if asset == "pdf" else "Excel"
         self.refresh_archive()
-        self.status_label.setText(f"{asset_label} neu erstellt und im Kundenordner abgelegt.")
-        QMessageBox.information(
-            self,
-            f"{asset_label} neu erstellt",
-            f"{asset_label} für {document_number} wurde neu erstellt und im Kundenordner abgelegt.",
-        )
+        report(self, f"{asset_label} für {document_number} neu erstellt und im Kundenordner abgelegt.")
 
     def open_selected_document_workflow(self, document: dict) -> None:
         order_id = document.get("order_id")
@@ -401,10 +527,34 @@ class DocumentArchivePanel(QWidget):
         return document
 
     def update_action_buttons(self) -> None:
-        self._set_action_buttons_enabled(
-            self.document_action_buttons,
-            self._has_visible_selection(self.document_table, self.document_ids_by_row),
-        )
+        has_selection = self._has_visible_selection(self.document_table, self.document_ids_by_row)
+        self._show_history(self.document_ids_by_row.get(self.document_table.currentRow()) if has_selection else None)
+        self._set_action_buttons_enabled(self.document_action_buttons, has_selection)
+        if self.is_delivery_note_list:
+            row = self.document_table.currentRow()
+            return_open = has_selection and bool(self.row_flags.get(row, {}).get("return_open"))
+            self.return_button.setEnabled(return_open)
+            self.return_button.setToolTip(
+                "" if return_open or not has_selection else "Für diesen Lieferschein gibt es schon eine Rechnung."
+            )
+
+    def _show_history(self, document_id: int | None) -> None:
+        if document_id is None or self.session_factory is None:
+            self.history_label.setVisible(False)
+            return
+        session = self.session_factory()
+        try:
+            events = [describe_event(event) for event in list_document_events(session, document_id)]
+        finally:
+            session.close()
+        self.history_label.setText("Verlauf: " + " · ".join(events) if events else "Verlauf: keine Einträge (Altbeleg).")
+        self.history_label.setVisible(True)
+
+    def request_return_for_selected(self) -> None:
+        document = self._selected_document(self.document_table, self.document_ids_by_row)
+        if document is None or document.get("order_id") is None:
+            return
+        self.return_requested.emit(document["order_id"])
 
     def _has_visible_selection(self, table: QTableWidget, row_map: dict[int, int]) -> bool:
         row = table.currentRow()
@@ -418,7 +568,7 @@ class DocumentArchivePanel(QWidget):
         if not open_in_file_manager(path):
             self._show_missing_file(f"{label} konnte nicht geöffnet werden.")
             return
-        self.status_label.setText(f"Geoeffnet: {label}")
+        self.status_label.setText(f"Geöffnet: {label}")
 
     def _show_missing_file(self, message: str) -> None:
         self.status_label.setText(message)

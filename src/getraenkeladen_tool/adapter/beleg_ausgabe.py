@@ -22,6 +22,9 @@ if TYPE_CHECKING:
 
 
 RECHNUNG = "Rechnung"
+GUTSCHRIFT = "Gutschrift"
+# Belegarten mit Rechnungslayout und (falls aktiv) eingebetteter E-Rechnung.
+RECHNUNGSARTIGE = {RECHNUNG, GUTSCHRIFT}
 
 
 class DateiBelegAusgabe:
@@ -38,11 +41,12 @@ class DateiBelegAusgabe:
         belegdatum: str,
         pfand_rueckgaben: list[dict],
         lieferpauschale_aktiv: bool,
+        lieferpauschale_cents: int,
         lieferhinweis: str | None,
         fusstext: str | None,
         vorlage: Path | None,
     ) -> None:
-        if belegart == RECHNUNG:
+        if belegart in RECHNUNGSARTIGE:
             build_invoice_workbook(
                 ziel,
                 kundenname,
@@ -51,8 +55,10 @@ class DateiBelegAusgabe:
                 document_date=belegdatum,
                 deposit_returns=pfand_rueckgaben,
                 delivery_fee_enabled=lieferpauschale_aktiv,
+                delivery_fee_cents=lieferpauschale_cents,
                 invoice_footer_text=fusstext,
                 source_workbook_path=vorlage,
+                document_title=belegart,
             )
             return
         build_delivery_note_workbook(
@@ -63,6 +69,7 @@ class DateiBelegAusgabe:
             document_date=belegdatum,
             deposit_returns=pfand_rueckgaben,
             delivery_fee_enabled=lieferpauschale_aktiv,
+            delivery_fee_cents=lieferpauschale_cents,
             delivery_comment=lieferhinweis,
             footer_text=fusstext,
             source_workbook_path=vorlage,
@@ -80,14 +87,16 @@ class DateiBelegAusgabe:
         pfand_rueckgaben: list[dict],
         kundenadresse: str | None,
         lieferpauschale_aktiv: bool,
+        lieferpauschale_cents: int,
         lieferhinweis: str | None,
         fusstext: str | None,
         company_profile: "CompanyProfile | None" = None,
         faelligkeitsdatum: str | None = None,
+        bezug: tuple[str, str | None] | None = None,
     ) -> None:
         # Eingebettete Schriften nur, wenn die E-Rechnung tatsaechlich folgt: PDF/A-3
         # verlangt sie, alle anderen Belege bleiben bei der Standardschrift.
-        e_rechnung_folgt = belegart == RECHNUNG and company_profile is not None
+        e_rechnung_folgt = belegart in RECHNUNGSARTIGE and company_profile is not None
         build_document_pdf(
             ziel,
             belegart,
@@ -98,6 +107,7 @@ class DateiBelegAusgabe:
             document_date=belegdatum,
             customer_address=kundenadresse,
             delivery_fee_enabled=lieferpauschale_aktiv,
+            delivery_fee_cents=lieferpauschale_cents,
             note_text=lieferhinweis,
             footer_text=fusstext,
             embed_fonts=e_rechnung_folgt,
@@ -113,5 +123,12 @@ class DateiBelegAusgabe:
                 positionen=positionen,
                 pfand_rueckgaben=pfand_rueckgaben,
                 lieferpauschale_aktiv=lieferpauschale_aktiv,
+                lieferpauschale_cents=lieferpauschale_cents,
                 company_profile=company_profile,
+                type_code=(
+                    e_invoice_service.CREDIT_NOTE_TYPE_CODE
+                    if belegart == GUTSCHRIFT
+                    else e_invoice_service.INVOICE_TYPE_CODE
+                ),
+                bezug=bezug,
             )

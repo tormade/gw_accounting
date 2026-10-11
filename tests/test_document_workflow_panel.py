@@ -22,7 +22,7 @@ def test_document_workflow_offers_visible_change_order_action_after_selection(mo
         order_number="BEST-17",
         customer=SimpleNamespace(name="Cafe Nord"),
         delivery_date="2026-07-09",
-        lines=[SimpleNamespace(product_name="Wasser", quantity=2, unit_price_cents=700, deposit_cents=330)],
+        lines=[SimpleNamespace(product_name="Wasser", quantity=2, unit_price_cents=700, deposit_cents=330, price_is_override=False, product=None)],
         deposit_returns=[SimpleNamespace(name="Pfand 3,10 EUR", quantity=1, deposit_cents=310)],
     )
     monkeypatch.setattr(
@@ -31,8 +31,12 @@ def test_document_workflow_offers_visible_change_order_action_after_selection(mo
     )
 
     monkeypatch.setattr(
-        "getraenkeladen_tool.ui.document_workflow_panel.order_uses_delivery_fee",
-        lambda _session, _order_id: False,
+        "getraenkeladen_tool.ui.document_workflow_panel.order_delivery_fee_cents",
+        lambda _session, _order_id: None,
+    )
+    monkeypatch.setattr(
+        "getraenkeladen_tool.ui.document_workflow_panel.linked_documents",
+        lambda _session, _order_id: [],
     )
 
     panel = DeliveryNotePanel(session_factory=None)
@@ -54,7 +58,7 @@ def test_document_workflow_offers_visible_change_order_action_after_selection(mo
     assert panel.order_summary.text() == "Noch keine Bestellung ausgewählt."
     assert panel.lines_table.rowCount() == 0
     assert panel.returns_table.rowCount() == 0
-    assert panel.total_label.text() == "Gesamtsumme: 0,00 EUR"
+    assert panel.total_label.text() == "Gesamtsumme: 0,00 €"
 
 
 def test_document_workflow_uses_shared_background_task_for_generation():
@@ -144,3 +148,14 @@ def test_document_background_operation_fails_when_expected_assets_are_missing(mo
         )
 
     assert session.closed is True
+
+
+def test_document_panels_offer_only_the_complete_creation():
+    _app()
+    from getraenkeladen_tool.ui.document_workflow_panel import DeliveryNotePanel, InvoicePanel
+
+    for panel_class in (DeliveryNotePanel, InvoicePanel):
+        panel = panel_class(session_factory=None)
+        assert panel.create_both_button.isHidden() is False
+        assert panel.create_excel_button.isHidden() is True
+        assert panel.create_pdf_button.isHidden() is True

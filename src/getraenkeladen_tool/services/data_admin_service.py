@@ -14,6 +14,7 @@ from ..models import (
     Customer,
     CustomerAssortmentItem,
     Document,
+    DocumentEvent,
     DocumentLine,
     MasterDataChange,
     OnboardingIssue,
@@ -21,6 +22,7 @@ from ..models import (
     Order,
     OrderDepositReturn,
     OrderLine,
+    Payment,
     Product,
     ProductAlias,
 )
@@ -113,22 +115,45 @@ def list_documents_overview(session: Session) -> list[DocumentOverview]:
     return overviews
 
 
+def active_invoice_ids(session: Session, *, order_id: int | None = None, document_id: int | None = None) -> list[int]:
+    """Nicht stornierte Rechnungen einer Bestellung bzw. der Beleg selbst, falls Rechnung."""
+    query = session.query(Document.id).filter(Document.document_type == "Rechnung")
+    if order_id is not None:
+        query = query.filter(Document.order_id == order_id)
+    if document_id is not None:
+        query = query.filter(Document.id == document_id)
+    cancelled = {
+        reference_id
+        for (reference_id,) in session.query(Document.reference_document_id)
+        .filter(Document.document_type == "Gutschrift")
+        .filter(Document.reference_document_id.is_not(None))
+    }
+    return [invoice_id for (invoice_id,) in query if invoice_id not in cancelled]
+
+
 def delete_document(session: Session, document_id: int) -> bool:
     """Loescht einen Beleg samt Belegzeilen und offenen Posten. Idempotent."""
     exists = session.query(Document).filter(Document.id == document_id).count() > 0
     if not exists:
         return False
-    session.query(OpenItem).filter(OpenItem.document_id == document_id).delete(
-        synchronize_session=False
-    )
-    session.query(DocumentLine).filter(DocumentLine.document_id == document_id).delete(
-        synchronize_session=False
-    )
+    _delete_document_dependents(session, [document_id])
     session.query(Document).filter(Document.id == document_id).delete(
         synchronize_session=False
     )
     session.commit()
     return True
+
+
+def _delete_document_dependents(session: Session, document_ids: list[int]) -> None:
+    """Zahlungen, offene Posten, Belegzeilen und Verlauf der Belege mitloeschen."""
+    open_item_ids = [
+        row[0] for row in session.query(OpenItem.id).filter(OpenItem.document_id.in_(document_ids)).all()
+    ]
+    if open_item_ids:
+        session.query(Payment).filter(Payment.open_item_id.in_(open_item_ids)).delete(synchronize_session=False)
+    session.query(OpenItem).filter(OpenItem.document_id.in_(document_ids)).delete(synchronize_session=False)
+    session.query(DocumentLine).filter(DocumentLine.document_id.in_(document_ids)).delete(synchronize_session=False)
+    session.query(DocumentEvent).filter(DocumentEvent.document_id.in_(document_ids)).delete(synchronize_session=False)
 
 
 def delete_order(session: Session, order_id: int) -> bool:
@@ -141,12 +166,7 @@ def delete_order(session: Session, order_id: int) -> bool:
         for row in session.query(Document.id).filter(Document.order_id == order_id).all()
     ]
     if document_ids:
-        session.query(OpenItem).filter(
-            OpenItem.document_id.in_(document_ids)
-        ).delete(synchronize_session=False)
-        session.query(DocumentLine).filter(
-            DocumentLine.document_id.in_(document_ids)
-        ).delete(synchronize_session=False)
+        _delete_document_dependents(session, document_ids)
         session.query(Document).filter(Document.id.in_(document_ids)).delete(
             synchronize_session=False
         )
@@ -167,6 +187,8 @@ def _delete_transactional_tables(session: Session) -> ResetSummary:
         documents=session.query(Document).count(),
         open_items=session.query(OpenItem).count(),
     )
+    session.query(Payment).delete(synchronize_session=False)
+    session.query(DocumentEvent).delete(synchronize_session=False)
     session.query(OpenItem).delete(synchronize_session=False)
     session.query(DocumentLine).delete(synchronize_session=False)
     session.query(Document).delete(synchronize_session=False)

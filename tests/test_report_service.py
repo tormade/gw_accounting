@@ -316,8 +316,8 @@ def test_export_open_items_csv_writes_payment_overview(session, tmp_path: Path):
 
     assert output_path.exists()
     assert output_path.read_text(encoding="utf-8").splitlines() == [
-        "Kunde;Rechnungsnr.;Rechnungsdatum;Faelligkeit;Zahlart;Betrag EUR;Status",
-        "Cafe Nord;RG-1005;;;SEPA;32,58;offen",
+        "Kunde;Rechnungsnr.;Rechnungsdatum;Faelligkeit;Zahlart;Betrag EUR;Bezahlt EUR;Rest EUR;Status",
+        "Cafe Nord;RG-1005;;;SEPA;32,58;0,00;32,58;offen",
     ]
 
 
@@ -344,8 +344,8 @@ def test_export_open_items_csv_includes_due_date_for_bank_transfer(session, tmp_
     output_path = export_open_items_csv(session, tmp_path / "offene_posten.csv")
 
     assert output_path.read_text(encoding="utf-8").splitlines() == [
-        "Kunde;Rechnungsnr.;Rechnungsdatum;Faelligkeit;Zahlart;Betrag EUR;Status",
-        "Ueberweisung Kunde;RG-UE-1;2026-06-24;2026-07-01;Ueberweisung;10,00;offen",
+        "Kunde;Rechnungsnr.;Rechnungsdatum;Faelligkeit;Zahlart;Betrag EUR;Bezahlt EUR;Rest EUR;Status",
+        "Ueberweisung Kunde;RG-UE-1;2026-06-24;2026-07-01;Ueberweisung;10,00;0,00;10,00;offen",
     ]
 
 
@@ -476,3 +476,63 @@ def test_secondary_lists_start_collapsed_on_the_invoice_page():
 
     panel.secondary_lists_toggle.setChecked(True)
     assert panel.secondary_lists_tabs.isVisibleTo(panel) is True
+
+
+def test_payments_drive_status_and_remaining_amount(session, tmp_path):
+    import pytest
+
+    from getraenkeladen_tool.models import Customer, Document, OpenItem
+    from getraenkeladen_tool.services.report_service import (
+        delete_payment,
+        list_payments,
+        mark_open_item_paid,
+        record_payment,
+    )
+    from getraenkeladen_tool.services.workload_service import get_workload_summary
+
+    customer = Customer(name="Cafe Zahl", folder_path=str(tmp_path), is_active=True)
+    session.add(customer)
+    session.flush()
+    document = Document(customer_id=customer.id, document_type="Rechnung", document_number="RE-Z1",
+                        excel_path="a", pdf_path="b")
+    session.add(document)
+    session.flush()
+    item = OpenItem(document_id=document.id, customer_name="Cafe Zahl", document_number="RE-Z1",
+                    amount_cents=10000, payment_method="Ueberweisung", status="offen", due_date="2026-01-01")
+    session.add(item)
+    session.commit()
+
+    record_payment(session, item.id, 3000, "2026-07-01", "Bar")
+    assert item.status == "teilbezahlt"
+    assert get_workload_summary(session).open_invoice_amount_cents == 7000
+    work = list_invoice_worklist(session, "alle", "2026-07-02")[0]
+    assert (work.paid_cents, work.remaining_cents) == (3000, 7000)
+    assert work.status_bucket == "ueberfaellig"  # teilbezahlt, aber ueberfaellig
+
+    mark_open_item_paid(session, item.id)
+    assert item.status == "bezahlt"
+    assert [p.amount_cents for p in list_payments(session, item.id)] == [3000, 7000]
+    assert list_invoice_worklist(session, "alle", "2026-07-02") == []
+    assert [w.document_number for w in list_invoice_worklist(session, "bezahlt", "2026-07-02")] == ["RE-Z1"]
+
+    delete_payment(session, list_payments(session, item.id)[-1].id)
+    assert item.status == "teilbezahlt"
+
+    with pytest.raises(ValueError):
+        record_payment(session, item.id, 0)
+
+
+def test_overdue_filter_value_matches_service_bucket():
+    """Vorher filterte die Oberflaeche nach "überfällig", der Dienst liefert "ueberfaellig"."""
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    QApplication.instance() or QApplication([])
+    from getraenkeladen_tool.ui.report_panel import ReportPanel
+
+    panel = ReportPanel(session_factory=None)
+    values = [panel.invoice_status_filter.itemData(i) for i in range(panel.invoice_status_filter.count())]
+    assert "ueberfaellig" in values
+    assert "überfällig" not in values

@@ -3,8 +3,10 @@ from datetime import date
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QGridLayout,
     QAbstractItemView,
     QHeaderView,
     QLabel,
@@ -17,6 +19,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .components.format import LEER, euro
+from ..kern.regeln import status as status_regeln
 from ..services.customer_assortment_service import CustomerAssortmentRow, list_customer_assortment_with_order_fallback
 from ..services.automation_service import (
     CustomerFolderExcelPreview,
@@ -31,13 +35,27 @@ from .background_task import BackgroundTask
 from .customer_search_items import customer_search_items
 from .date_input import to_display_date
 from .file_open import open_in_file_manager
-from .layouts import bind_table_height, ContentSurface, InspectorPanel, PageHeader, ResponsiveSplitter, WorkspaceCard, set_button_role
+from .components.banner import ObjectBanner
+from .components.busy import BusyIndicator
+from .components.data_table import DataTable
+from .components.object_card import CardSection
+from .layouts import bind_table_height, ContentSurface, PageHeader, set_button_role
 from .searchable_select import SearchableSelect
 
 
 FOLDER_FILE_COLUMNS = ("Datei", "Art", "Aktion")
 ORDER_COLUMNS = ("Bestellung", "Lieferdatum", "Status")
 ASSORTMENT_COLUMNS = ("Artikel", "Letzte Menge", "Neuer Preis", "Pfand", "Hinweis")
+CUSTOMER_FOLDER_HELP_TEXT = (
+    "Oben suchen oder aus der Liste wählen - auch nach Adresse, Telefon oder Ansprechpartner.\n\n"
+    "Übersicht: letzte Mengen als Vorlage für die nächste Bestellung, plus Kundenlage, "
+    "Ablage und offene Rechnungen rechts.\n\n"
+    "Frühere Bestellungen: bisherige Bestellungen dieses Kunden öffnen oder daraus Lieferschein/"
+    "Rechnung erstellen.\n\n"
+    "Dateien: Excel-/PDF-Dateien im Kundenordner ansehen.\n\n"
+    "Fehlt der Kundenordner, lässt sich trotzdem eine leere Bestellung starten - nur die "
+    "letzten Mengen als Vorlage fehlen dann."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +147,7 @@ class CustomerFolderPanel(QWidget):
     order_open_requested = Signal(int)
     delivery_note_requested = Signal(int)
     invoice_requested = Signal(int)
+    edit_customer_requested = Signal(int)
 
     def __init__(self, session_factory=None) -> None:
         super().__init__()
@@ -150,17 +169,20 @@ class CustomerFolderPanel(QWidget):
         surface = ContentSurface()
         root_layout.addWidget(surface)
         layout = surface.layout
+        self.help_button = QPushButton("?")
+        self.help_button.setObjectName("helpButton")
+        set_button_role(self.help_button, "quiet")
+        self.help_button.clicked.connect(self.show_help)
         layout.addWidget(
-            PageHeader(
-                "Kunden",
-                "Kunde finden, Kontext prüfen und direkt die nächste Bestellung starten.",
-            )
+            PageHeader("Kunden", "", self.help_button)
         )
 
         self.customer_select = SearchableSelect("Kunde suchen, z. B. Cafe oder Metzgerei",
             show_subtitle=True, group_alphabetically=True, list_height=340)
         self.open_folder_button = QPushButton("Kundenordner")
         self.open_file_button = QPushButton("Datei öffnen")
+        self.edit_customer_button = QPushButton("Kundendaten bearbeiten")
+        set_button_role(self.edit_customer_button, "quiet")
         self.new_order_button = QPushButton("Bestellung neu")
         self.new_order_button.setObjectName("primaryAction")
         self.seed_file_hint = QLabel("Letzte Mengen erscheinen nach der Kundenauswahl.")
@@ -178,13 +200,14 @@ class CustomerFolderPanel(QWidget):
         self.status_label = QLabel("Noch kein Kunde ausgewählt.")
         self.status_label.setObjectName("muted")
 
-        self.customer_address_label = QLabel("Adresse: -")
-        self.customer_contact_label = QLabel("Kontakt: -")
-        self.customer_payment_label = QLabel("Zahlart: -")
-        self.customer_delivery_notes_label = QLabel("Lieferhinweise: -")
-        self.customer_folder_label = QLabel("Ablage: -")
-        self.customer_documents_label = QLabel("Belege: -")
-        self.customer_invoice_warning_label = QLabel("Offene Rechnungen: -")
+        # Feldraster wie auf den anderen Karten: Beschriftung links, nur der Wert rechts.
+        self.customer_address_label = QLabel(LEER)
+        self.customer_contact_label = QLabel(LEER)
+        self.customer_payment_label = QLabel(LEER)
+        self.customer_delivery_notes_label = QLabel(LEER)
+        self.customer_folder_label = QLabel(LEER)
+        self.customer_documents_label = QLabel(LEER)
+        self.customer_invoice_warning_label = QLabel(LEER)
         self.customer_next_step_label = QLabel("Nächster Schritt: Kunde suchen.")
         self.customer_next_step_label.setObjectName("nextStepValue")
         self.customer_next_step_label.setMinimumHeight(72)
@@ -197,72 +220,100 @@ class CustomerFolderPanel(QWidget):
             self.customer_documents_label,
             self.customer_invoice_warning_label,
         ):
-            label.setObjectName("inspectorValue")
+            label.setObjectName("fieldValue")
             label.setWordWrap(True)
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.customer_next_step_label.setWordWrap(True)
 
-        splitter = ResponsiveSplitter()
-        layout.addWidget(splitter, 1)
+        # Suche oben (die "Liste"), darunter die Kundenkarte nach Dolibarr-Muster:
+        # Kopfbanner, Felder, Aktionsleiste, Reiter.
+        search_row = QHBoxLayout()
+        search_row.setSpacing(10)
+        search_row.addWidget(self.customer_select, 1)
+        self.busy_indicator = BusyIndicator(20)
+        search_row.addWidget(self.busy_indicator, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(search_row)
+        self.banner = ObjectBanner("kunde", "")
+        self.banner.show_navigation(False)
+        self.banner.set_heading("Kunde auswählen", "Name eingeben und in der Trefferliste anklicken.")
+        self.banner.status_pill.setVisible(False)
+        # Bisheriger Name bleibt fuer bestehende Aufrufe (set_heading, title_label).
+        self.inspector = self.banner
+        layout.addWidget(self.banner)
 
-        workspace_card = WorkspaceCard("Kunden finden", tone="route")
-        workspace_card.layout.addWidget(self.customer_select)
         self.orders_table = self._table(ORDER_COLUMNS, 180)
         self.assortment_table = self._table(ASSORTMENT_COLUMNS, 260)
         self.files_table = self._table(FOLDER_FILE_COLUMNS, 180)
+        self.orders_table.set_status_column(2)
+        self.orders_table.bind_row_map(self.order_ids_by_row)
+        self.files_table.bind_row_map(self.files_by_row)
+
+        fields_section = CardSection()
+        fields_grid = QGridLayout()
+        fields_grid.setHorizontalSpacing(18)
+        fields_grid.setVerticalSpacing(7)
+        self.customer_field_titles = []
+        for index, (title, label) in enumerate(
+            (
+                ("Adresse", self.customer_address_label),
+                ("Kontakt", self.customer_contact_label),
+                ("Zahlart", self.customer_payment_label),
+                ("Lieferhinweise", self.customer_delivery_notes_label),
+                ("Ablage", self.customer_folder_label),
+                ("Belege", self.customer_documents_label),
+                ("Offene Rechnungen", self.customer_invoice_warning_label),
+            )
+        ):
+            title_label = QLabel(title)
+            title_label.setObjectName("fieldLabel")
+            self.customer_field_titles.append(title_label)
+            row, column = index % 4, (index // 4) * 2
+            fields_grid.addWidget(title_label, row, column, Qt.AlignmentFlag.AlignTop)
+            fields_grid.addWidget(label, row, column + 1, Qt.AlignmentFlag.AlignTop)
+        fields_grid.setColumnStretch(1, 1)
+        fields_grid.setColumnStretch(3, 1)
+        fields_grid.setColumnMinimumWidth(2, 120)
+        fields_section.layout.addLayout(fields_grid)
+        action_row = QHBoxLayout()
+        action_row.setSpacing(8)
+        action_row.addStretch()
+        for button in (
+            self.open_order_button,
+            self.delivery_note_button,
+            self.invoice_button,
+            self.open_file_button,
+            self.open_folder_button,
+            self.edit_customer_button,
+            self.new_order_button,
+        ):
+            action_row.addWidget(button)
+        fields_section.layout.addLayout(action_row)
+        layout.addWidget(fields_section)
+
         self.customer_context_tabs = QTabWidget()
         self.customer_context_tabs.setUsesScrollButtons(False)
-
         overview_tab = QWidget()
         overview_layout = QVBoxLayout(overview_tab)
-        orders_title = QLabel("Frühere Bestellungen")
-        orders_title.setObjectName("sectionTitle")
-        assortment_title = QLabel("Letzte Mengen")
-        assortment_title.setObjectName("sectionTitle")
-        overview_layout.addWidget(assortment_title)
+        overview_layout.setContentsMargins(0, 8, 0, 0)
         overview_layout.addWidget(self.assortment_table)
         overview_layout.addWidget(self.seed_file_hint)
         overview_layout.addStretch()
-        self.customer_context_tabs.addTab(overview_tab, "Übersicht")
-
+        self.customer_context_tabs.addTab(overview_tab, "Letzte Mengen")
         orders_tab = QWidget()
         orders_layout = QVBoxLayout(orders_tab)
-        orders_layout.addWidget(orders_title)
+        orders_layout.setContentsMargins(0, 8, 0, 0)
         orders_layout.addWidget(self.orders_table)
         orders_layout.addStretch()
-        self.customer_context_tabs.addTab(orders_tab, "Frühere Bestellungen")
-
+        self.customer_context_tabs.addTab(orders_tab, "Bestellungen")
         files_tab = QWidget()
         files_layout = QVBoxLayout(files_tab)
-        files_title = QLabel("Letzte Dateien")
-        files_title.setObjectName("sectionTitle")
-        files_layout.addWidget(files_title)
+        files_layout.setContentsMargins(0, 8, 0, 0)
         files_layout.addWidget(self.files_table)
         files_layout.addStretch()
         self.customer_context_tabs.addTab(files_tab, "Dateien")
-        workspace_card.layout.addWidget(self.customer_context_tabs, 1)
-        splitter.addWidget(workspace_card)
-
-        self.inspector = InspectorPanel("Kunde auswählen", "Nach der Auswahl stehen hier Kontext und nächste Aktion.")
-        self.inspector.add_section_label("Kundenlage")
-        self.inspector.body.addWidget(self.customer_address_label)
-        self.inspector.body.addWidget(self.customer_contact_label)
-        self.inspector.body.addWidget(self.customer_payment_label)
-        self.inspector.body.addWidget(self.customer_delivery_notes_label)
-        self.inspector.add_section_label("Ablage und Belege")
-        self.inspector.body.addWidget(self.customer_folder_label)
-        self.inspector.body.addWidget(self.customer_documents_label)
-        self.inspector.add_section_label("Rechnungswarnung")
-        self.inspector.body.addWidget(self.customer_invoice_warning_label)
-        self.inspector.add_section_label("Nächster Schritt")
-        self.inspector.body.addWidget(self.new_order_button)
-        self.inspector.body.addWidget(self.open_order_button)
-        self.inspector.body.addWidget(self.open_folder_button)
-        self.inspector.body.addWidget(self.open_file_button)
-        self.inspector.body.addWidget(self.delivery_note_button)
-        self.inspector.body.addWidget(self.invoice_button)
-        splitter.addWidget(self.inspector)
-        splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 1)
+        tabs_section = CardSection()
+        tabs_section.layout.addWidget(self.customer_context_tabs)
+        layout.addWidget(tabs_section, 1)
 
         layout.addWidget(self.status_label)
 
@@ -271,6 +322,10 @@ class CustomerFolderPanel(QWidget):
         self.orders_table.itemSelectionChanged.connect(self.update_action_state)
         self.open_folder_button.clicked.connect(self.open_customer_folder)
         self.open_file_button.clicked.connect(self.open_selected_file)
+        self.edit_customer_button.clicked.connect(
+            lambda _checked=False: self.current_customer_id is not None
+            and self.edit_customer_requested.emit(self.current_customer_id)
+        )
         self.new_order_button.clicked.connect(self.request_new_order_for_customer)
         self.open_order_button.clicked.connect(self.request_open_selected_order)
         self.orders_table.itemDoubleClicked.connect(lambda _item: self.request_open_selected_order())
@@ -281,7 +336,7 @@ class CustomerFolderPanel(QWidget):
         self.update_action_state()
 
     def _table(self, columns: tuple[str, ...], minimum_height: int) -> QTableWidget:
-        table = QTableWidget(0, len(columns))
+        table = DataTable(0, len(columns))
         table.setHorizontalHeaderLabels(columns)
         # Waechst mit dem Inhalt statt eine feste Flaeche zu strecken.
         bind_table_height(table, min_rows=3, max_rows=12)
@@ -290,6 +345,9 @@ class CustomerFolderPanel(QWidget):
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         return table
+
+    def show_help(self) -> None:
+        QMessageBox.information(self, "Hilfe: Kunden", CUSTOMER_FOLDER_HELP_TEXT)
 
     def refresh_customers(self) -> None:
         if self.session_factory is None:
@@ -363,9 +421,15 @@ class CustomerFolderPanel(QWidget):
 
     def _set_customer_loading(self, is_loading: bool) -> None:
         self._is_customer_loading = is_loading
+        if is_loading:
+            self.busy_indicator.start()
+        else:
+            self.busy_indicator.stop()
         self.customer_select.setEnabled(not is_loading)
         if is_loading:
             self.status_label.setText("Kundenordner wird geladen...")
+            # Der Kunde ist schon gewaehlt - "Kunde auswaehlen" waere hier irrefuehrend.
+            self.inspector.set_heading("Wird geladen …", "Kundendaten und Kundenordner werden gelesen.")
         self.update_action_state()
 
     def clear_customer_context(self, message: str) -> None:
@@ -378,14 +442,19 @@ class CustomerFolderPanel(QWidget):
         self.files_table.setRowCount(0)
         self.orders_table.setRowCount(0)
         self.assortment_table.setRowCount(0)
-        self.inspector.set_heading("Kunde auswählen", "Nach der Auswahl stehen hier Kontext und nächste Aktion.")
-        self.customer_address_label.setText("Adresse: -")
-        self.customer_contact_label.setText("Kontakt: -")
-        self.customer_payment_label.setText("Zahlart: -")
-        self.customer_delivery_notes_label.setText("Lieferhinweise: -")
-        self.customer_folder_label.setText("Ablage: -")
-        self.customer_documents_label.setText("Belege: -")
-        self.customer_invoice_warning_label.setText("Offene Rechnungen: -")
+        self.inspector.set_heading("Kunde auswählen", "Name eingeben und in der Trefferliste anklicken.")
+        self.banner.status_pill.setVisible(False)
+        for label in (
+            self.customer_address_label,
+            self.customer_contact_label,
+            self.customer_payment_label,
+            self.customer_delivery_notes_label,
+            self.customer_folder_label,
+            self.customer_documents_label,
+            self.customer_invoice_warning_label,
+        ):
+            label.setText(LEER)
+            self._set_label_state(label, "")
         self.customer_next_step_label.setText("Nächster Schritt: Kunde suchen.")
         self.seed_file_hint.setText("Letzte Mengen erscheinen nach der Kundenauswahl.")
         self.status_label.setText(message)
@@ -420,7 +489,7 @@ class CustomerFolderPanel(QWidget):
             self._set_row(
                 self.orders_table,
                 row,
-                (order.order_number, to_display_date(order.delivery_date), order.status),
+                (order.order_number, to_display_date(order.delivery_date), status_regeln.anzeige(order.status)),
             )
 
         self.assortment_table.setRowCount(len(assortment_rows))
@@ -445,21 +514,24 @@ class CustomerFolderPanel(QWidget):
             self._text(getattr(customer, "phone", "")),
             self._text(getattr(customer, "contact_email", "")),
         ]
-        contact_text = " · ".join(part for part in contact_parts if part) or "-"
-        self.inspector.set_heading(customer.name, "Kundenkontext für Bestellung, Beleg und Zahlung.")
-        self.customer_address_label.setText(f"Adresse: {self._text(getattr(customer, 'address', '')) or '-'}")
-        self.customer_contact_label.setText(f"Kontakt: {contact_text}")
-        self.customer_payment_label.setText(f"Zahlart: {self._text(getattr(customer, 'payment_method', '')) or '-'}")
-        self.customer_delivery_notes_label.setText(
-            f"Lieferhinweise: {self._text(getattr(customer, 'delivery_notes', '')) or '-'}"
-        )
-        self.customer_folder_label.setText(f"Ablage: Kundenordner {folder_status}")
+        contact_text = " · ".join(part for part in contact_parts if part) or LEER
+        heading_parts = [
+            self._text(getattr(customer, "address", "")).replace("\n", ", "),
+            self._text(getattr(customer, "phone", "")),
+        ]
+        self.inspector.set_heading(customer.name, " · ".join(part for part in heading_parts if part))
+        self.customer_address_label.setText(self._text(getattr(customer, "address", "")) or LEER)
+        self.customer_contact_label.setText(contact_text)
+        self._show_payment_method(self._text(getattr(customer, "payment_method", "")))
+        self.customer_delivery_notes_label.setText(self._text(getattr(customer, "delivery_notes", "")) or LEER)
+        self.customer_folder_label.setText(f"Kundenordner {folder_status}")
         document_count = getattr(snapshot, "documents_count", len(getattr(snapshot, "documents", [])))
         self.customer_documents_label.setText(
-            f"Belege: {document_count} Dokumente, {len(snapshot.orders)} Bestellungen"
+            f"{document_count} Dokumente, {len(snapshot.orders)} Bestellungen"
         )
         if invoice_warning is not None:
             self.customer_invoice_warning_label.setText(self._invoice_warning_text(invoice_warning))
+            self._set_label_state(self.customer_invoice_warning_label, "warning" if invoice_warning.overdue_count else "")
         if quickstart is not None and quickstart.suggestions:
             next_step = quickstart.suggestions[0]
         elif assortment_rows:
@@ -556,6 +628,7 @@ class CustomerFolderPanel(QWidget):
         # Eine Spalte toter Schaltflaechen sagt nur, was gerade nicht geht.
         self._set_action_available(self.open_folder_button, can_act and has_folder)
         self._set_action_available(self.open_file_button, can_act and has_file)
+        self._set_action_available(self.edit_customer_button, can_act and has_customer)
         self._set_action_available(self.new_order_button, can_act and has_customer)
         self._set_action_available(self.open_order_button, can_act and has_order)
         if self.has_seed_quantities:
@@ -593,17 +666,37 @@ class CustomerFolderPanel(QWidget):
             table.setItem(row, column, item)
 
     def _money(self, cents: int | None) -> str:
-        return f"{(cents or 0) / 100:.2f} EUR".replace(".", ",")
+        return euro(cents or 0)
 
     def _invoice_warning_text(self, warning: CustomerInvoiceWarning) -> str:
         if warning.open_count == 0:
-            return "Offene Rechnungen: keine"
+            return "keine"
         parts = [f"{warning.open_count} offen"]
         if warning.overdue_count:
             parts.append(f"{warning.overdue_count} überfällig")
         if warning.due_count:
             parts.append(f"{warning.due_count} heute fällig")
-        return f"Offene Rechnungen: {', '.join(parts)} · {self._money(warning.amount_cents)}"
+        return f"{', '.join(parts)} · {self._money(warning.amount_cents)}"
+
+    def _show_payment_method(self, payment_method: str) -> None:
+        # Ohne Zahlart bekommt die Rechnung weder Lastschrift- noch Ueberweisungstext
+        # und keine Faelligkeit - deshalb deutlich statt eines unauffaelligen "-".
+        if payment_method:
+            self.customer_payment_label.setText(payment_method)
+            self._set_label_state(self.customer_payment_label, "")
+            self.banner.status_pill.setVisible(False)
+        else:
+            self.customer_payment_label.setText("fehlt – bitte in den Kundendaten eintragen")
+            self._set_label_state(self.customer_payment_label, "warning")
+            self.banner.status_pill.set_status("Zahlart fehlt", "warnung")
+            self.banner.status_pill.setVisible(True)
+
+    @staticmethod
+    def _set_label_state(label: QLabel, state: str) -> None:
+        # Ton wie im Feldraster der Karten ("warning" = rot und fett).
+        label.setProperty("tone", state)
+        label.style().unpolish(label)
+        label.style().polish(label)
 
     def _text(self, value: object) -> str:
         return str(value or "").strip()

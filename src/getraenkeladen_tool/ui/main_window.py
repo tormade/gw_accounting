@@ -1,12 +1,15 @@
+from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QRect, Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import QRect, Qt, QTimer
+from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QStackedWidget,
@@ -23,8 +26,17 @@ from .document_archive_panel import DocumentArchivePanel
 from .document_workflow_panel import DeliveryNotePanel, InvoicePanel, ReturnInvoicePanel
 from .layouts import AdaptiveStack, AppSidebar, set_button_role
 from .management_home_panel import ManagementHomePanel
+from ..models import Document
+from .cards.document_cards import DeliveryNoteCard, InvoiceCard
+from .cards.order_card import OrderCard
+from .components.banner import ObjectBanner
+from .components.icons import app_icon
+from .components.message_bar import MessageBar, notify
+from .order_list_panel import OrderListPanel
 from .order_panel import OrderPanel
 from .product_panel import ProductPanel
+from .program_settings_panel import ProgramSettingsPanel
+from ..services.settings_service import WINDOW_SIZE_OPTIONS, get_window_size_option
 from .report_panel import ReportPanel
 from .settings_panel import SettingsPanel
 from .work_start_panel import WorkStartPanel
@@ -32,13 +44,34 @@ from .work_start_panel import WorkStartPanel
 
 # Navigation nach Objekten: Der Anwender waehlt zuerst, womit er arbeitet, und
 # nicht, in welchem Arbeitsmodus er ist.
+APP_TITLE = "Getränke Winklmeier"
 MAIN_TABS = (
     "Übersicht",
     "Kunden",
-    "Aufträge",
+    "Bestellungen",
     "Lieferscheine",
     "Rechnungen",
     "Verwaltung",
+)
+# Immer ueber den "Hilfe"-Button in der Seitenleiste erreichbar, nicht nur auf
+# einzelnen Seiten (Bedienbarkeits-Audit 2026-09-02, Punkt A.2/B.3). Die
+# ausfuehrlichere Fassung steht in docs/bedienhilfe.md.
+GENERAL_HELP_TEXT = (
+    "Sechs Bereiche in der Seitenleiste:\n"
+    "Übersicht – Kunde suchen, Bestellung starten, offene Rückläufe.\n"
+    "Kunden – Kundenakte: Adresse, Kontakt, letzte Mengen, frühere Bestellungen, Kundenordner.\n"
+    "Bestellungen – Liste aller Bestellungen mit Zustand (Offen, Lieferschein raus, Berechnet).\n"
+    "Lieferscheine – erstellte Lieferscheine finden, Rückläufe in Rechnungen umwandeln.\n"
+    "Rechnungen – offene Posten, Zahlungen erfassen, Rechnungen stornieren.\n"
+    "Verwaltung – seltener genutzte Pflegeaufgaben (Stammdaten, Excel-Import, Belegarchiv, "
+    "Firmendaten & E-Rechnung, Datenbank & Zurücksetzen).\n\n"
+    "Normaler Ablauf: Kunde suchen → Bestellung starten → speichern → Lieferschein → "
+    "Rücklauf abrechnen (Rechnung) → Zahlung erfassen.\n\n"
+    "Eine berechnete Bestellung ist schreibgeschützt. Fehler auf einer Rechnung werden "
+    "über \"Rechnung stornieren\" (Gutschrift) korrigiert.\n\n"
+    "Kunden und Artikel werden nie hart gelöscht, sondern archiviert – über \"Wiederherstellen\" "
+    "jederzeit zurückholbar. Nur unter Verwaltung → Datenbank lässt sich wirklich unwiderruflich "
+    "löschen, extra abgesichert mit doppelter Bestätigung."
 )
 # Wunschgroesse beim Start. Sie ist bewusst so hoch, dass die laengsten Seiten
 # (Bestellaufnahme, Stammdaten) auf grossen Bildschirmen ohne Scrollen passen,
@@ -50,7 +83,7 @@ LOGO_PATH = BRAND_DIR / "logo_winklmeier.png"
 CLAIM_PATH = BRAND_DIR / "wir-bringens-einfach-schwarz.png"
 
 
-def initial_window_geometry(available: QRect) -> QRect:
+def initial_window_geometry(available: QRect, size_option: str = "automatisch") -> QRect:
     """Startgroesse und -position aus der nutzbaren Bildschirmflaeche.
 
     Eine fest verdrahtete Groesse laesst auf grossen Bildschirmen viel Platz
@@ -58,8 +91,10 @@ def initial_window_geometry(available: QRect) -> QRect:
     Flaeche, wie der Bildschirm hergibt, hoechstens aber die Wunschgroesse. Es
     wird zentriert, damit es nicht am Rand klebt.
     """
-    width = min(MAIN_WINDOW_PREFERRED_SIZE[0], available.width())
-    height = min(MAIN_WINDOW_PREFERRED_SIZE[1], available.height())
+    sizes = {key: size for key, _label, size in WINDOW_SIZE_OPTIONS}
+    preferred = sizes.get(size_option) or MAIN_WINDOW_PREFERRED_SIZE
+    width = min(preferred[0], available.width())
+    height = min(preferred[1], available.height())
     left = available.x() + (available.width() - width) // 2
     top = available.y() + (available.height() - height) // 2
     return QRect(left, top, width, height)
@@ -90,10 +125,13 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.session_factory = session_factory
         self.config = config
-        self.setWindowTitle("Getränke Winklmeier")
+        self.setWindowTitle(APP_TITLE)
         available = _available_screen_geometry()
         self.setMinimumSize(*window_minimum_size(available))
-        self.setGeometry(initial_window_geometry(available))
+        self.window_size_option = self._stored_window_size_option()
+        # "Ganzer Bildschirm" wird beim Anzeigen maximiert (siehe app.main).
+        self.start_maximized = self.window_size_option == "maximiert"
+        self.setGeometry(initial_window_geometry(available, self.window_size_option))
         self.document_dialogs: list[QDialog] = []
 
         root = QWidget()
@@ -104,12 +142,18 @@ class MainWindow(QMainWindow):
         self.work_start_panel = WorkStartPanel(session_factory=session_factory)
         self.customer_folder_panel = CustomerFolderPanel(session_factory=session_factory)
         self.order_panel = OrderPanel(session_factory=session_factory)
+        self.order_list_panel = OrderListPanel(session_factory=session_factory)
+        self.order_card = OrderCard(session_factory=session_factory)
         self.delivery_note_panel = DeliveryNotePanel(session_factory=session_factory)
-        self.invoice_panel = InvoicePanel(session_factory=session_factory)
-        self.return_invoice_panel = ReturnInvoicePanel(session_factory=session_factory)
+        self.invoice_panel = InvoicePanel(session_factory=session_factory, datev_upload_dir=self.datev_upload_dir())
+        self.return_invoice_panel = ReturnInvoicePanel(
+            session_factory=session_factory, datev_upload_dir=self.datev_upload_dir()
+        )
         self.customer_panel = CustomerPanel(session_factory=session_factory)
         self.product_panel = ProductPanel(session_factory=session_factory)
-        self.open_items_panel = ReportPanel(session_factory=session_factory)
+        self.open_items_panel = ReportPanel(session_factory=session_factory, datev_upload_dir=self.datev_upload_dir())
+        self.invoice_card = InvoiceCard(session_factory=session_factory, datev_upload_dir=self.datev_upload_dir())
+        self.delivery_note_card = DeliveryNoteCard(session_factory=session_factory)
         self.document_archive_panel = DocumentArchivePanel(session_factory=session_factory)
         # Eigene Instanz: Der Lieferschein-Bereich zeigt dieselbe Liste, aber
         # dauerhaft auf Lieferscheine gefiltert. Ein Widget kann nur in einem
@@ -124,14 +168,20 @@ class MainWindow(QMainWindow):
         self.checklist_panel = ChecklistPanel(session_factory=session_factory)
         self.company_profile_panel = CompanyProfilePanel(session_factory=session_factory)
         self.data_admin_panel = DataAdminPanel(session_factory=session_factory, config=config)
+        self.program_settings_panel = ProgramSettingsPanel(session_factory=session_factory)
         self.management_home_panel = ManagementHomePanel()
+        self.orders_workspace = self._orders_workspace()
+        self.invoices_workspace = AdaptiveStack()
+        self.invoices_workspace.setObjectName("invoicesStateStack")
+        self.invoices_workspace.addWidget(self.open_items_panel)
+        self.invoices_workspace.addWidget(self.invoice_card)
         self.delivery_workspace = self._delivery_workspace()
         self.management_workspace = self._management_workspace()
         self._loaded_management_panels: set[QWidget] = set()
         self.refreshable_panels = {
             "Übersicht": (self.work_start_panel.refresh,),
             "Kunden": (self.customer_folder_panel.refresh_customers,),
-            "Aufträge": (self.order_panel.refresh_orders,),
+            "Bestellungen": (self.order_panel.refresh_orders, self.order_list_panel.refresh),
             "Lieferscheine": (self.refresh_active_delivery_panel,),
             "Rechnungen": (self.open_items_panel.refresh_all_lists,),
             "Verwaltung": (self.refresh_active_management_panel,),
@@ -141,26 +191,61 @@ class MainWindow(QMainWindow):
         self.customer_folder_panel.order_open_requested.connect(self.open_order_for_id)
         self.customer_folder_panel.delivery_note_requested.connect(self.open_delivery_note_for_order)
         self.customer_folder_panel.invoice_requested.connect(self.open_invoice_for_order)
-        self.order_panel.back_requested.connect(self.open_work_start_tab)
+        self.order_panel.back_requested.connect(self._order_editor_back)
+        self.order_panel.order_saved.connect(self.open_order_for_id)
+        self.order_card.back_requested.connect(self.open_order_list)
+        self.order_card.edit_requested.connect(self.edit_order)
+        self.order_card.copy_requested.connect(self.copy_order_as_new)
+        self.order_card.delivery_note_requested.connect(self.open_delivery_note_for_order)
+        self.order_card.invoice_requested.connect(self.open_invoice_for_order)
+        self.order_card.return_requested.connect(self.open_return_for_order)
+        self.order_card.document_requested.connect(self.open_document_card)
+        self.order_card.customer_requested.connect(self.open_customer_focus)
+        self.order_card.changed.connect(self.order_list_panel.refresh)
+        self.order_list_panel.order_open_requested.connect(self.open_order_for_id)
+        self.order_list_panel.new_order_requested.connect(self.open_customer_folder_tab)
         self.order_panel.delivery_note_requested.connect(self.open_delivery_note_for_order)
         self.order_panel.invoice_requested.connect(self.open_invoice_for_order)
         self.document_archive_panel.document_open_requested.connect(self.open_document_from_archive)
         self.document_archive_panel.order_open_requested.connect(self.open_order_for_id)
         self.delivery_notes_panel.document_open_requested.connect(self.open_document_from_archive)
         self.delivery_notes_panel.order_open_requested.connect(self.open_order_for_id)
+        self.delivery_notes_panel.return_requested.connect(self.open_return_for_order)
+        self.delivery_notes_panel.document_card_requested.connect(self.open_document_card)
+        self.document_archive_panel.document_card_requested.connect(self.open_document_card)
+        self.open_items_panel.invoice_open_requested.connect(self.open_document_card)
+        for card in (self.invoice_card, self.delivery_note_card):
+            card.order_requested.connect(self.open_order_for_id)
+            card.document_requested.connect(self.open_document_card)
+            card.customer_requested.connect(self.open_customer_focus)
+        self.invoice_card.back_requested.connect(self.show_invoice_list)
+        self.invoice_card.changed.connect(self.open_items_panel.refresh_open_items)
+        self.delivery_note_card.back_requested.connect(self.show_delivery_note_list)
+        self.delivery_note_card.return_requested.connect(self.open_return_for_order)
         self.work_start_panel.customer_search_requested.connect(self.open_customer_folder_tab)
         self.work_start_panel.customer_selected.connect(self.open_customer_focus)
         self.work_start_panel.return_selected.connect(self.open_return_for_order)
+        self.work_start_panel.order_selected.connect(self.open_order_for_id)
+        self.open_items_panel.order_open_requested.connect(self.open_order_for_id)
+        self.data_admin_panel.cancel_invoice_requested.connect(self.cancel_invoice_from_admin)
+        self.work_start_panel.open_orders_requested.connect(lambda: self.open_order_list("offen"))
+        self.work_start_panel.open_returns_requested.connect(self.open_open_returns)
+        self.work_start_panel.open_invoices_requested.connect(self.open_open_items_tab)
         self.return_invoice_panel.back_requested.connect(self.open_work_start_tab)
         self.return_invoice_panel.document_created.connect(self.open_work_start_tab)
         self.management_home_panel.route_requested.connect(self.open_management_section)
-        self.customer_panel.back_requested.connect(self.open_management_home)
+        self.customer_panel.back_requested.connect(self._customer_panel_back)
+        self.customer_panel.customer_card_requested.connect(self._open_customer_card_from_admin)
+        self.customer_folder_panel.edit_customer_requested.connect(self.edit_customer_from_folder)
+        self._return_to_customer_id: int | None = None
         self.product_panel.back_requested.connect(self.open_management_home)
         self.checklist_panel.back_requested.connect(self.open_management_home)
         self.settings_panel.back_requested.connect(self.open_management_home)
         self.document_archive_panel.back_requested.connect(self.open_management_home)
         self.company_profile_panel.back_requested.connect(self.open_management_home)
         self.data_admin_panel.back_requested.connect(self.open_management_home)
+        self.program_settings_panel.back_requested.connect(self.open_management_home)
+        self.program_settings_panel.window_size_changed.connect(self.apply_window_size)
 
         app_shell = QWidget()
         app_shell.setObjectName("appShell")
@@ -168,13 +253,14 @@ class MainWindow(QMainWindow):
         shell_layout.setContentsMargins(0, 0, 0, 0)
         shell_layout.setSpacing(0)
         self.sidebar = AppSidebar(MAIN_TABS)
+        self.sidebar.help_requested.connect(self.show_general_help)
         self.navigation = self.sidebar.navigation
         self.pages = QStackedWidget()
         self.pages.addWidget(self._scrollable_tab(self.work_start_panel))
         self.pages.addWidget(self._scrollable_tab(self.customer_folder_panel))
-        self.pages.addWidget(self._scrollable_tab(self.order_panel))
+        self.pages.addWidget(self._scrollable_tab(self.orders_workspace))
         self.pages.addWidget(self._scrollable_tab(self.delivery_workspace))
-        self.pages.addWidget(self._scrollable_tab(self.open_items_panel))
+        self.pages.addWidget(self._scrollable_tab(self.invoices_workspace))
         self.pages.addWidget(self._scrollable_tab(self.management_workspace))
         self.navigation.currentRowChanged.connect(self.show_main_page)
         self.navigation.currentRowChanged.connect(self.refresh_current_tab)
@@ -183,7 +269,144 @@ class MainWindow(QMainWindow):
         shell_layout.addWidget(self.sidebar)
         shell_layout.addWidget(self.pages, 1)
         root_layout.addWidget(app_shell, 1)
+        # Meldungsleiste schwebt oben ueber dem Inhalt (Dolibarr: setEventMessages).
+        self.message_bar = MessageBar(self)
+        self._install_shortcuts()
+        self.setWindowIcon(app_icon())
+        self._connect_window_title()
         self.setCentralWidget(root)
+
+    def datev_upload_dir(self) -> Path | None:
+        """Ablage fuer die DATEV-Kopien der Rechnungs-PDFs, neben der Datenbank."""
+        if self.config is None:
+            return None
+        return self.config.base_dir / "datev_upload"
+
+    # --- Fenstertitel (Plan Q4.4) -------------------------------------------------------
+
+    def _connect_window_title(self) -> None:
+        """Titel nennt den Bereich bzw. den geoeffneten Beleg, z. B. "Rechnung RE-1 – Getränke Winklmeier"."""
+        self._title_timer = QTimer(self)
+        self._title_timer.setSingleShot(True)
+        self._title_timer.timeout.connect(self.update_window_title)
+        schedule = lambda *_args: self._title_timer.start(0)  # noqa: E731
+        self.navigation.currentRowChanged.connect(schedule)
+        for stack in (
+            self.orders_workspace,
+            self.invoices_workspace,
+            self.delivery_workspace,
+            self.management_workspace,
+            self.product_panel.pages,
+            self.customer_panel.pages,
+        ):
+            stack.currentChanged.connect(schedule)
+        for banner in self.findChildren(ObjectBanner):
+            banner.title_changed.connect(schedule)
+        self.update_window_title()
+
+    def update_window_title(self) -> None:
+        row = self.navigation.currentRow()
+        title = MAIN_TABS[row] if 0 <= row < len(MAIN_TABS) else ""
+        for banner in self.pages.currentWidget().findChildren(ObjectBanner):
+            text = banner.title_label.text().strip()
+            if banner.isVisibleTo(self) and text and text not in ("Kunde auswählen", "Wird geladen …"):
+                title = text
+                break
+        self.setWindowTitle(f"{title} – {APP_TITLE}" if title else APP_TITLE)
+
+    # --- Tastatur (Plan Q4.3) -------------------------------------------------------------
+
+    def _install_shortcuts(self) -> None:
+        self.shortcuts: list[QShortcut] = []
+        bindings = [
+            ("Ctrl+F", self.focus_search),
+            ("Ctrl+N", self.new_in_current_area),
+            ("Ctrl+S", self.save_in_current_editor),
+        ]
+        bindings += [(f"Ctrl+{index + 1}", partial(self.navigation.setCurrentRow, index)) for index in range(len(MAIN_TABS))]
+        for keys, handler in bindings:
+            shortcut = QShortcut(QKeySequence(keys), self)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(handler)
+            self.shortcuts.append(shortcut)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt-Name
+        # Esc ist bewusst kein globales Kuerzel: Felder, die Esc selbst nutzen (z. B. die
+        # Kundensuche zum Zuklappen der Treffer), bekommen die Taste zuerst. Nur wenn
+        # niemand sie verwendet, geht es eine Ebene zurueck.
+        if event.key() == Qt.Key.Key_Escape and self.go_back():
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _shown(self, widget: QWidget) -> bool:
+        return widget is not None and widget.isVisibleTo(self)
+
+    def focus_search(self) -> bool:
+        """Strg+F: in das Suchfeld der aktuell sichtbaren Seite springen."""
+        page = self.pages.currentWidget()
+        for field in page.findChildren(QLineEdit):
+            if not self._shown(field) or not field.isEnabled():
+                continue
+            if field.objectName() == "tableSearchField" or "such" in field.placeholderText().casefold():
+                field.setFocus(Qt.FocusReason.ShortcutFocusReason)
+                field.selectAll()
+                return True
+        return False
+
+    def new_in_current_area(self) -> None:
+        """Strg+N: "Neu" im aktuellen Bereich. Bestellungen beginnen beim Kunden (Hauptweg)."""
+        area = MAIN_TABS[self.navigation.currentRow()]
+        if area == "Verwaltung":
+            if self._shown(self.product_panel):
+                self.product_panel.new_product()
+            elif self._shown(self.customer_panel):
+                self.customer_panel.new_customer()
+            return
+        if area == "Kunden" and self.customer_folder_panel.current_customer_id is not None:
+            self.customer_folder_panel.request_new_order_for_customer()
+            return
+        if area in ("Übersicht", "Kunden", "Bestellungen"):
+            self.open_customer_folder_tab()
+            self.focus_search()
+            notify(self, "Neue Bestellung: Kunde suchen und auswählen.", "info")
+            return
+        notify(self, "Lieferscheine und Rechnungen entstehen aus einer Bestellung.", "info")
+
+    def save_in_current_editor(self) -> bool:
+        """Strg+S: im sichtbaren Formular speichern."""
+        if self._shown(self.order_panel):
+            self.order_panel.save_order()
+        elif self._shown(self.product_panel.form_page):
+            self.product_panel.save_product()
+        elif self._shown(self.customer_panel.form_page):
+            self.customer_panel.save_customer()
+        elif self._shown(self.company_profile_panel):
+            self.company_profile_panel.save_company_profile()
+        else:
+            return False
+        return True
+
+    def go_back(self) -> bool:
+        """Esc: eine Ebene zurueck - Formular -> Karte -> Liste."""
+        if self.message_bar.isVisible():
+            self.message_bar.dismiss()
+            return True
+        if self._shown(self.order_panel):
+            self.order_panel._request_back()
+        elif self._shown(self.return_invoice_panel):
+            self.return_invoice_panel.back_requested.emit()
+        elif self._shown(self.product_panel.form_page):
+            self.product_panel.cancel_edit()
+        elif self._shown(self.customer_panel.form_page):
+            self.customer_panel.cancel_edit()
+        else:
+            for card in (self.order_card, self.invoice_card, self.delivery_note_card, self.product_panel.card):
+                if self._shown(card):
+                    card.back_requested.emit()
+                    return True
+            return False
+        return True
 
     def open_customer_folder_tab(self) -> None:
         self.navigation.setCurrentRow(MAIN_TABS.index("Kunden"))
@@ -204,6 +427,13 @@ class MainWindow(QMainWindow):
         row = self.navigation.row(item)
         if row == MAIN_TABS.index("Übersicht"):
             self.open_work_start_tab()
+        elif row == MAIN_TABS.index("Bestellungen"):
+            # Klick auf den Auftragsbereich fuehrt immer zur Liste, auch aus dem Editor heraus.
+            self.open_order_list()
+        elif row == MAIN_TABS.index("Rechnungen"):
+            self.show_invoice_list()
+        elif row == MAIN_TABS.index("Lieferscheine"):
+            self.show_delivery_note_list()
         elif row == MAIN_TABS.index("Verwaltung"):
             # Erneutes Klicken auf "Verwaltung", waehrend man schon in einem
             # Unterbereich ist, feuert kein currentRowChanged (Zeile bleibt
@@ -220,7 +450,7 @@ class MainWindow(QMainWindow):
         self.management_workspace.setCurrentWidget(self.checklist_panel)
 
     def open_orders_tab(self) -> None:
-        self.navigation.setCurrentRow(MAIN_TABS.index("Aufträge"))
+        self.navigation.setCurrentRow(MAIN_TABS.index("Bestellungen"))
 
     def show_main_page(self, index: int) -> None:
         self.pages.setCurrentIndex(index)
@@ -235,6 +465,7 @@ class MainWindow(QMainWindow):
             "Import": self.settings_panel,
             "Belegarchiv": self.document_archive_panel,
             "Firmendaten": self.company_profile_panel,
+            "Einstellungen": self.program_settings_panel,
             "Datenbank": self.data_admin_panel,
         }
         panel = panels.get(section)
@@ -243,20 +474,74 @@ class MainWindow(QMainWindow):
         self.management_workspace.setCurrentWidget(panel)
         self.refresh_active_management_panel()
 
+    def edit_customer_from_folder(self, customer_id: int) -> None:
+        """Kundenakte -> Stammdaten dieses Kunden, mit Rueckweg zur Kundenakte."""
+        self._return_to_customer_id = customer_id
+        self.navigation.setCurrentRow(MAIN_TABS.index("Verwaltung"))
+        self.management_workspace.setCurrentWidget(self.customer_panel)
+        self._loaded_management_panels.add(self.customer_panel)
+        self.customer_panel.set_back_target("Zurück zur Kundenakte")
+        self.customer_panel.load_customer_by_id(customer_id)
+
+    def _open_customer_card_from_admin(self, customer_id: int) -> None:
+        self._return_to_customer_id = None
+        self.customer_panel.set_back_target("Zurück zur Verwaltung")
+        self.open_customer_focus(customer_id)
+
+    def _customer_panel_back(self) -> None:
+        customer_id, self._return_to_customer_id = self._return_to_customer_id, None
+        self.customer_panel.set_back_target("Zurück zur Verwaltung")
+        if customer_id is not None:
+            self.open_customer_focus(customer_id)
+        else:
+            self.open_management_home()
+
     def open_management_home(self) -> None:
         self.management_workspace.setCurrentWidget(self.management_home_panel)
 
-    def open_new_order_dialog(self) -> None:
+    def show_general_help(self) -> None:
+        QMessageBox.information(self, "Hilfe: Getränke Winklmeier", GENERAL_HELP_TEXT)
+
+    def open_order_list(self, status_filter: str | None = None) -> None:
         self.open_orders_tab()
+        self.orders_workspace.setCurrentWidget(self.order_list_panel)
+        if status_filter is not None:
+            self.order_list_panel.set_filter(status_filter)
+        else:
+            self.order_list_panel.refresh()
+
+    def _open_order_editor(self) -> None:
+        self.open_orders_tab()
+        self.orders_workspace.setCurrentWidget(self.order_panel)
+
+    def open_new_order_dialog(self) -> None:
+        self._open_order_editor()
         self.order_panel.open_new_order_dialog()
 
     def open_new_order_for_customer(self, customer_id: int) -> None:
-        self.open_orders_tab()
+        self._open_order_editor()
         self.order_panel.open_new_order_for_customer(customer_id)
 
     def open_order_for_id(self, order_id: int) -> None:
+        """Bestehende Bestellung als Karte zeigen (Ansehen); "Aendern" fuehrt in den Editor."""
         self.open_orders_tab()
+        self.order_card.load(order_id)
+        self.order_card.set_navigation_ids(self.order_list_panel.visible_order_ids())
+        self.orders_workspace.setCurrentWidget(self.order_card)
+
+    def edit_order(self, order_id: int) -> None:
+        self._open_order_editor()
         self.order_panel.load_order_by_id(order_id)
+
+    def copy_order_as_new(self, order_id: int) -> None:
+        self._open_order_editor()
+        self.order_panel.start_copy_of(order_id)
+
+    def _order_editor_back(self) -> None:
+        if self.order_panel.current_order_id is not None:
+            self.open_order_for_id(self.order_panel.current_order_id)
+        else:
+            self.open_order_list()
 
     def open_invoices_tab(self) -> None:
         self.open_open_items_tab()
@@ -269,6 +554,46 @@ class MainWindow(QMainWindow):
         self.open_orders_tab()
         self._open_document_dialog(InvoicePanel, order_id, "Rechnung erstellen")
 
+    def cancel_invoice_from_admin(self, invoice_document_id: int) -> None:
+        """Aus "Verwaltung -> Datenbank": statt Loeschen die Rechnungskarte oeffnen und stornieren."""
+        self.open_document_card(invoice_document_id)
+        self.invoice_card.cancel_invoice()
+
+    def open_document_card(self, document_id: int) -> None:
+        """Beleg als Karte oeffnen: Rechnung/Gutschrift unter Rechnungen, Lieferschein unter Lieferscheine."""
+        if self.session_factory is None:
+            return
+        session = self.session_factory()
+        try:
+            document = session.get(Document, document_id)
+            document_type = document.document_type if document is not None else None
+        finally:
+            session.close()
+        if document_type in ("Rechnung", "Gutschrift"):
+            self.navigation.setCurrentRow(MAIN_TABS.index("Rechnungen"))
+            self.invoice_card.load(document_id)
+            self.invoice_card.set_navigation_ids(self.open_items_panel.visible_document_ids())
+            self.invoices_workspace.setCurrentWidget(self.invoice_card)
+        elif document_type is not None:
+            self.navigation.setCurrentRow(MAIN_TABS.index("Lieferscheine"))
+            self.delivery_note_card.load(document_id)
+            self.delivery_note_card.set_navigation_ids(self.delivery_notes_panel.visible_document_ids())
+            self.delivery_workspace.setCurrentWidget(self.delivery_note_card)
+
+    def show_invoice_list(self) -> None:
+        self.invoices_workspace.setCurrentWidget(self.open_items_panel)
+        self.open_items_panel.refresh_open_items()
+
+    def show_delivery_note_list(self) -> None:
+        self.delivery_workspace.setCurrentWidget(self.delivery_notes_panel)
+        self.delivery_notes_panel.refresh_archive()
+
+    def open_open_returns(self) -> None:
+        self.delivery_workspace.setCurrentWidget(self.delivery_notes_panel)
+        self.navigation.setCurrentRow(MAIN_TABS.index("Lieferscheine"))
+        filter_index = self.delivery_notes_panel.document_filter.findData("return_open")
+        self.delivery_notes_panel.document_filter.setCurrentIndex(filter_index)
+
     def open_return_for_order(self, order_id: int) -> None:
         self.delivery_workspace.setCurrentWidget(self.return_invoice_panel)
         self.navigation.setCurrentRow(MAIN_TABS.index("Lieferscheine"))
@@ -280,19 +605,29 @@ class MainWindow(QMainWindow):
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         dialog.resize(1120, 760)
         layout = QVBoxLayout(dialog)
-        panel = panel_class(session_factory=self.session_factory)
+        panel = panel_class(session_factory=self.session_factory, datev_upload_dir=self.datev_upload_dir())
         layout.addWidget(panel)
         panel.select_order(order_id)
+        panel.document_created.connect(
+            lambda _document_id, active_dialog=dialog, created_for=order_id: self._document_created(active_dialog, created_for)
+        )
         dialog.finished.connect(lambda _result, active_dialog=dialog: self._forget_document_dialog(active_dialog))
         self.document_dialogs.append(dialog)
         dialog.show()
+
+    def _document_created(self, dialog: QDialog, order_id: int) -> None:
+        """Beleg fertig: Dialog schliessen, die Bestellkarte zeigt den neuen Beleg unter "Gehoert zu"."""
+        dialog.close()
+        self.open_order_for_id(order_id)
 
     def _forget_document_dialog(self, dialog: QDialog) -> None:
         if dialog in self.document_dialogs:
             self.document_dialogs.remove(dialog)
 
     def open_document_from_archive(self, document_type: str, order_id: int) -> None:
-        if document_type == "Rechnung":
+        if document_type == "Gutschrift":
+            self.open_order_for_id(order_id)
+        elif document_type == "Rechnung":
             self.open_invoice_for_order(order_id)
         else:
             self.open_delivery_note_for_order(order_id)
@@ -313,8 +648,34 @@ class MainWindow(QMainWindow):
         for refresh in refresh_handlers.get(current_panel, ()):
             refresh()
 
+    def _stored_window_size_option(self) -> str:
+        if self.session_factory is None:
+            return "automatisch"
+        session = self.session_factory()
+        try:
+            return get_window_size_option(session)
+        except Exception:
+            return "automatisch"
+        finally:
+            session.close()
+
+    def apply_window_size(self, option: str) -> None:
+        """Gewaehlte Startgroesse sofort uebernehmen (Verwaltung -> Einstellungen)."""
+        self.window_size_option = option
+        self.start_maximized = option == "maximiert"
+        if self.start_maximized:
+            self.showMaximized()
+            return
+        if self.isMaximized():
+            self.showNormal()
+        self.setGeometry(initial_window_geometry(_available_screen_geometry(), option))
+
     def refresh_active_management_panel(self, _index: int | None = None) -> None:
         current_panel = self.management_workspace.currentWidget()
+        if current_panel is self.program_settings_panel:
+            # Einstellungen immer frisch zeigen, sie aendern sich auch von aussen.
+            self.program_settings_panel.refresh()
+            return
         if current_panel in self._loaded_management_panels:
             return
         if hasattr(current_panel, "ensure_loaded"):
@@ -339,12 +700,22 @@ class MainWindow(QMainWindow):
         scroll_area.setWidget(panel)
         return scroll_area
 
+    def _orders_workspace(self) -> QStackedWidget:
+        """Auftraege: Liste als Einstieg, der Bestelleditor als zweite Seite."""
+        stack = AdaptiveStack()
+        stack.setObjectName("ordersStateStack")
+        stack.addWidget(self.order_list_panel)
+        stack.addWidget(self.order_card)
+        stack.addWidget(self.order_panel)
+        return stack
+
     def _delivery_workspace(self) -> QStackedWidget:
         """Lieferscheine: Liste der Belege und daneben die Ruecklauf-Werkstatt."""
         self.delivery_workspace = AdaptiveStack()
         self.delivery_workspace.setObjectName("deliveryStateStack")
         self.delivery_workspace.addWidget(self.delivery_notes_panel)
         self.delivery_workspace.addWidget(self.return_invoice_panel)
+        self.delivery_workspace.addWidget(self.delivery_note_card)
         self.delivery_workspace.currentChanged.connect(self.refresh_active_delivery_panel)
         return self.delivery_workspace
 
@@ -358,6 +729,7 @@ class MainWindow(QMainWindow):
         stack.addWidget(self.settings_panel)
         stack.addWidget(self.document_archive_panel)
         stack.addWidget(self.company_profile_panel)
+        stack.addWidget(self.program_settings_panel)
         stack.addWidget(self.data_admin_panel)
         return stack
 

@@ -33,7 +33,10 @@ def update_customer(session: Session, customer_id: int, payload: CustomerCreate)
     if customer is None:
         raise ValueError("Kunde wurde nicht gefunden.")
 
-    for field, value in payload.model_dump().items():
+    # Nur ausdruecklich uebergebene Felder aendern: Das Formular kennt z. B. keine
+    # Herkunft (source_file) und der Import keine Zahlart - beide duerfen nicht
+    # still geloescht werden.
+    for field, value in payload.model_dump(exclude_unset=True).items():
         old_value = getattr(customer, field)
         log_master_data_change(
             session,

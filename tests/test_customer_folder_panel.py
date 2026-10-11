@@ -18,16 +18,12 @@ def test_customer_folder_panel_exposes_real_folder_workflow():
     assert "PageHeader(" in source
     assert '"Kunden"' in source
     assert 'SearchableSelect("Kunde suchen' in source
-    assert "Kunden finden" in source
-    assert "InspectorPanel" in source
-    assert "Kundenlage" in source
-    assert "Rechnungswarnung" in source
-    assert "Nächster Schritt" in source
-    assert "Bestellung starten" in source
+    assert "ObjectBanner(" in source
+    assert "InspectorPanel" not in source
     assert "Liste aktualisieren" not in source
-    assert "Letzte Dateien" in source
-    assert "Letzte Mengen" in source
-    assert "Frühere Bestellungen" in source
+    assert '"Letzte Mengen"' in source
+    assert '"Bestellungen"' in source
+    assert '"Dateien"' in source
     assert "Excel ansehen" in source
     assert "Öffnen" in source
     assert "Lieferschein erstellen" in source
@@ -98,7 +94,12 @@ def test_customer_folder_panel_enables_actions_from_snapshot_state(tmp_path: Pat
     assert panel.seed_file_hint.text() == "Letzte Mengen sind vorbereitet. Neue Bestellung starten und Mengen anpassen."
     assert panel.inspector.title_label.text() == "Cafe Nord"
     assert panel.customer_next_step_label.text() == "Nächster Schritt: Neue Bestellung starten; die letzten Mengen sind vorbereitet."
-    assert panel.customer_invoice_warning_label.text() == "Offene Rechnungen: -"
+    assert panel.customer_invoice_warning_label.text() == "–"
+    # Feldraster wie auf den anderen Karten: Beschriftung links, Wert rechts.
+    assert [label.text() for label in panel.customer_field_titles] == [
+        "Adresse", "Kontakt", "Zahlart", "Lieferhinweise", "Ablage", "Belege", "Offene Rechnungen",
+    ]
+    assert panel.customer_address_label.objectName() == "fieldValue"
     assert panel.delivery_note_button.isEnabled() is False
     assert panel.invoice_button.isEnabled() is False
     assert panel.open_order_button.isEnabled() is False

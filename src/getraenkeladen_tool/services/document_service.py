@@ -1,19 +1,23 @@
+from datetime import date
+import os
 from pathlib import Path
+from uuid import uuid4
 from shutil import copy2
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..adapter.beleg_ausgabe import DateiBelegAusgabe
 from ..kern.ports import BelegAusgabe
 from ..kern.regeln.beleg import BelegParameter, BelegSummen, PfandRueckgabe, Position, berechne_beleg
 from ..kern.regeln.zahlung import faelligkeitsdatum, fusstext
-from ..models import Customer, DEFAULT_VAT_RATE_PERCENT, Document, DocumentLine, OpenItem
-from ..schemas import DocumentCreate
+from ..models import Customer, DEFAULT_VAT_RATE_PERCENT, Document, DocumentLine, OpenItem, Order, Payment
+from ..schemas import DepositReturnCreate, DocumentCreate, DocumentLineItem
 from .company_profile_service import get_company_profile
 from .file_naming_service import build_document_paths
 from .file_service import ensure_parent_folder
-from .settings_service import is_e_invoice_enabled
+from .document_event_service import log_document_event
+from .settings_service import get_payment_term_days, is_e_invoice_enabled
 
 
 def create_document(
@@ -36,13 +40,14 @@ def create_document(
     document_number = payload.document_number.strip()
     document = _existing_document(session, document_type, document_number)
     if document is not None and not is_partial_generation:
-        raise ValueError("Rechnungsnummer ist bereits vorhanden.")
+        raise ValueError(_duplicate_number_message(document_type))
     if document is not None and (document.customer_id != customer.id or document.order_id != payload.order_id):
-        raise ValueError("Rechnungsnummer ist bereits vorhanden.")
+        raise ValueError(_duplicate_number_message(document_type))
 
     document_date = payload.delivery_date or "ohne-datum"
-    footer_text = _document_footer_text(document_type, customer, payload)
-    due_date = _invoice_due_date(document_type, customer, document_date)
+    payment_term_days = get_payment_term_days(session)
+    footer_text = _document_footer_text(document_type, customer, payload, payment_term_days)
+    due_date = _invoice_due_date(document_type, customer, document_date, payment_term_days)
     paths = build_document_paths(
         customer_folder=Path(customer.folder_path),
         document_type=document_type,
@@ -54,8 +59,9 @@ def create_document(
     line_items = [item.model_dump() for item in payload.line_items]
     deposit_returns = [item.model_dump() for item in payload.deposit_returns]
 
-    if document_type not in {"Rechnung", "Lieferauftrag", "Lieferschein"}:
-        raise ValueError("Belegtyp muss Rechnung oder Lieferauftrag sein.")
+    if document_type not in {"Rechnung", "Lieferauftrag", "Lieferschein", "Gutschrift"}:
+        raise ValueError("Belegtyp muss Rechnung, Lieferschein oder Gutschrift sein.")
+    bezug = _credit_note_reference(session, payload) if document_type == "Gutschrift" else None
 
     if document is not None and is_partial_generation and _has_snapshot(session, document.id):
         expected_lines = _document_snapshot_lines(document.id, payload)
@@ -63,45 +69,99 @@ def create_document(
             raise ValueError("Belegdaten passen nicht zum bereits erzeugten Teil-Export. Bitte Excel und PDF zusammen neu erzeugen.")
 
     ausgabe = ausgabe or DateiBelegAusgabe()
-    datev_export_path = None
-    if "excel" in requested_assets:
-        ausgabe.schreibe_excel(
-            paths.excel_path,
+    # Reihenfolge fuer einen sauberen Abbruch: Dateien zuerst in temporaere Pfade,
+    # dann die Datenbank vorbereiten, dann die Dateien an ihren Platz schieben und
+    # erst ganz zum Schluss committen. Scheitert unterwegs etwas, bleibt weder eine
+    # halbe Datei im Kundenordner noch ein Datensatz ohne Datei zurueck.
+    temp_paths: dict[str, Path] = {}
+    try:
+        if "excel" in requested_assets:
+            temp_paths["excel"] = _temporary_path(paths.excel_path)
+            ausgabe.schreibe_excel(
+                temp_paths["excel"],
+                document_type,
+                customer.name,
+                document_number,
+                line_items,
+                belegdatum=document_date,
+                pfand_rueckgaben=deposit_returns,
+                lieferpauschale_aktiv=payload.delivery_fee_enabled,
+                lieferpauschale_cents=payload.delivery_fee_cents,
+                lieferhinweis=payload.delivery_comment,
+                fusstext=footer_text,
+                vorlage=source_workbook_path,
+            )
+
+        if "pdf" in requested_assets:
+            e_invoice_company_profile = None
+            if document_type in {"Rechnung", "Gutschrift"} and is_e_invoice_enabled(session):
+                e_invoice_company_profile = get_company_profile(session)
+            temp_paths["pdf"] = _temporary_path(paths.pdf_path)
+            ausgabe.schreibe_pdf(
+                temp_paths["pdf"],
+                document_type,
+                customer.name,
+                document_number,
+                line_items,
+                belegdatum=document_date,
+                pfand_rueckgaben=deposit_returns,
+                kundenadresse=customer.address,
+                lieferpauschale_aktiv=payload.delivery_fee_enabled,
+                lieferpauschale_cents=payload.delivery_fee_cents,
+                lieferhinweis=payload.delivery_comment,
+                fusstext=footer_text,
+                company_profile=e_invoice_company_profile,
+                faelligkeitsdatum=due_date,
+                bezug=bezug,
+            )
+
+        document = _store_document(
+            session,
+            document,
+            customer,
+            payload,
             document_type,
-            customer.name,
             document_number,
-            line_items,
-            belegdatum=document_date,
-            pfand_rueckgaben=deposit_returns,
-            lieferpauschale_aktiv=payload.delivery_fee_enabled,
-            lieferhinweis=payload.delivery_comment,
-            fusstext=footer_text,
-            vorlage=source_workbook_path,
+            paths,
+            footer_text,
+            due_date,
         )
 
-    if "pdf" in requested_assets:
-        e_invoice_company_profile = None
-        if document_type == "Rechnung" and is_e_invoice_enabled(session):
-            e_invoice_company_profile = get_company_profile(session)
-        ausgabe.schreibe_pdf(
-            paths.pdf_path,
-            document_type,
-            customer.name,
-            document_number,
-            line_items,
-            belegdatum=document_date,
-            pfand_rueckgaben=deposit_returns,
-            kundenadresse=customer.address,
-            lieferpauschale_aktiv=payload.delivery_fee_enabled,
-            lieferhinweis=payload.delivery_comment,
-            fusstext=footer_text,
-            company_profile=e_invoice_company_profile,
-            faelligkeitsdatum=due_date,
-        )
+        for asset, temp_path in temp_paths.items():
+            final_path = paths.excel_path if asset == "excel" else paths.pdf_path
+            if temp_path.exists():
+                os.replace(temp_path, final_path)
 
-    if document_type == "Rechnung" and datev_upload_dir is not None and "pdf" in requested_assets:
-        datev_export_path = _copy_invoice_pdf_to_datev(paths.pdf_path, datev_upload_dir, document_date)
+        if document_type in {"Rechnung", "Gutschrift"} and datev_upload_dir is not None and "pdf" in requested_assets:
+            datev_export_path = _copy_invoice_pdf_to_datev(paths.pdf_path, datev_upload_dir, document_date)
+            document.datev_export_path = str(datev_export_path)
 
+        session.commit()
+    except Exception:
+        session.rollback()
+        for temp_path in temp_paths.values():
+            temp_path.unlink(missing_ok=True)
+        raise
+    session.refresh(document)
+    return document
+
+
+def _temporary_path(final_path: Path) -> Path:
+    ensure_parent_folder(final_path)
+    return final_path.with_name(f"{final_path.stem}.tmp-{uuid4().hex}{final_path.suffix}")
+
+
+def _store_document(
+    session: Session,
+    document: Document | None,
+    customer: Customer,
+    payload: DocumentCreate,
+    document_type: str,
+    document_number: str,
+    paths,
+    footer_text: str | None,
+    due_date: str | None,
+) -> Document:
     if document is None:
         document = Document(
             customer_id=customer.id,
@@ -110,23 +170,26 @@ def create_document(
             document_number=document_number,
             excel_path=str(paths.excel_path),
             pdf_path=str(paths.pdf_path),
-            datev_export_path=str(datev_export_path) if datev_export_path is not None else None,
+            datev_export_path=None,
             delivery_date=payload.delivery_date,
             delivery_slot=payload.delivery_slot,
             delivery_fee_enabled=payload.delivery_fee_enabled,
+            delivery_fee_cents=payload.delivery_fee_cents,
             delivery_comment=payload.delivery_comment,
             footer_text=footer_text,
+            reference_document_id=payload.reference_document_id,
         )
         session.add(document)
         session.flush()
+        log_document_event(session, document.id, "erstellt", f"{document_type} {document_number}")
     else:
+        log_document_event(session, document.id, "neu_erzeugt", "Excel/PDF vervollständigt")
         document.excel_path = str(paths.excel_path)
         document.pdf_path = str(paths.pdf_path)
-        if datev_export_path is not None:
-            document.datev_export_path = str(datev_export_path)
         document.delivery_date = payload.delivery_date
         document.delivery_slot = payload.delivery_slot
         document.delivery_fee_enabled = payload.delivery_fee_enabled
+        document.delivery_fee_cents = payload.delivery_fee_cents
         document.delivery_comment = payload.delivery_comment
         document.footer_text = footer_text
 
@@ -158,10 +221,123 @@ def create_document(
             open_item.due_date = due_date
             open_item.amount_cents = amount_cents
             open_item.payment_method = customer.payment_method or "unbekannt"
-
-    session.commit()
-    session.refresh(document)
+    session.flush()
     return document
+
+
+def _credit_note_reference(session: Session, payload: DocumentCreate) -> tuple[str, str | None]:
+    if payload.reference_document_id is None:
+        raise ValueError("Eine Gutschrift braucht die stornierte Rechnung.")
+    invoice = session.get(Document, payload.reference_document_id)
+    if invoice is None or invoice.document_type != "Rechnung":
+        raise ValueError("Die zu stornierende Rechnung wurde nicht gefunden.")
+    return invoice.document_number, invoice.delivery_date
+
+
+def is_invoice_cancelled(session: Session, invoice_id: int) -> bool:
+    return (
+        session.scalar(
+            select(Document.id)
+            .where(Document.document_type == "Gutschrift")
+            .where(Document.reference_document_id == invoice_id)
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def cancel_invoice(
+    session: Session,
+    invoice_id: int,
+    credit_note_number: str,
+    datev_upload_dir: Path | None = None,
+    ausgabe: BelegAusgabe | None = None,
+) -> Document:
+    """Rechnung stornieren: Gutschrift mit denselben Positionen, Posten "storniert".
+
+    Leitlinie wie Dolibarr: Eine erstellte Rechnung wird nicht geaendert, sondern
+    per Gutschrift aufgehoben. Danach ist die Bestellung wieder abrechenbar - mit
+    einer neuen Rechnungsnummer.
+    """
+    invoice = session.get(Document, invoice_id)
+    if invoice is None or invoice.document_type != "Rechnung":
+        raise ValueError("Die Rechnung wurde nicht gefunden.")
+    if is_invoice_cancelled(session, invoice.id):
+        raise ValueError(f"Rechnung {invoice.document_number} ist bereits storniert.")
+    open_item = session.scalar(select(OpenItem).where(OpenItem.document_id == invoice.id).limit(1))
+    if open_item is not None:
+        paid = session.scalar(
+            select(func.coalesce(func.sum(Payment.amount_cents), 0)).where(Payment.open_item_id == open_item.id)
+        )
+        if paid:
+            raise ValueError(
+                "Auf diese Rechnung sind schon Zahlungen erfasst. Bitte zuerst die Zahlungen löschen."
+            )
+    snapshot = sorted(invoice.lines, key=lambda line: line.sort_order)
+    if not snapshot:
+        raise ValueError("Zu dieser Altrechnung fehlen die gespeicherten Positionen. Bitte manuell stornieren.")
+    fee_line = next((line for line in snapshot if line.line_type == "delivery_fee"), None)
+    payload = DocumentCreate(
+        customer_id=invoice.customer_id,
+        order_id=invoice.order_id,
+        document_type="Gutschrift",
+        document_number=credit_note_number,
+        delivery_date=date.today().isoformat(),
+        delivery_slot=invoice.delivery_slot,
+        line_items=[
+            DocumentLineItem(
+                name=line.name,
+                quantity=line.quantity,
+                unit_price_cents=line.unit_price_cents,
+                deposit_cents=line.deposit_cents,
+                vat_rate_percent=line.vat_rate_percent,
+            )
+            for line in snapshot
+            if line.line_type == "position"
+        ],
+        deposit_returns=[
+            DepositReturnCreate(name=line.name, quantity=line.quantity, deposit_cents=line.deposit_cents)
+            for line in snapshot
+            if line.line_type == "deposit_return"
+        ],
+        delivery_fee_enabled=fee_line is not None,
+        delivery_fee_cents=fee_line.unit_price_cents if fee_line is not None else 390,
+        footer_text=(
+            f"Gutschrift zur Rechnung {invoice.document_number} vom "
+            f"{_german_date(invoice.delivery_date)}. Der Betrag wird erstattet bzw. verrechnet."
+        ),
+        reference_document_id=invoice.id,
+    )
+    credit_note = create_document(session, payload, datev_upload_dir=datev_upload_dir, ausgabe=ausgabe)
+
+    if open_item is not None:
+        open_item.status = "storniert"
+    log_document_event(session, invoice.id, "storniert", f"durch Gutschrift {credit_note.document_number}")
+    if invoice.order_id is not None:
+        order = session.get(Order, invoice.order_id)
+        has_delivery_note = session.scalar(
+            select(Document.id)
+            .where(Document.order_id == order.id)
+            .where(Document.document_type == "Lieferschein")
+            .limit(1)
+        )
+        order.status = "lieferauftrag_erstellt" if has_delivery_note is not None else "geplant"
+    session.commit()
+    session.refresh(credit_note)
+    return credit_note
+
+
+def _german_date(iso_date: str | None) -> str:
+    try:
+        return date.fromisoformat(iso_date or "").strftime("%d.%m.%Y")
+    except ValueError:
+        return iso_date or "-"
+
+
+def _duplicate_number_message(document_type: str) -> str:
+    if document_type == "Rechnung":
+        return "Rechnungsnummer ist bereits vorhanden."
+    return f"{document_type}-Nummer ist bereits vorhanden."
 
 
 def latest_invoice_number(session: Session) -> str | None:
@@ -219,7 +395,10 @@ def _document_calculation(payload: DocumentCreate) -> BelegSummen:
             PfandRueckgabe(item.name, item.quantity, item.deposit_cents)
             for item in payload.deposit_returns
         ],
-        parameter=BelegParameter(lieferpauschale_aktiv=payload.delivery_fee_enabled),
+        parameter=BelegParameter(
+            lieferpauschale_aktiv=payload.delivery_fee_enabled,
+            lieferpauschale_cents=payload.delivery_fee_cents,
+        ),
     )
 
 
@@ -290,20 +469,24 @@ def _document_snapshot_lines(document_id: int, payload: DocumentCreate) -> list[
     return lines
 
 
-def _document_footer_text(document_type: str, customer: Customer, payload: DocumentCreate) -> str | None:
+def _document_footer_text(
+    document_type: str, customer: Customer, payload: DocumentCreate, payment_term_days: int
+) -> str | None:
     return fusstext(
         belegart=document_type,
         zahlart=customer.payment_method,
         belegdatum=payload.delivery_date or "ohne-datum",
         vorgabe=payload.footer_text,
+        zahlungsziel_tage=payment_term_days,
     )
 
 
-def _invoice_due_date(document_type: str, customer: Customer, document_date: str) -> str | None:
+def _invoice_due_date(document_type: str, customer: Customer, document_date: str, payment_term_days: int) -> str | None:
     return faelligkeitsdatum(
         belegart=document_type,
         zahlart=customer.payment_method,
         belegdatum=document_date,
+        zahlungsziel_tage=payment_term_days,
     )
 
 

@@ -1,0 +1,138 @@
+"""Verwaltung -> Einstellungen: Programmweite Vorgaben an einer Stelle.
+
+Fenstergroesse beim Start, Standard-Rhythmus fuer die Wiedervorlage, Zahlungsziel
+fuer Ueberweisungs-Rechnungen und der Ablageordner der Kundenordner. Werte sind
+Konfiguration (AppSetting), kein Code.
+"""
+
+from pathlib import Path
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..services.settings_service import (
+    WINDOW_SIZE_OPTIONS,
+    get_default_rhythm_weeks,
+    get_payment_term_days,
+    get_storage_root,
+    get_window_size_option,
+    set_default_rhythm_weeks,
+    set_payment_term_days,
+    set_storage_root,
+    set_window_size_option,
+)
+from .components.message_bar import report
+from .layouts import ContentSurface, PageHeader, configure_form_layout, set_button_role
+
+
+class ProgramSettingsPanel(QWidget):
+    back_requested = Signal()
+    window_size_changed = Signal(str)
+
+    def __init__(self, session_factory=None) -> None:
+        super().__init__()
+        self.session_factory = session_factory
+        self._storage_root: Path | None = None
+
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        surface = ContentSurface()
+        root_layout.addWidget(surface)
+        layout = surface.layout
+
+        self.back_button = QPushButton("Zurück zur Verwaltung")
+        set_button_role(self.back_button, "quiet")
+        self.back_button.clicked.connect(lambda _checked=False: self.back_requested.emit())
+        layout.addWidget(PageHeader("Einstellungen", "", self.back_button))
+
+        self.window_size = QComboBox()
+        for key, label, _size in WINDOW_SIZE_OPTIONS:
+            self.window_size.addItem(label, key)
+        self.default_rhythm = QSpinBox()
+        self.default_rhythm.setRange(1, 52)
+        self.default_rhythm.setSuffix(" Wochen")
+        self.payment_term = QSpinBox()
+        self.payment_term.setRange(0, 90)
+        self.payment_term.setSuffix(" Tage")
+        self.storage_root_label = QLabel("–")
+        self.storage_root_label.setObjectName("fieldValue")
+        self.storage_root_label.setWordWrap(True)
+        self.choose_root_button = QPushButton("Ändern …")
+        set_button_role(self.choose_root_button, "secondary")
+        self.choose_root_button.clicked.connect(self.choose_storage_root)
+        root_row = QHBoxLayout()
+        root_row.addWidget(self.storage_root_label, 1)
+        root_row.addWidget(self.choose_root_button)
+
+        form = QFormLayout()
+        configure_form_layout(form)
+        form.addRow("Fenstergröße beim Start", self.window_size)
+        form.addRow("Rhythmus, wenn beim Kunden keiner steht", self.default_rhythm)
+        form.addRow("Zahlungsziel bei Überweisung", self.payment_term)
+        form.addRow("Ablageordner (enthält „Kunden“)", root_row)
+        layout.addLayout(form)
+
+        hint = QLabel(
+            "Der Ablageordner gilt nach dem nächsten Programmstart. Die Fenstergröße wird sofort übernommen."
+        )
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        actions = QHBoxLayout()
+        actions.addStretch()
+        self.save_button = QPushButton("Speichern")
+        set_button_role(self.save_button, "primary")
+        self.save_button.clicked.connect(self.save)
+        actions.addWidget(self.save_button)
+        layout.addLayout(actions)
+
+        self.status_label = QLabel("")
+        self.status_label.setObjectName("muted")
+        layout.addWidget(self.status_label)
+        layout.addStretch()
+
+    def refresh(self) -> None:
+        if self.session_factory is None:
+            return
+        session = self.session_factory()
+        try:
+            self.window_size.setCurrentIndex(max(0, self.window_size.findData(get_window_size_option(session))))
+            self.default_rhythm.setValue(get_default_rhythm_weeks(session))
+            self.payment_term.setValue(get_payment_term_days(session))
+            self._storage_root = get_storage_root(session)
+        finally:
+            session.close()
+        self.storage_root_label.setText(str(self._storage_root) if self._storage_root else "–")
+
+    def choose_storage_root(self) -> None:
+        start = str(self._storage_root or Path.home())
+        chosen = QFileDialog.getExistingDirectory(self, "Ablageordner wählen", start)
+        if chosen:
+            self._storage_root = Path(chosen)
+            self.storage_root_label.setText(chosen)
+
+    def save(self) -> None:
+        if self.session_factory is None:
+            return
+        session = self.session_factory()
+        try:
+            set_window_size_option(session, self.window_size.currentData())
+            set_default_rhythm_weeks(session, self.default_rhythm.value())
+            set_payment_term_days(session, self.payment_term.value())
+            if self._storage_root is not None:
+                set_storage_root(session, self._storage_root)
+        finally:
+            session.close()
+        self.window_size_changed.emit(self.window_size.currentData())
+        report(self, "Einstellungen gespeichert.", "ok")

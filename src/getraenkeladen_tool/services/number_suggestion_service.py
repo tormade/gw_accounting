@@ -23,7 +23,7 @@ def suggest_document_number(
     prefix: str | None = None,
     fallback_date: str | None = None,
 ) -> str:
-    effective_prefix = prefix or ("RE-" if document_type == "Rechnung" else "LS-")
+    effective_prefix = prefix or {"Rechnung": "RE-", "Gutschrift": "GS-"}.get(document_type, "LS-")
     latest = session.scalar(
         select(Document.document_number)
         .where(Document.document_type == document_type)

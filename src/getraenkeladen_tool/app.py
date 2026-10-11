@@ -9,7 +9,9 @@ from PySide6.QtWidgets import QApplication
 
 from .config import AppConfig
 from .db import bootstrap_database, create_session_factory
+from .services.settings_service import ensure_storage_root
 from .ui.main_window import MainWindow
+from .ui.components.icons import app_icon
 from .ui.theme import APP_STYLESHEET
 
 
@@ -23,6 +25,26 @@ def create_runtime(base_dir: Path | None = None) -> AppRuntime:
     config = AppConfig(base_dir=base_dir or Path.home() / ".getraenkeladen_tool")
     bootstrap_database(config)
     return AppRuntime(config=config, session_factory=create_session_factory(config))
+
+
+def activate_storage_root(session_factory) -> Path | None:
+    """Arbeitsordner festschreiben und dorthin wechseln.
+
+    Kundenordner und Belege sind als relative Pfade ("Kunden/<Name>/...")
+    gespeichert. Bisher hingen sie deshalb vom Startordner ab - per Verknuepfung
+    gestartet, landeten Dateien woanders. Beim ersten Start wird der bisherige
+    Startordner als Ablageordner gespeichert, danach gilt immer dieser Ordner
+    (einstellbar unter Verwaltung -> Einstellungen).
+    """
+    session = session_factory()
+    try:
+        root = ensure_storage_root(session, Path.cwd())
+    finally:
+        session.close()
+    if root.is_dir():
+        os.chdir(root)
+        return root
+    return None
 
 
 def configure_qt_plugin_path() -> Path | None:
@@ -52,6 +74,10 @@ def apply_light_palette(app: QApplication) -> None:
     palette.setColor(QPalette.ColorRole.ButtonText, QColor("#1d1d1f"))
     palette.setColor(QPalette.ColorRole.Highlight, QColor("#d9ebff"))
     palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#1d1d1f"))
+    # Verknuepfungen auf Karten (Kunde, Bestellung, Dateien) in ruhigem Dunkelblau
+    # statt Qt-Standardblau.
+    palette.setColor(QPalette.ColorRole.Link, QColor("#1f4e8c"))
+    palette.setColor(QPalette.ColorRole.LinkVisited, QColor("#1f4e8c"))
     app.setPalette(palette)
 
 
@@ -61,6 +87,7 @@ def create_app() -> QApplication:
     app.setApplicationName("Getraenkeladen Tool")
     apply_light_palette(app)
     app.setStyleSheet(APP_STYLESHEET)
+    app.setWindowIcon(app_icon())
     return app
 
 
@@ -73,8 +100,19 @@ def create_main_window() -> MainWindow:
 def main() -> int:
     app = create_app()
     runtime = create_runtime()
+    storage_root = activate_storage_root(runtime.session_factory)
     window = MainWindow(session_factory=runtime.session_factory, config=runtime.config)
-    window.show()
+    if window.start_maximized:
+        window.showMaximized()
+    else:
+        window.show()
+    if storage_root is None:
+        QTimer.singleShot(
+            0,
+            lambda: window.message_bar.show_message(
+                "Ablageordner nicht erreichbar - bitte unter Verwaltung → Einstellungen prüfen.", "warning"
+            ),
+        )
     QTimer.singleShot(0, window.raise_)
     QTimer.singleShot(0, window.activateWindow)
     return app.exec()

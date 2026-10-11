@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..models import Customer, Document, OpenItem, Order
+from ..models import Customer, Document, OpenItem, Order, Payment
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,15 +25,19 @@ def get_workload_summary(session: Session) -> WorkloadSummary:
     active_customers = session.scalar(
         select(func.count(Customer.id)).where(Customer.is_active == True)  # noqa: E712
     )
-    open_orders = session.scalar(
-        select(func.count(Order.id)).where(Order.status.notin_(("archiviert", "fakturiert")))
+    # "Offen" = noch ohne Lieferschein; Bestellungen mit Lieferschein zaehlen als
+    # offener Ruecklauf (eigene Kachel) - so passt die Zahl zum Filter der Liste.
+    open_orders = session.scalar(select(func.count(Order.id)).where(Order.status == "geplant"))
+    still_open = OpenItem.status.notin_(("bezahlt", "storniert"))
+    open_invoices = session.scalar(select(func.count(OpenItem.id)).where(still_open))
+    # Offener Betrag = Rechnungsbetraege minus bereits erfasste Teilzahlungen.
+    invoiced = session.scalar(select(func.coalesce(func.sum(OpenItem.amount_cents), 0)).where(still_open))
+    already_paid = session.scalar(
+        select(func.coalesce(func.sum(Payment.amount_cents), 0))
+        .join(OpenItem, OpenItem.id == Payment.open_item_id)
+        .where(still_open)
     )
-    open_invoices = session.scalar(
-        select(func.count(OpenItem.id)).where(OpenItem.status != "bezahlt")
-    )
-    open_invoice_amount = session.scalar(
-        select(func.coalesce(func.sum(OpenItem.amount_cents), 0)).where(OpenItem.status != "bezahlt")
-    )
+    open_invoice_amount = int(invoiced or 0) - int(already_paid or 0)
     return WorkloadSummary(
         active_customers=int(active_customers or 0),
         open_orders=int(open_orders or 0),

@@ -1,3 +1,5 @@
+from datetime import date, timedelta
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -12,8 +14,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .components.format import euro
+from .components.data_table import DataTable, configure_columns
 from ..services.customer_service import list_active_customers
-from ..services.report_service import DeliveryReturnWorkItem, list_open_delivery_returns
+from ..kern.regeln import status as status_regeln
+from ..services.report_service import (
+    DeliveryReturnWorkItem,
+    list_contacts_due_until,
+    list_open_delivery_returns,
+    list_orders_for_delivery_date,
+)
 from ..services.workload_service import get_workload_summary
 from .customer_search_items import customer_search_items
 from .date_input import to_display_date
@@ -22,12 +32,20 @@ from .searchable_select import SearchableSelect
 
 
 RETURN_COLUMNS = ("Kunde", "Lieferschein", "Datum", "Zeit")
+TODAY_DELIVERY_COLUMNS = ("Kunde", "Zeit", "Status")
+TODAY_CONTACT_COLUMNS = ("Kunde", "Telefon", "Fällig")
+# Wiedervorlagen, die laenger ueberfaellig sind, gehoeren nicht mehr in "Heute".
+CONTACT_LOOKBACK_DAYS = 14
 
 
 class WorkStartPanel(QWidget):
     customer_search_requested = Signal()
     customer_selected = Signal(int)
     return_selected = Signal(int)
+    order_selected = Signal(int)
+    open_orders_requested = Signal()
+    open_returns_requested = Signal()
+    open_invoices_requested = Signal()
 
     def __init__(self, session_factory=None) -> None:
         super().__init__()
@@ -54,25 +72,29 @@ class WorkStartPanel(QWidget):
         layout.addWidget(work_column, 0, Qt.AlignmentFlag.AlignTop)
 
         column_layout.addWidget(
-            PageHeader(
-                "Übersicht",
-                "Kunde auswählen oder zurückgebrachte Lieferscheine abrechnen.",
-            )
+            PageHeader("Übersicht")
         )
 
         # Kennzahlen zuerst: Beim Blick auf den Bildschirm soll sofort klar sein,
         # wie viel Arbeit heute offen ist.
-        self.metric_orders = MetricTile("Offene Aufträge", "0")
+        self.metric_orders = MetricTile("Offene Bestellungen", "0")
         self.metric_returns = MetricTile("Offene Rückläufe", "0")
-        self.metric_invoices = MetricTile("Offene Rechnungen", "0,00 EUR")
+        self.metric_invoices = MetricTile("Offene Rechnungen", "0,00 €")
         metric_row = QHBoxLayout()
         metric_row.setSpacing(16)
         for tile in (self.metric_orders, self.metric_returns, self.metric_invoices):
             metric_row.addWidget(tile, 1)
         column_layout.addLayout(metric_row)
+        self.metric_orders.make_clickable("Offene Bestellungen anzeigen")
+        self.metric_returns.make_clickable("Lieferscheine mit offenem Rücklauf anzeigen")
+        self.metric_invoices.make_clickable("Offene Rechnungen anzeigen")
+        self.metric_orders.clicked.connect(self.open_orders_requested.emit)
+        self.metric_returns.clicked.connect(self.open_returns_requested.emit)
+        self.metric_invoices.clicked.connect(self.open_invoices_requested.emit)
 
         work_flow = QVBoxLayout()
         work_flow.setSpacing(16)
+        work_flow.addWidget(self._today_task())
         work_flow.addWidget(self._customer_task())
         work_flow.addWidget(self._returns_task())
         column_layout.addLayout(work_flow)
@@ -88,19 +110,100 @@ class WorkStartPanel(QWidget):
         panel_layout.setContentsMargins(18, 16, 18, 18)
         panel_layout.setSpacing(10)
 
-        kicker_label = QLabel(kicker)
-        kicker_label.setObjectName("cardKicker")
-        panel_layout.addWidget(kicker_label)
-
+        # Nur der Titel: Kicker und Erklaersatz entfallen (Plan Q4.1) - die Inhalte
+        # (Listen, Suchfeld, Knoepfe) erklaeren sich selbst.
         title_label = QLabel(title)
         title_label.setObjectName("sectionTitle")
         panel_layout.addWidget(title_label)
-
-        subtitle_label = QLabel(subtitle)
-        subtitle_label.setObjectName("sectionSubtitle")
-        subtitle_label.setWordWrap(True)
-        panel_layout.addWidget(subtitle_label)
         return panel, panel_layout
+
+    def _today_task(self) -> QWidget:
+        """Zielbild: morgens ohne Suchen sehen, was heute ansteht."""
+        panel, panel_layout = self._task_panel(
+            "Heute",
+            "Heutige Lieferungen und fällige Anrufe. Doppelklick öffnet Bestellung bzw. Kunde.",
+            "TAGESARBEIT",
+        )
+        lists = QHBoxLayout()
+        lists.setSpacing(16)
+        self.today_deliveries_table = self._compact_table(TODAY_DELIVERY_COLUMNS)
+        self.today_contacts_table = self._compact_table(TODAY_CONTACT_COLUMNS)
+        self.today_deliveries_empty = QLabel("Heute keine offenen Lieferungen.")
+        self.today_contacts_empty = QLabel("Heute keine fälligen Anrufe.")
+        for title, table, empty in (
+            ("Heute zu liefern", self.today_deliveries_table, self.today_deliveries_empty),
+            ("Heute anrufen", self.today_contacts_table, self.today_contacts_empty),
+        ):
+            column = QVBoxLayout()
+            heading = QLabel(title)
+            heading.setObjectName("stepTitle")
+            empty.setObjectName("muted")
+            column.addWidget(heading)
+            column.addWidget(table)
+            column.addWidget(empty)
+            column.addStretch()
+            lists.addLayout(column, 1)
+        panel_layout.addLayout(lists)
+        self.today_deliveries_table.doubleClicked.connect(
+            lambda index: self._emit_row_id(self.today_deliveries_table, index.row(), self.order_selected)
+        )
+        self.today_contacts_table.doubleClicked.connect(
+            lambda index: self._emit_row_id(self.today_contacts_table, index.row(), self.customer_selected)
+        )
+        return panel
+
+    def _compact_table(self, columns: tuple[str, ...]) -> QTableWidget:
+        table = DataTable(0, len(columns))
+        table.setHorizontalHeaderLabels(columns)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        table.verticalHeader().setVisible(False)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        bind_table_height(table, min_rows=2, max_rows=6)
+        return table
+
+    def _emit_row_id(self, table: QTableWidget, row: int, signal) -> None:
+        item = table.item(row, 0)
+        value = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        if value is not None:
+            signal.emit(int(value))
+
+    def _fill_compact_table(self, table: QTableWidget, empty: QLabel, rows: list[tuple[int, tuple[str, ...]]]) -> None:
+        table.setRowCount(len(rows))
+        for row_index, (row_id, values) in enumerate(rows):
+            for column, value in enumerate(values):
+                cell = QTableWidgetItem(value)
+                if column == 0:
+                    cell.setData(Qt.ItemDataRole.UserRole, row_id)
+                table.setItem(row_index, column, cell)
+        table.setVisible(bool(rows))
+        empty.setVisible(not rows)
+
+    def show_today(self, orders, contacts, today: str) -> None:
+        self._fill_compact_table(
+            self.today_deliveries_table,
+            self.today_deliveries_empty,
+            [
+                (order.id, (order.customer.name, order.delivery_slot or "", status_regeln.anzeige(order.status)))
+                for order in orders
+            ],
+        )
+        self._fill_compact_table(
+            self.today_contacts_table,
+            self.today_contacts_empty,
+            [
+                (
+                    customer.id,
+                    (
+                        customer.name,
+                        customer.phone or "",
+                        "heute" if customer.next_contact_date == today else to_display_date(customer.next_contact_date),
+                    ),
+                )
+                for customer in contacts
+            ],
+        )
 
     def _customer_task(self) -> QWidget:
         panel, panel_layout = self._task_panel(
@@ -120,6 +223,7 @@ class WorkStartPanel(QWidget):
         self.customer_search_button.setFixedWidth(max(170, self.customer_search_button.sizeHint().width()))
         self.customer_search_button.clicked.connect(lambda _checked=False: self.customer_search_requested.emit())
         panel_layout.addWidget(self.customer_search_button, 0, Qt.AlignmentFlag.AlignLeft)
+
         panel_layout.addStretch()
         return panel
 
@@ -129,17 +233,15 @@ class WorkStartPanel(QWidget):
             "Zurückgebrachte Lieferscheine auswählen, Mengen prüfen und Rechnung erstellen.",
             "RÜCKLAUF",
         )
-        self.returns_table = QTableWidget(0, len(RETURN_COLUMNS))
+        self.returns_table = DataTable(0, len(RETURN_COLUMNS))
         self.returns_table.setHorizontalHeaderLabels(RETURN_COLUMNS)
         self.returns_table.setMinimumWidth(320)
         bind_table_height(self.returns_table, min_rows=3, max_rows=8)
         self.returns_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.returns_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.returns_table.verticalHeader().setVisible(False)
+        self.returns_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.returns_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.returns_table.setColumnWidth(1, 118)
-        self.returns_table.setColumnWidth(2, 94)
-        self.returns_table.setColumnWidth(3, 72)
         self.returns_table.itemSelectionChanged.connect(self.update_return_button)
         self.returns_table.doubleClicked.connect(self.open_selected_return)
         panel_layout.addWidget(self.returns_table)
@@ -176,6 +278,11 @@ class WorkStartPanel(QWidget):
             returns = list_open_delivery_returns(session)
             self.show_returns(returns)
             self._update_metrics(session, returns)
+            today = date.today().isoformat()
+            since = (date.today() - timedelta(days=CONTACT_LOOKBACK_DAYS)).isoformat()
+            self.show_today(
+                list_orders_for_delivery_date(session, today), list_contacts_due_until(session, today, since), today
+            )
         finally:
             if session is not None:
                 session.close()
@@ -185,7 +292,7 @@ class WorkStartPanel(QWidget):
         summary = get_workload_summary(session)
         self.metric_orders.set_value(str(summary.open_orders))
         self.metric_returns.set_value(str(len(returns)))
-        self.metric_invoices.set_value(f"{summary.open_invoice_amount_cents / 100:.2f} EUR".replace(".", ","))
+        self.metric_invoices.set_value(euro(summary.open_invoice_amount_cents))
 
     def open_selected_customer(self) -> None:
         if self._is_refreshing:

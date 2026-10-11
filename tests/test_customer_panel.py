@@ -145,3 +145,90 @@ def test_customer_panel_back_button_emits_back_requested():
     panel.back_button.click()
 
     spy.assert_called_once()
+
+
+def test_customer_list_search_and_jump_from_customer_file(session, tmp_path):
+    _app()
+    from getraenkeladen_tool.config import AppConfig
+    from getraenkeladen_tool.db import bootstrap_database, create_session_factory
+    from getraenkeladen_tool.ui.main_window import MAIN_TABS, MainWindow
+
+    config = AppConfig(base_dir=tmp_path / "app")
+    bootstrap_database(config)
+    factory = create_session_factory(config)
+    db = factory()
+    nord = create_customer(
+        db, CustomerCreate(name="Cafe Nord", folder_path=str(tmp_path / "Kunden" / "Nord"), address="Hauptstr. 1")
+    )
+    create_customer(
+        db, CustomerCreate(name="Metzgerei Karl", folder_path=str(tmp_path / "Kunden" / "Karl"), address="Marktplatz 2")
+    )
+    nord_id = nord.id
+    db.close()
+
+    window = MainWindow(session_factory=factory, config=config)
+    window.edit_customer_from_folder(nord_id)
+
+    panel = window.customer_panel
+    assert window.management_workspace.currentWidget() is panel
+    assert panel.customer_name.text() == "Cafe Nord"
+    assert panel.back_button.text() == "Zurück zur Kundenakte"
+
+    panel.search_field.setText("markt")
+    visible = [panel.customers_table.item(r, 0).text() for r in range(panel.customers_table.rowCount()) if not panel.customers_table.isRowHidden(r)]
+    assert visible == ["Metzgerei Karl"]
+
+    panel.back_button.click()
+    assert window.navigation.currentRow() == MAIN_TABS.index("Kunden")
+    assert panel.back_button.text() == "Zurück zur Verwaltung"
+
+    # Die Kundenakte laedt im Hintergrund; vor Testende fertig werden lassen.
+    import time
+
+    from PySide6.QtWidgets import QApplication
+
+    deadline = time.time() + 10
+    while window.customer_folder_panel._is_customer_loading and time.time() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.02)
+    assert not window.customer_folder_panel._is_customer_loading
+
+
+def test_customer_form_edits_rhythm_priority_and_abo(session, tmp_path):
+    # Rhythmus selbst eintragbar (Wunsch Thomas 2026-10-11); 0 = Standard aus Einstellungen.
+    _app()
+    from getraenkeladen_tool.models import Customer
+    from getraenkeladen_tool.ui.customer_panel import CustomerPanel
+
+    customer = Customer(
+        name="Cafe Nord",
+        folder_path=str(tmp_path / "Kunden" / "Cafe Nord"),
+        is_active=True,
+        rhythm_weeks=4,
+        priority=2,
+        abo_note="alle 2 Wochen 4 Kisten",
+        source_file="Lieferkunden Liste.xlsx",
+    )
+    session.add(customer)
+    session.commit()
+    customer_id = customer.id
+    panel = CustomerPanel(session_factory=lambda: session)
+    panel.load_customer_by_id(customer_id)
+    assert panel.rhythm_weeks.value() == 4
+    assert panel.priority.value() == 2
+    assert panel.abo_note.text() == "alle 2 Wochen 4 Kisten"
+
+    panel.rhythm_weeks.setValue(6)
+    panel.save_customer()
+
+    session.expire_all()
+    stored = session.get(Customer, customer_id)
+    assert stored.rhythm_weeks == 6
+    assert stored.priority == 2
+    # Das Formular kennt keine Herkunft - sie darf beim Speichern nicht verloren gehen.
+    assert stored.source_file == "Lieferkunden Liste.xlsx"
+
+    panel.rhythm_weeks.setValue(0)
+    panel.save_customer()
+    session.expire_all()
+    assert session.get(Customer, customer_id).rhythm_weeks is None

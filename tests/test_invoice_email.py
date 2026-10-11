@@ -62,6 +62,8 @@ def test_bootstrap_adds_invoice_email_column_to_existing_database(tmp_path):
     engine = _create_engine(config.database_path)
     with engine.begin() as connection:
         connection.execute(text("ALTER TABLE customers DROP COLUMN invoice_email"))
+        # Alt-Datenbanken stammen aus der Zeit vor der Schema-Version.
+        connection.execute(text("DROP TABLE schema_version"))
     assert "invoice_email" not in {c["name"] for c in inspect(engine).get_columns("customers")}
 
     bootstrap_database(config)

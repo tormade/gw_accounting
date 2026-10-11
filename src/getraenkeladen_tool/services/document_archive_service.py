@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session, selectinload
 from openpyxl import load_workbook
 
 from ..kern.regeln.zahlung import faelligkeitsdatum
-from ..models import DEFAULT_VAT_RATE_PERCENT, Document
+from ..models import DEFAULT_VAT_RATE_PERCENT, Document, DocumentLine
 from . import e_invoice_service
 from .company_profile_service import get_company_profile
 from .document_service import _latest_customer_excel
@@ -16,6 +16,7 @@ from .excel_service import (
     build_invoice_workbook,
 )
 from .pdf_service import build_document_pdf
+from .document_event_service import log_document_event
 from .settings_service import is_e_invoice_enabled
 
 
@@ -23,12 +24,24 @@ def list_documents_by_type(session: Session, document_type: str) -> list[Documen
     return list(
         session.scalars(
             select(Document)
-            .options(selectinload(Document.customer))
+            .options(selectinload(Document.customer), selectinload(Document.order))
             .where(Document.document_type == document_type)
             .where(Document.number_released == False)  # noqa: E712
             .order_by(Document.delivery_date.desc(), Document.id.desc())
         )
     )
+
+
+def document_totals(session: Session, document_ids: list[int]) -> dict[int, int]:
+    """Brutto je Beleg aus der gespeicherten Summenzeile des Snapshots."""
+    if not document_ids:
+        return {}
+    rows = session.execute(
+        select(DocumentLine.document_id, DocumentLine.total_cents)
+        .where(DocumentLine.document_id.in_(document_ids))
+        .where(DocumentLine.line_type == "summary")
+    )
+    return {document_id: total for document_id, total in rows}
 
 
 def regenerate_document_asset(session: Session, document_id: int, asset: str) -> Document:
@@ -52,8 +65,14 @@ def regenerate_document_asset(session: Session, document_id: int, asset: str) ->
         content = _content_from_workbook(document)
     line_items, deposit_returns = content
 
+    bezug = None
+    if document.document_type == "Gutschrift" and document.reference_document_id is not None:
+        invoice = session.get(Document, document.reference_document_id)
+        if invoice is not None:
+            bezug = (invoice.document_number, invoice.delivery_date)
+
     if asset == "pdf":
-        e_rechnung_folgt = document.document_type == "Rechnung" and is_e_invoice_enabled(session)
+        e_rechnung_folgt = document.document_type in {"Rechnung", "Gutschrift"} and is_e_invoice_enabled(session)
         build_document_pdf(
             Path(document.pdf_path),
             document.document_type,
@@ -64,6 +83,7 @@ def regenerate_document_asset(session: Session, document_id: int, asset: str) ->
             document_date=document.delivery_date,
             customer_address=document.customer.address,
             delivery_fee_enabled=bool(document.delivery_fee_enabled),
+            delivery_fee_cents=document.delivery_fee_cents,
             note_text=document.delivery_comment,
             footer_text=document.footer_text,
             embed_fonts=e_rechnung_folgt,
@@ -83,8 +103,17 @@ def regenerate_document_asset(session: Session, document_id: int, asset: str) ->
                 positionen=line_items,
                 pfand_rueckgaben=deposit_returns,
                 lieferpauschale_aktiv=bool(document.delivery_fee_enabled),
+                lieferpauschale_cents=document.delivery_fee_cents,
                 company_profile=get_company_profile(session),
+                type_code=(
+                    e_invoice_service.CREDIT_NOTE_TYPE_CODE
+                    if document.document_type == "Gutschrift"
+                    else e_invoice_service.INVOICE_TYPE_CODE
+                ),
+                bezug=bezug,
             )
+        log_document_event(session, document.id, "neu_erzeugt", "PDF")
+        session.commit()
         return document
 
     excel_path = Path(document.excel_path)
@@ -92,7 +121,7 @@ def regenerate_document_asset(session: Session, document_id: int, asset: str) ->
         Path(document.customer.folder_path),
         exclude_path=excel_path,
     )
-    if document.document_type == "Rechnung":
+    if document.document_type in {"Rechnung", "Gutschrift"}:
         build_invoice_workbook(
             excel_path,
             document.customer.name,
@@ -101,8 +130,10 @@ def regenerate_document_asset(session: Session, document_id: int, asset: str) ->
             document_date=document.delivery_date,
             deposit_returns=deposit_returns,
             delivery_fee_enabled=bool(document.delivery_fee_enabled),
+            delivery_fee_cents=document.delivery_fee_cents,
             invoice_footer_text=document.footer_text,
             source_workbook_path=source_workbook_path,
+            document_title=document.document_type,
         )
     else:
         build_delivery_note_workbook(
@@ -113,10 +144,13 @@ def regenerate_document_asset(session: Session, document_id: int, asset: str) ->
             document_date=document.delivery_date,
             deposit_returns=deposit_returns,
             delivery_fee_enabled=bool(document.delivery_fee_enabled),
+            delivery_fee_cents=document.delivery_fee_cents,
             delivery_comment=document.delivery_comment,
             footer_text=document.footer_text,
             source_workbook_path=source_workbook_path,
         )
+    log_document_event(session, document.id, "neu_erzeugt", "Excel")
+    session.commit()
     return document
 
 

@@ -294,3 +294,40 @@ def test_regenerate_document_asset_prefers_snapshot_over_manually_changed_excel(
     pdf_text = Path(document.pdf_path).read_bytes().decode("latin-1")
     assert "Original Position" in pdf_text
     assert "Von Hand veraendert" not in pdf_text
+
+
+def test_regenerating_keeps_the_individual_delivery_fee(session, tmp_path, monkeypatch):
+    """Vorher fiel ein frei gesetzter Betrag beim Neu-Erzeugen auf 3,90 EUR zurueck."""
+    from getraenkeladen_tool.models import Customer, Product
+    from getraenkeladen_tool.schemas import OrderCreate, OrderLineCreate
+    from getraenkeladen_tool.services import document_archive_service
+    from getraenkeladen_tool.services.order_service import create_order, create_order_invoice
+
+    customer = Customer(name="Cafe Fee", folder_path=str(tmp_path / "Kunden" / "Cafe Fee"), is_active=True)
+    product = Product(name="Wasser", unit="Kiste", standard_price_cents=1299, is_active=True)
+    session.add_all([customer, product])
+    session.commit()
+    order = create_order(
+        session,
+        OrderCreate(
+            order_number="AUF-FEE",
+            customer_id=customer.id,
+            order_date="2026-07-01",
+            delivery_date="2026-07-02",
+            lines=[OrderLineCreate(product_id=product.id, quantity=1)],
+        ),
+    )
+    invoice = create_order_invoice(session, order.id, "RE-FEE", delivery_fee_enabled=True, delivery_fee_cents=500)
+
+    captured = {}
+    monkeypatch.setattr(
+        document_archive_service, "build_document_pdf", lambda *args, **kwargs: captured.setdefault("pdf", kwargs)
+    )
+    monkeypatch.setattr(
+        document_archive_service, "build_invoice_workbook", lambda *args, **kwargs: captured.setdefault("excel", kwargs)
+    )
+    document_archive_service.regenerate_document_asset(session, invoice.id, "pdf")
+    document_archive_service.regenerate_document_asset(session, invoice.id, "excel")
+
+    assert captured["pdf"]["delivery_fee_cents"] == 500
+    assert captured["excel"]["delivery_fee_cents"] == 500

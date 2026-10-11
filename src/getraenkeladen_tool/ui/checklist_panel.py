@@ -1,6 +1,9 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
 
+from .components.format import euro
+from .components.data_table import DataTable, configure_columns
+from .components.message_bar import report
 from ..services.checklist_service import (
     confirm_product_alias,
     list_checklist_issues,
@@ -27,6 +30,17 @@ CHECKLIST_ACTIONS = {
 }
 
 
+CHECKLIST_HELP_TEXT = (
+    "Hier landen Konflikte, die der Excel-Import oder eine Bestellung nicht automatisch "
+    "klären konnte - z. B. ein Preis in der Kunden-Excel weicht vom zentralen Artikelpreis "
+    "ab, oder ein Artikelname ähnelt einem bereits bekannten.\n\n"
+    "Prüfpunkt in der Liste anklicken, rechts die Details prüfen und entscheiden. Danach gilt "
+    "er als erledigt und blockiert keine Bestellung mehr - über \"Wieder öffnen\" bei Bedarf "
+    "zurückholbar.\n\n"
+    "Keine Prüfpunkte in der Liste heißt: aktuell nichts zu klären."
+)
+
+
 class ChecklistPanel(QWidget):
     back_requested = Signal()
 
@@ -39,10 +53,11 @@ class ChecklistPanel(QWidget):
 
         self.summary_label = QLabel("Prüfpunkte werden nach Blockerwirkung gesammelt und priorisiert.")
         self.summary_label.setObjectName("muted")
-        self.issue_table = QTableWidget(0, len(CHECKLIST_COLUMNS))
+        self.issue_table = DataTable(0, len(CHECKLIST_COLUMNS))
         self.issue_table.setHorizontalHeaderLabels(CHECKLIST_COLUMNS)
         bind_table_height(self.issue_table, min_rows=4, max_rows=14)
-        self.issue_table.setAlternatingRowColors(True)
+        self.issue_table.bind_row_map(self.issue_ids_by_row)
+        self.issue_table.empty_text = "Keine Prüfpunkte vorhanden."
         self.issue_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.issue_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.issue_table.horizontalHeader().setStretchLastSection(True)
@@ -88,11 +103,21 @@ class ChecklistPanel(QWidget):
         self.back_button = QPushButton("Zurück zur Verwaltung")
         set_button_role(self.back_button, "quiet")
         self.back_button.clicked.connect(lambda _checked=False: self.back_requested.emit())
+        self.help_button = QPushButton("?")
+        self.help_button.setObjectName("helpButton")
+        set_button_role(self.help_button, "quiet")
+        self.help_button.clicked.connect(self.show_help)
+        header_actions = QWidget()
+        header_actions_layout = QHBoxLayout(header_actions)
+        header_actions_layout.setContentsMargins(0, 0, 0, 0)
+        header_actions_layout.setSpacing(8)
+        header_actions_layout.addWidget(self.back_button)
+        header_actions_layout.addWidget(self.help_button)
         layout.addWidget(
             PageHeader(
                 "Prüfpunkte",
                 "Blockierende Konflikte bewusst entscheiden, bevor sie Bestellungen stören.",
-                self.back_button,
+                header_actions,
             )
         )
 
@@ -180,7 +205,7 @@ class ChecklistPanel(QWidget):
                         for value in (
                             product.article_number or "",
                             product.unit,
-                            f"{product.standard_price_cents / 100:.2f} EUR",
+                            euro(product.standard_price_cents),
                         )
                         if value
                     ),
@@ -201,7 +226,7 @@ class ChecklistPanel(QWidget):
         self.show_issues(rows)
 
     def show_issues(self, rows: list) -> None:
-        self.issue_ids_by_row = {}
+        self.issue_ids_by_row.clear()
         self.issue_rows_by_id = {row.id: row for row in rows}
         open_count = sum(1 for row in rows if row.status != "erledigt")
         self.issue_table.setUpdatesEnabled(False)
@@ -262,6 +287,9 @@ class ChecklistPanel(QWidget):
         self.confirm_product_alias_button.setVisible(is_alias)
         self.use_list_value_button.setVisible(is_customer)
         self.use_folder_value_button.setVisible(is_customer)
+
+    def show_help(self) -> None:
+        QMessageBox.information(self, "Hilfe: Prüfpunkte", CHECKLIST_HELP_TEXT)
 
     def resolve_selected_issue(self) -> None:
         self._update_selected_issue("erledigt")

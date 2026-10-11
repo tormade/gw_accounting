@@ -93,7 +93,7 @@ def test_every_application_push_button_has_a_semantic_role():
         unassigned = [
             (button.objectName(), button.text())
             for button in window.findChildren(QPushButton)
-            if button.property("role") not in {"primary", "secondary", "danger", "quiet"}
+            if button.property("role") not in {"primary", "secondary", "danger", "quiet", "critical"}
         ]
 
         assert unassigned == []

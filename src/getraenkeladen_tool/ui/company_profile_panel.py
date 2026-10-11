@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .components.message_bar import report
 from ..models import CompanyProfile
 from ..schemas import CompanyProfileUpdate
 from ..services.company_profile_service import company_profile_has_placeholders, get_company_profile, update_company_profile
@@ -38,6 +39,14 @@ COMPANY_PROFILE_FIELDS = (
     ("handelsregister_nr", "Handelsregister-Nr."),
     ("handelsregistergericht", "Registergericht"),
     ("geschaeftsfuehrer", "Geschäftsführer"),
+)
+COMPANY_PROFILE_HELP_TEXT = (
+    "Diese Angaben stehen künftig auf jeder Rechnung und werden ab 01.01.2027 auch für die "
+    "E-Rechnung gesetzlich benötigt (Wachstumschancengesetz).\n\n"
+    "USt-IdNr., Steuernummer und IBAN sind Pflicht - erst wenn hier keine Platzhalter mehr "
+    "stehen, lässt sich unten \"E-Rechnung für neue Rechnungen aktivieren\" einschalten.\n\n"
+    "Solange der Schalter aus ist, ändert sich am gewohnten Rechnungs-PDF nichts - es wird "
+    "einfach wie bisher erzeugt."
 )
 
 
@@ -136,12 +145,22 @@ class CompanyProfilePanel(QWidget):
         self.back_button = QPushButton("Zurück zur Verwaltung")
         set_button_role(self.back_button, "quiet")
         self.back_button.clicked.connect(lambda _checked=False: self.back_requested.emit())
+        self.help_button = QPushButton("?")
+        self.help_button.setObjectName("helpButton")
+        set_button_role(self.help_button, "quiet")
+        self.help_button.clicked.connect(self.show_help)
+        header_actions = QWidget()
+        header_actions_layout = QHBoxLayout(header_actions)
+        header_actions_layout.setContentsMargins(0, 0, 0, 0)
+        header_actions_layout.setSpacing(8)
+        header_actions_layout.addWidget(self.back_button)
+        header_actions_layout.addWidget(self.help_button)
         layout.addWidget(
             PageHeader(
                 "Firmendaten",
                 "Pflichtangaben für Rechnungskopf und E-Rechnung. Ohne echte Werte hier bleibt die "
                 "E-Rechnung ausgeschaltet.",
-                self.back_button,
+                header_actions,
             )
         )
 
@@ -226,6 +245,9 @@ class CompanyProfilePanel(QWidget):
                 "Firmendaten sind vollständig. Die E-Rechnung kann aktiviert werden."
             )
 
+    def show_help(self) -> None:
+        QMessageBox.information(self, "Hilfe: Firmendaten & E-Rechnung", COMPANY_PROFILE_HELP_TEXT)
+
     def save_company_profile(self) -> None:
         if self.session_factory is None:
             self.status_label.setText("Keine Datenbankverbindung vorhanden.")
@@ -255,7 +277,7 @@ class CompanyProfilePanel(QWidget):
             return
         self._has_placeholders = company_profile_has_placeholders(result)
         self._update_e_invoice_hint()
-        self.status_label.setText("Firmendaten gespeichert.")
+        report(self, "Firmendaten gespeichert.")
 
     def toggle_e_invoice(self, checked: bool) -> None:
         if self.session_factory is None:
@@ -279,7 +301,7 @@ class CompanyProfilePanel(QWidget):
         )
 
     def _show_toggle_result(self, enabled: object) -> None:
-        self.status_label.setText("E-Rechnung aktiviert." if enabled else "E-Rechnung deaktiviert.")
+        report(self, "E-Rechnung aktiviert." if enabled else "E-Rechnung deaktiviert.")
 
     def _show_error(self, error: Exception | str) -> None:
         self.status_label.setText(f"Fehler: {str(error).strip() or type(error).__name__}")

@@ -120,3 +120,46 @@ def test_untouched_row_is_saved_without_override_flag(session):
     lines = panel._order_lines_from_table()
     assert lines[0].quantity == 5
     assert lines[0].price_is_override is False
+
+
+def _panel_with_line(session, monkeypatch):
+    customer, product = _seed(session)
+    panel = _panel(lambda: session)
+    panel.refresh_master_data()
+    panel.customer_select.select_value(customer.id)
+    panel.order_number.setText("B-CHECK")
+    panel._append_order_line_to_table("Wasser 12x0,7", 2, 1299, 330, product.id)
+    warnings = []
+    monkeypatch.setattr(panel, "warn_invalid_order_save", lambda message: warnings.append(message))
+    return panel, warnings
+
+
+def test_invalid_quantity_blocks_saving_with_readable_message(session, monkeypatch):
+    _app()
+    from getraenkeladen_tool.models import Order
+
+    panel, warnings = _panel_with_line(session, monkeypatch)
+    panel.order_lines_table.item(0, 1).setText("zwei")
+
+    panel.save_order()
+
+    assert session.query(Order).count() == 0
+    assert len(warnings) == 1
+    assert 'Wasser 12x0,7: Menge "zwei" ist keine ganze Zahl.' in warnings[0]
+    assert "invalid literal" not in warnings[0]
+
+
+def test_unknown_article_is_reported_instead_of_silently_dropped(session, monkeypatch):
+    _app()
+    from PySide6.QtCore import Qt
+    from getraenkeladen_tool.models import Order
+
+    panel, warnings = _panel_with_line(session, monkeypatch)
+    item = panel.order_lines_table.item(0, 0)
+    item.setData(Qt.ItemDataRole.UserRole, None)
+    item.setText("Unbekannter Saft")
+
+    panel.save_order()
+
+    assert session.query(Order).count() == 0
+    assert "Unbekannter Saft: Artikel ist nicht in der Artikelliste" in warnings[0]

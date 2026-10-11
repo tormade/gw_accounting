@@ -1,0 +1,260 @@
+"""Nummerierte Schema-Migrationen der SQLite-Datenbank.
+
+Jede Schemaaenderung bekommt eine eigene Funktion und wird hinten an
+``MIGRATIONS`` angehaengt - nie umsortieren, nie nachtraeglich aendern. Die
+Datenbank merkt sich in ``schema_version``, bis zu welcher Nummer sie schon
+migriert ist; ``bootstrap_database`` fuehrt nur die fehlenden aus.
+"""
+
+from sqlalchemy import inspect, text
+
+
+def migration_1_bisherige_spalten(connection) -> None:
+    """Alle Spaltenergaenzungen aus der Zeit vor der Schema-Version (idempotent)."""
+    inspector = inspect(connection)
+    table_names = inspector.get_table_names()
+
+    if "documents" in table_names:
+        document_columns = {column["name"] for column in inspector.get_columns("documents")}
+        if "datev_export_path" not in document_columns:
+            connection.execute(text("ALTER TABLE documents ADD COLUMN datev_export_path VARCHAR(500)"))
+        if "order_id" not in document_columns:
+            connection.execute(text("ALTER TABLE documents ADD COLUMN order_id INTEGER"))
+        if "number_released" not in document_columns:
+            connection.execute(text("ALTER TABLE documents ADD COLUMN number_released BOOLEAN DEFAULT 0 NOT NULL"))
+        if "delivery_fee_enabled" not in document_columns:
+            connection.execute(text("ALTER TABLE documents ADD COLUMN delivery_fee_enabled BOOLEAN DEFAULT 0 NOT NULL"))
+        if "delivery_fee_cents" not in document_columns:
+            connection.execute(text("ALTER TABLE documents ADD COLUMN delivery_fee_cents INTEGER DEFAULT 390 NOT NULL"))
+        if "delivery_comment" not in document_columns:
+            connection.execute(text("ALTER TABLE documents ADD COLUMN delivery_comment TEXT"))
+        if "footer_text" not in document_columns:
+            connection.execute(text("ALTER TABLE documents ADD COLUMN footer_text TEXT"))
+        connection.execute(
+            text("UPDATE documents SET document_type = 'Lieferschein' WHERE document_type = 'Lieferauftrag'")
+        )
+    if "orders" in table_names:
+        order_columns = {column["name"] for column in inspector.get_columns("orders")}
+        if "number_released" not in order_columns:
+            connection.execute(text("ALTER TABLE orders ADD COLUMN number_released BOOLEAN DEFAULT 0 NOT NULL"))
+    if "order_lines" in table_names:
+        order_line_columns = {column["name"] for column in inspector.get_columns("order_lines")}
+        if "price_is_override" not in order_line_columns:
+            connection.execute(
+                text("ALTER TABLE order_lines ADD COLUMN price_is_override BOOLEAN DEFAULT 0 NOT NULL")
+            )
+        if "vat_rate_percent" not in order_line_columns:
+            connection.execute(
+                text("ALTER TABLE order_lines ADD COLUMN vat_rate_percent FLOAT DEFAULT 19.0 NOT NULL")
+            )
+    if "document_lines" in table_names:
+        document_line_columns = {column["name"] for column in inspector.get_columns("document_lines")}
+        if "vat_rate_percent" not in document_line_columns:
+            connection.execute(
+                text("ALTER TABLE document_lines ADD COLUMN vat_rate_percent FLOAT DEFAULT 19.0 NOT NULL")
+            )
+    if "open_items" in table_names:
+        open_item_columns = {column["name"] for column in inspector.get_columns("open_items")}
+        if "document_date" not in open_item_columns:
+            connection.execute(text("ALTER TABLE open_items ADD COLUMN document_date VARCHAR(20)"))
+        if "due_date" not in open_item_columns:
+            connection.execute(text("ALTER TABLE open_items ADD COLUMN due_date VARCHAR(20)"))
+    if "customers" in table_names:
+        customer_columns = {column["name"] for column in inspector.get_columns("customers")}
+        if "is_active" not in customer_columns:
+            connection.execute(text("ALTER TABLE customers ADD COLUMN is_active BOOLEAN DEFAULT 1 NOT NULL"))
+        if "source_file" not in customer_columns:
+            connection.execute(text("ALTER TABLE customers ADD COLUMN source_file VARCHAR(500)"))
+        if "source_row" not in customer_columns:
+            connection.execute(text("ALTER TABLE customers ADD COLUMN source_row INTEGER"))
+        if "phone" not in customer_columns:
+            connection.execute(text("ALTER TABLE customers ADD COLUMN phone VARCHAR(100)"))
+        if "invoice_email" not in customer_columns:
+            connection.execute(text("ALTER TABLE customers ADD COLUMN invoice_email VARCHAR(200)"))
+    if "products" in table_names:
+        product_columns = {column["name"] for column in inspector.get_columns("products")}
+        if "default_deposit_cents" not in product_columns:
+            connection.execute(text("ALTER TABLE products ADD COLUMN default_deposit_cents INTEGER DEFAULT 0 NOT NULL"))
+        if "source_file" not in product_columns:
+            connection.execute(text("ALTER TABLE products ADD COLUMN source_file VARCHAR(500)"))
+        if "source_row" not in product_columns:
+            connection.execute(text("ALTER TABLE products ADD COLUMN source_row INTEGER"))
+    if "onboarding_issues" in table_names:
+        issue_columns = {column["name"] for column in inspector.get_columns("onboarding_issues")}
+        if "status" not in issue_columns:
+            connection.execute(text("ALTER TABLE onboarding_issues ADD COLUMN status VARCHAR(30) DEFAULT 'offen' NOT NULL"))
+    if "product_aliases" in table_names:
+        alias_columns = {column["name"] for column in inspector.get_columns("product_aliases")}
+        if "status" not in alias_columns:
+            connection.execute(text("ALTER TABLE product_aliases ADD COLUMN status VARCHAR(30) DEFAULT 'offen' NOT NULL"))
+    if "customer_assortment_items" in table_names:
+        assortment_columns = {column["name"] for column in inspector.get_columns("customer_assortment_items")}
+        if "is_active" not in assortment_columns:
+            connection.execute(text("ALTER TABLE customer_assortment_items ADD COLUMN is_active BOOLEAN DEFAULT 1 NOT NULL"))
+        if "source_file" not in assortment_columns:
+            connection.execute(text("ALTER TABLE customer_assortment_items ADD COLUMN source_file VARCHAR(500)"))
+        if "price_decision" not in assortment_columns:
+            connection.execute(
+                text("ALTER TABLE customer_assortment_items ADD COLUMN price_decision VARCHAR(30) DEFAULT 'offen' NOT NULL")
+            )
+
+
+def migration_2_eindeutige_nummern(connection) -> None:
+    """Doppelte Beleg- und Auftragsnummern auch in der Datenbank verhindern.
+
+    Die Services pruefen schon vorher und melden es verstaendlich; der Index ist
+    die letzte Sicherung, falls ein Weg die Pruefung umgeht. Gibt es bereits
+    Dubletten, wird der Index nicht angelegt, sondern ein Pruefpunkt erzeugt -
+    nichts wird automatisch umbenannt oder geloescht.
+    """
+    tables = set(inspect(connection).get_table_names())
+    if "documents" in tables:
+        duplicates = connection.execute(
+            text(
+                "SELECT document_type, document_number FROM documents WHERE number_released = 0 "
+                "GROUP BY document_type, document_number HAVING COUNT(*) > 1"
+            )
+        ).fetchall()
+        if duplicates:
+            _report_duplicates(connection, "Belegnummer", [f"{kind} {number}" for kind, number in duplicates])
+        else:
+            connection.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS ux_documents_type_number "
+                    "ON documents (document_type, document_number) WHERE number_released = 0"
+                )
+            )
+    if "orders" in tables:
+        duplicates = connection.execute(
+            text(
+                "SELECT order_number FROM orders WHERE number_released = 0 AND status != 'archiviert' "
+                "GROUP BY order_number HAVING COUNT(*) > 1"
+            )
+        ).fetchall()
+        if duplicates:
+            _report_duplicates(connection, "Auftragsnummer", [number for (number,) in duplicates])
+        else:
+            connection.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS ux_orders_number "
+                    "ON orders (order_number) WHERE number_released = 0 AND status != 'archiviert'"
+                )
+            )
+
+
+def _report_duplicates(connection, field_name: str, values: list[str]) -> None:
+    if "onboarding_issues" not in set(inspect(connection).get_table_names()):
+        return
+    connection.execute(
+        text(
+            "INSERT INTO onboarding_issues "
+            "(customer_name, source_file, issue_type, field_name, list_value, folder_value, message, status, created_at) "
+            "VALUES (:customer, :source, :kind, :field, :values, NULL, :message, 'offen', datetime('now'))"
+        ),
+        {
+            "customer": "(Datenbank)",
+            "source": "Datenbankpruefung",
+            "kind": "doppelte_nummer",
+            "field": field_name,
+            "values": ", ".join(values),
+            "message": f"Doppelte {field_name} gefunden: {', '.join(values)}. Bitte eine davon umbenennen.",
+        },
+    )
+
+
+def migration_3_zahlungen(connection) -> None:
+    """Bisher "bezahlt" markierte Posten bekommen eine Zahlung ueber den vollen Betrag.
+
+    Teilzahlungen hatten bisher keinen Betrag - die werden nicht geraten, sondern
+    als Pruefpunkt vorgelegt, damit der gezahlte Betrag nachgetragen werden kann.
+    """
+    tables = set(inspect(connection).get_table_names())
+    if "open_items" not in tables or "payments" not in tables:
+        return
+    connection.execute(
+        text(
+            "INSERT INTO payments (open_item_id, payment_date, amount_cents, note, created_at) "
+            "SELECT id, COALESCE(document_date, date('now')), amount_cents, "
+            "'Aus bisheriger Markierung \"bezahlt\" übernommen', datetime('now') "
+            "FROM open_items WHERE status = 'bezahlt' "
+            "AND id NOT IN (SELECT open_item_id FROM payments)"
+        )
+    )
+    partial = connection.execute(
+        text("SELECT document_number FROM open_items WHERE status = 'teilbezahlt'")
+    ).fetchall()
+    if partial and "onboarding_issues" in tables:
+        numbers = ", ".join(number for (number,) in partial)
+        connection.execute(
+            text(
+                "INSERT INTO onboarding_issues "
+                "(customer_name, source_file, issue_type, field_name, list_value, folder_value, message, status, created_at) "
+                "VALUES ('(Rechnungen)', 'Datenbankpruefung', 'teilzahlung_ohne_betrag', 'Zahlung', :numbers, NULL, "
+                ":message, 'offen', datetime('now'))"
+            ),
+            {
+                "numbers": numbers,
+                "message": f"Teilbezahlte Rechnungen ohne Betrag: {numbers}. "
+                "Bitte unter Rechnungen den gezahlten Betrag über \"Zahlung erfassen\" nachtragen.",
+            },
+        )
+
+
+def migration_4_gutschrift_bezug(connection) -> None:
+    """Gutschriften verweisen auf die stornierte Rechnung."""
+    if "documents" not in set(inspect(connection).get_table_names()):
+        return
+    columns = {column["name"] for column in inspect(connection).get_columns("documents")}
+    if "reference_document_id" not in columns:
+        connection.execute(text("ALTER TABLE documents ADD COLUMN reference_document_id INTEGER"))
+
+
+def migration_5_kundenplanung(connection) -> None:
+    """Rhythmus (Wochen), Prioritaet, letzte Lieferung und Abo aus der Lieferkunden-Liste."""
+    _add_columns(
+        connection,
+        "customers",
+        {
+            "rhythm_weeks": "INTEGER",
+            "priority": "INTEGER",
+            "last_delivery_date": "VARCHAR(20)",
+            "abo_note": "TEXT",
+        },
+    )
+
+
+def _add_columns(connection, table: str, columns: dict[str, str]) -> None:
+    if table not in set(inspect(connection).get_table_names()):
+        return
+    existing = {column["name"] for column in inspect(connection).get_columns(table)}
+    for name, definition in columns.items():
+        if name not in existing:
+            connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {definition}"))
+
+
+MIGRATIONS = (
+    migration_1_bisherige_spalten,
+    migration_2_eindeutige_nummern,
+    migration_3_zahlungen,
+    migration_4_gutschrift_bezug,
+    migration_5_kundenplanung,
+)
+
+
+def current_schema_version(connection) -> int:
+    connection.execute(text("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)"))
+    version = connection.execute(text("SELECT MAX(version) FROM schema_version")).scalar()
+    return int(version or 0)
+
+
+def run_migrations(engine) -> int:
+    with engine.begin() as connection:
+        version = current_schema_version(connection)
+        for number, migration in enumerate(MIGRATIONS, start=1):
+            if number <= version:
+                continue
+            migration(connection)
+            connection.execute(text("DELETE FROM schema_version"))
+            connection.execute(text("INSERT INTO schema_version (version) VALUES (:version)"), {"version": number})
+            version = number
+    return version

@@ -23,12 +23,17 @@ def ist_sepa(zahlart: str | None) -> bool:
     return "sepa" in normalisiert or "lastschrift" in normalisiert
 
 
-def faelligkeitsdatum(belegart: str, zahlart: str | None, belegdatum: str) -> str | None:
-    """Faelligkeit nur bei Ueberweisung: Belegdatum plus Zahlungsziel."""
+def faelligkeitsdatum(
+    belegart: str,
+    zahlart: str | None,
+    belegdatum: str,
+    zahlungsziel_tage: int = UEBERWEISUNG_ZAHLUNGSZIEL_TAGE,
+) -> str | None:
+    """Faelligkeit nur bei Ueberweisung: Belegdatum plus Zahlungsziel (einstellbar)."""
     if belegart != RECHNUNG or not ist_ueberweisung(zahlart):
         return None
     try:
-        gerechnet = date.fromisoformat(belegdatum) + timedelta(days=UEBERWEISUNG_ZAHLUNGSZIEL_TAGE)
+        gerechnet = date.fromisoformat(belegdatum) + timedelta(days=zahlungsziel_tage)
     except ValueError:
         return None
     return gerechnet.isoformat()
@@ -39,6 +44,7 @@ def fusstext(
     zahlart: str | None,
     belegdatum: str,
     vorgabe: str | None = None,
+    zahlungsziel_tage: int = UEBERWEISUNG_ZAHLUNGSZIEL_TAGE,
 ) -> str | None:
     """Zahlungshinweis fuer den Belegfuss.
 
@@ -50,10 +56,15 @@ def fusstext(
     if belegart != RECHNUNG:
         return None
     if ist_ueberweisung(zahlart):
-        faellig = faelligkeitsdatum(belegart, zahlart, belegdatum)
+        faellig = faelligkeitsdatum(belegart, zahlart, belegdatum, zahlungsziel_tage)
         if faellig is not None:
-            return f"Bitte ueberweisen Sie den Rechnungsbetrag bis zum {faellig}."
-        return "Bitte ueberweisen Sie den Rechnungsbetrag."
+            return f"Bitte überweisen Sie den Rechnungsbetrag bis zum {_deutsches_datum(faellig)}."
+        return "Bitte überweisen Sie den Rechnungsbetrag."
     if ist_sepa(zahlart):
         return SEPA_FUSSTEXT
     return None
+
+
+def _deutsches_datum(iso_datum: str) -> str:
+    """2026-07-08 -> 08.07.2026, so wie es auf einer deutschen Rechnung steht."""
+    return date.fromisoformat(iso_datum).strftime("%d.%m.%Y")

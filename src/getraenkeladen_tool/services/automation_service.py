@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from difflib import SequenceMatcher
 from pathlib import Path
 import re
@@ -8,6 +8,7 @@ from openpyxl import load_workbook
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from ..kern.regeln.zahlung import faelligkeitsdatum, fusstext
 from ..models import Customer, CustomerAssortmentItem, Document, DocumentLine, OpenItem, OnboardingIssue, Order, Product
 from ..schemas import OrderCreate
 
@@ -270,14 +271,10 @@ def list_customer_folder_excel_previews(session: Session, customer_id: int) -> l
 
 def payment_hint_preview(session: Session, customer_id: int, document_date: str) -> PaymentHint:
     customer = _customer_or_error(session, customer_id)
-    if _is_bank_transfer(customer.payment_method):
-        due_date = _due_date(document_date)
-        if due_date is None:
-            return PaymentHint(None, "Bitte ueberweisen Sie den Rechnungsbetrag.")
-        return PaymentHint(due_date, f"Bitte ueberweisen Sie den Rechnungsbetrag bis zum {due_date}.")
-    if _is_sepa(customer.payment_method):
-        return PaymentHint(None, "Rechnungsbetrag wird per Sepa Basis Lastschrift Mandat eingezogen.")
-    return PaymentHint(None, None)
+    return PaymentHint(
+        faelligkeitsdatum("Rechnung", customer.payment_method, document_date),
+        fusstext("Rechnung", customer.payment_method, document_date),
+    )
 
 
 def list_month_end_checks(session: Session, month: str, today: str) -> list[MonthEndCheck]:
@@ -551,19 +548,3 @@ def _path_check(code: str, ok_message: str, raw_path: str | None) -> AssetCheck:
     if raw_path and Path(raw_path).exists():
         return AssetCheck(code.replace("missing_", ""), ok_message, True)
     return AssetCheck(code, ok_message, False)
-
-
-def _is_bank_transfer(payment_method: str | None) -> bool:
-    normalized = (payment_method or "").lower().replace("ü", "ue")
-    return "ueberweisung" in normalized
-
-
-def _is_sepa(payment_method: str | None) -> bool:
-    return "sepa" in (payment_method or "").lower() or "lastschrift" in (payment_method or "").lower()
-
-
-def _due_date(document_date: str) -> str | None:
-    try:
-        return (date.fromisoformat(document_date) + timedelta(days=7)).isoformat()
-    except ValueError:
-        return None

@@ -1,9 +1,12 @@
+import html
 from shiboken6 import isValid
 
-from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from collections.abc import Iterable
 
 from PySide6.QtWidgets import (
+    QMessageBox,
+    QLineEdit,
     QApplication,
     QFormLayout,
     QHBoxLayout,
@@ -11,6 +14,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
     QVBoxLayout,
@@ -19,7 +23,9 @@ from PySide6.QtWidgets import (
 
 
 DEFAULT_ACTION_BUTTON_WIDTH = 190
-BUTTON_ROLES = frozenset({"primary", "secondary", "danger", "quiet"})
+# Untergrenze, damit sehr kurze Texte ("Neu") nicht winzig wirken.
+COMPACT_BUTTON_MIN_WIDTH = 96
+BUTTON_ROLES = frozenset({"primary", "secondary", "danger", "quiet", "critical"})
 
 
 def _fix_label_height(label: QLabel) -> None:
@@ -69,12 +75,37 @@ class PageHeader(QWidget):
 
 
 class ContentSurface(QWidget):
-    def __init__(self) -> None:
+    # Auf sehr breiten Fenstern liess ein ungebremst mitwachsender Inhalt eine
+    # grosse Leerflaeche rechts stehen (Bedienbarkeits-Audit 2026-09-02, Punkt
+    # C.7). Ein erster Versuch mit einem inneren, breitenbegrenzten Widget in
+    # einem QHBoxLayout+addStretch ging schief: Ohne eigenen Stretch-Faktor
+    # bekam das innere Widget trotz Expanding-Policy praktisch keinen Platz -
+    # fast der gesamte verfuegbare Raum landete im Stretch, der Inhalt wurde
+    # auf seine Minimalbreite zusammengedrueckt statt auf die gewuenschte
+    # Maximalbreite begrenzt (an drei Fenstergroessen nachgemessen: 2000px
+    # Fenster -> nur 113px Inhalt). Dieser Ansatz haengt stattdessen direkt an
+    # der tatsaechlich gemessenen Breite in resizeEvent - deterministisch statt
+    # von Qts Stretch-Verteilung zwischen konkurrierenden Layout-Items
+    # abhaengig, an denselben drei Groessen verifiziert.
+    MAX_CONTENT_WIDTH = 1400
+    BASE_MARGIN = 28
+
+    def __init__(self, base_margin: int = BASE_MARGIN, top_margin: int = 26, bottom_margin: int = 28) -> None:
         super().__init__()
         self.setObjectName("contentSurface")
+        self.base_margin = base_margin
+        self.top_margin = top_margin
+        self.bottom_margin = bottom_margin
         self.layout = QVBoxLayout(self)
-        self.layout.setContentsMargins(28, 26, 28, 28)
+        self.layout.setContentsMargins(base_margin, top_margin, base_margin, bottom_margin)
         self.layout.setSpacing(20)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        extra = max(0, self.width() - self.MAX_CONTENT_WIDTH)
+        side_margin = self.base_margin + extra // 2
+        # Setzen der Raender stoesst auch die Neuberechnung umbrechender Labels an.
+        self.layout.setContentsMargins(side_margin, self.top_margin, side_margin, self.bottom_margin)
 
 
 class InspectorPanel(QWidget):
@@ -279,6 +310,8 @@ class SidebarNavigation(QListWidget):
 class AppSidebar(QWidget):
     """Dunkle Seitenleiste mit Marke oben, Navigation und Benutzerblock unten."""
 
+    help_requested = Signal()
+
     def __init__(self, labels: Iterable[str], product_name: str = "Winklmeier") -> None:
         super().__init__()
         self.setObjectName("appSidebar")
@@ -308,6 +341,15 @@ class AppSidebar(QWidget):
         layout.addWidget(self.navigation)
         layout.addStretch()
 
+        # Von jedem Bereich aus erreichbar, nicht nur auf einzelnen Seiten -
+        # bisher gab es nur bei der Bestellaufnahme ueberhaupt Kontexthilfe
+        # (Bedienbarkeits-Audit 2026-09-02, Punkt A.2/B.3).
+        self.help_button = QPushButton("Hilfe")
+        self.help_button.setObjectName("sidebarHelpButton")
+        set_button_role(self.help_button, "quiet")
+        self.help_button.clicked.connect(lambda _checked=False: self.help_requested.emit())
+        layout.addWidget(self.help_button)
+
 
 STATUS_TONES = frozenset({"offen", "warnung", "kritisch", "erledigt", "neutral"})
 
@@ -333,14 +375,79 @@ class StatusPill(QLabel):
         self.set_tone(tone)
 
 
+class NumberSuggestionHint(QLabel):
+    """Gelber Hinweis, wenn eine eingetippte Nummer vom Vorschlag abweicht.
+
+    Leitplanke: Nummern bleiben frei ueberschreibbar - der Hinweis blockiert
+    nichts, er macht eine Luecke oder einen Tippfehler nur sichtbar.
+    """
+
+    def __init__(self, field: QLineEdit) -> None:
+        super().__init__("")
+        self.setObjectName("numberHint")
+        self.setWordWrap(True)
+        self.setVisible(False)
+        self.suggestion: str | None = None
+        self._field = field
+        field.textChanged.connect(self.refresh)
+
+    def set_suggestion(self, suggestion: str | None) -> None:
+        self.suggestion = suggestion
+        self.refresh()
+
+    def refresh(self, _text: str = "") -> None:
+        entered = self._field.text().strip()
+        differs = bool(self.suggestion) and bool(entered) and entered != self.suggestion
+        self.setVisible(differs)
+        if differs:
+            self.setText(f"Vorschlag wäre {self.suggestion}. Ihre Nummer wird trotzdem verwendet.")
+
+
+class LinkedDocumentsLabel(QLabel):
+    """Zeile "Gehoert zu: Bestellung ... · Lieferschein ... · Rechnung ...".
+
+    Jede Belegnummer ist ein Link; ein Klick meldet den PDF-Pfad ueber
+    ``document_requested``, die Seite entscheidet, wie sie ihn oeffnet.
+    """
+
+    document_requested = Signal(str)
+
+    def __init__(self) -> None:
+        super().__init__("")
+        self.setObjectName("inspectorValue")
+        self.setWordWrap(True)
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        self.linkActivated.connect(self.document_requested.emit)
+        self.setVisible(False)
+
+    def set_links(self, order_number: str | None, documents) -> None:
+        """``documents``: Objekte mit document_type, document_number, pdf_path."""
+        parts = [f"Bestellung {html.escape(order_number)}"] if order_number else []
+        for document in documents:
+            label = html.escape(f"{document.document_type} {document.document_number}")
+            parts.append(f'<a href="{html.escape(document.pdf_path, quote=True)}">{label}</a>')
+        self.setText("Gehört zu: " + " · ".join(parts) if parts else "")
+        self.setVisible(bool(documents))
+
+
 class MetricTile(QWidget):
     """Kennzahl-Kachel fuer die Uebersicht: Beschriftung oben, Zahl gross darunter."""
+
+    clicked = Signal()
 
     def __init__(self, label: str, value: str = "-", highlighted: bool = False) -> None:
         super().__init__()
         self.setObjectName("metricTile")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setProperty("highlighted", highlighted)
+        # Verhindert, dass die Beschriftung umbricht, wenn mehrere Kacheln sich
+        # eine Zeile teilen. Ein umbrechendes Label in fester Hoehe (siehe
+        # _fix_label_height) ueberlappt sonst den Wert darunter, sobald die
+        # Kachel schmaler wird als die laengste Beschriftung ("Offene
+        # Rechnungen") - Qt berechnet heightForWidth in dieser verschachtelten
+        # Kombination aus QHBoxLayout und wortumbrechendem Label unzuverlaessig.
+        self.setMinimumWidth(200)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
@@ -358,6 +465,17 @@ class MetricTile(QWidget):
 
     def set_value(self, value: str) -> None:
         self.value_label.setText(value)
+
+    def make_clickable(self, tooltip: str) -> None:
+        """Kachel fuehrt per Klick zur passend gefilterten Liste."""
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(tooltip)
+        self._clickable = True
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt-Name
+        if getattr(self, "_clickable", False) and event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
 
 
 class PageToolbar(QWidget):
@@ -381,12 +499,8 @@ class WorkspaceCard(QWidget):
         self.layout = QVBoxLayout(self)
         self.layout.setSpacing(12)
 
-        if kicker:
-            kicker_label = QLabel(kicker)
-            kicker_label.setObjectName("cardKicker")
-            _fix_label_height(kicker_label)
-            self.layout.addWidget(kicker_label)
-
+        # Kicker (Grossbuchstaben-Zeile ueber dem Titel) werden nicht mehr angezeigt:
+        # sie wiederholten nur den Titel und machten die Flaechen unruhig (Plan Q4.1).
         title_label = QLabel(title)
         title_label.setObjectName("sectionTitle")
         _fix_label_height(title_label)
@@ -427,6 +541,29 @@ def bind_table_height(table, min_rows: int = 3, max_rows: int = 12) -> None:
     anpassen()
 
 
+def bind_empty_state_hint(table, hint_label: QLabel) -> None:
+    """Blendet ``hint_label`` nur ein, solange die Tabelle keine Zeile hat.
+
+    Eine leere Tabelle ist sonst nur Kopfzeile plus weisse Flaeche - fuer
+    jemanden, der nicht weiss, ob das Programm noch laedt oder wirklich nichts
+    zu zeigen hat, ein Moment der Unsicherheit (Bedienbarkeits-Audit
+    2026-09-02, Punkt B.4). Der Text von ``hint_label`` bleibt Sache des
+    Aufrufers, hier wird nur die Sichtbarkeit an die Zeilenzahl gekoppelt.
+    """
+
+    def anpassen(*_args) -> None:
+        if not isValid(table) or not isValid(hint_label):
+            return
+        hint_label.setVisible(table.rowCount() == 0)
+
+    modell = table.model()
+    modell.rowsInserted.connect(anpassen)
+    modell.rowsRemoved.connect(anpassen)
+    modell.modelReset.connect(anpassen)
+    table.__dict__["_leerhinweis_anpassen"] = anpassen
+    anpassen()
+
+
 def configure_form_layout(form: QFormLayout) -> None:
     form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
     form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
@@ -435,12 +572,16 @@ def configure_form_layout(form: QFormLayout) -> None:
 
 
 def set_equal_button_widths(buttons: Iterable[QPushButton], width: int = DEFAULT_ACTION_BUTTON_WIDTH) -> None:
-    # ``width`` ist eine Mindestbreite, keine feste Vorgabe: Ein laengerer Buttontext
-    # darf die Reihe nie kleiner schneiden, als er tatsaechlich braucht. Sonst wird
-    # der Text lautlos abgeschnitten, ohne Auslassungspunkte (bekannter Qt-Fallstrick).
+    """Knoepfe einer Gruppe gleich breit machen - so breit wie der laengste Text.
+
+    Frueher galt ``width`` als Mindestbreite (170-220 px); das machte jede Reihe
+    breit und schwerfaellig. Nach dem Dolibarr-Prinzip "Breite nach Inhalt" wird
+    der Wert nur noch als Obergrenze fuer kurze Texte genutzt (nie breiter als
+    noetig, nie abgeschnitten).
+    """
     button_list = list(buttons)
     required = max((button.sizeHint().width() for button in button_list), default=0)
-    target_width = max(width, required)
+    target_width = max(required, min(width, COMPACT_BUTTON_MIN_WIDTH))
     for button in button_list:
         button.setFixedWidth(target_width)
 
@@ -452,3 +593,22 @@ def set_button_role(button: QPushButton, role: str) -> QPushButton:
     button.style().unpolish(button)
     button.style().polish(button)
     return button
+
+
+def ask_unsaved_changes(parent: QWidget, subject: str) -> str:
+    """Fragt bei ungespeicherten Aenderungen: "save", "discard" oder "cancel"."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setWindowTitle("Änderungen speichern?")
+    box.setText(f"Die Änderungen an {subject} sind noch nicht gespeichert.")
+    save_button = box.addButton("Speichern", QMessageBox.ButtonRole.AcceptRole)
+    discard_button = box.addButton("Verwerfen", QMessageBox.ButtonRole.DestructiveRole)
+    box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(save_button)
+    box.exec()
+    clicked = box.clickedButton()
+    if clicked == save_button:
+        return "save"
+    if clicked == discard_button:
+        return "discard"
+    return "cancel"

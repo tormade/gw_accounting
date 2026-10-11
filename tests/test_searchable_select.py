@@ -52,7 +52,7 @@ def test_order_searchable_select_is_exposed_as_widget_contract():
     source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
 
     assert "SearchableSelect(\"Kunde suchen" in source
-    assert "SearchableSelect(\"Produkt suchen" in source
+    assert "SearchableSelect(\"Artikel suchen" in source
     assert "selection_changed.connect(self.apply_selected_customer)" in source
     assert "selection_changed.connect(self.apply_selected_product)" in source
 

@@ -118,3 +118,18 @@ def test_data_admin_panel_back_button_emits_back_requested():
     panel.back_button.click()
 
     spy.assert_called_once()
+
+
+def test_full_reset_buttons_use_the_stronger_critical_role():
+    # Bedienbarkeits-Audit 2026-09-02, Punkt B.6: die zwei Aktionen, die alles
+    # auf einmal unwiderruflich loeschen, sollen kraeftiger auffallen als das
+    # normale role="danger" (z. B. "Ausgewaehlte Bestellung loeschen").
+    _app()
+    from getraenkeladen_tool.ui.data_admin_panel import DataAdminPanel
+
+    panel = DataAdminPanel(session_factory=None, config=None)
+
+    assert panel.reset_transactions_button.property("role") == "critical"
+    assert panel.reset_all_button.property("role") == "critical"
+    assert panel.delete_order_button.property("role") == "danger"
+    assert panel.delete_document_button.property("role") == "danger"

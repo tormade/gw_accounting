@@ -32,7 +32,7 @@ def test_faelligkeit_bleibt_leer_bei_unbrauchbarem_datum():
 def test_fusstext_folgt_der_zahlart():
     assert fusstext("Rechnung", "SEPA", "2026-07-01") == SEPA_FUSSTEXT
     assert fusstext("Rechnung", "Überweisung", "2026-07-01") == (
-        "Bitte ueberweisen Sie den Rechnungsbetrag bis zum 2026-07-08."
+        "Bitte überweisen Sie den Rechnungsbetrag bis zum 08.07.2026."
     )
     assert fusstext("Rechnung", "Bar", "2026-07-01") is None
 
@@ -46,4 +46,20 @@ def test_ausdrueckliche_vorgabe_hat_vorrang():
 
 
 def test_ueberweisung_ohne_gueltiges_datum_nennt_keinen_termin():
-    assert fusstext("Rechnung", "Überweisung", "ohne-datum") == "Bitte ueberweisen Sie den Rechnungsbetrag."
+    assert fusstext("Rechnung", "Überweisung", "ohne-datum") == "Bitte überweisen Sie den Rechnungsbetrag."
+
+
+def test_invoice_panel_suggests_exactly_the_core_footer_text():
+    import os
+    from types import SimpleNamespace
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    QApplication.instance() or QApplication([])
+    from getraenkeladen_tool.ui.document_workflow_panel import InvoicePanel
+
+    panel = InvoicePanel(session_factory=None)
+    for zahlart in ("Überweisung", "SEPA", None):
+        order = SimpleNamespace(customer=SimpleNamespace(payment_method=zahlart), delivery_date="2026-07-01")
+        assert panel._default_note_for_order(order) == (fusstext("Rechnung", zahlart, "2026-07-01") or "")

@@ -151,7 +151,7 @@ def test_payment_hint_preview_matches_customer_payment_method(session, tmp_path:
     sepa = create_customer(session, CustomerCreate(name="Sepa Kunde", folder_path=str(tmp_path / "S"), payment_method="SEPA"))
 
     assert payment_hint_preview(session, transfer.id, "2026-07-05").due_date == "2026-07-12"
-    assert "ueberweisen" in payment_hint_preview(session, transfer.id, "2026-07-05").footer_text
+    assert "überweisen" in payment_hint_preview(session, transfer.id, "2026-07-05").footer_text
     assert "Lastschrift" in payment_hint_preview(session, sepa.id, "2026-07-05").footer_text
 
 

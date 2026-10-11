@@ -8,7 +8,7 @@ def test_document_archive_panel_exposes_one_combined_document_list_and_actions()
     assert "Alle Belege" in source
     assert "self.document_table" in source
     assert "self.document_filter = QComboBox()" in source
-    assert "Rechnungen und Lieferscheine gemeinsam" in source
+    assert "WorkspaceCard" not in source  # Q4.5: Liste ohne Rahmenkarten und Erklaersaetze
     assert "Kunde, Nummer oder Datum suchen" in source
     assert "Excel öffnen" in source
     assert "PDF öffnen" in source
@@ -30,14 +30,13 @@ def test_document_archive_panel_exposes_one_combined_document_list_and_actions()
     assert "show_document_context_menu" in source
     assert "PDF neu erzeugen" in source
     assert "Excel neu erzeugen" in source
-    assert "Alle Aktionen stehen auch als Buttons bereit" in source
+    assert "Alle Aktionen stehen auch als Buttons bereit" not in source  # Q4.1: keine Bedienhinweis-Saetze
     assert "table.indexAt(position).row()" in source
     assert "table.setCurrentCell(clicked_row, 0)" in source
     assert "Zugehörige Bestellung öffnen" in source
     assert "document_open_requested = Signal(str, int)" in source
     assert "order_open_requested = Signal(int)" in source
-    assert "table.setColumnWidth(1, 180)" in source
-    assert "table.setColumnWidth(6, 190)" in source
+    assert 'empty_text = "Keine Belege gefunden."' in source
 
 
 def test_main_window_wires_document_archive_workspace_for_users():
@@ -80,3 +79,45 @@ def test_document_archive_panel_back_button_only_for_the_belegarchiv_instance():
         page_title="Lieferscheine",
     )
     assert not hasattr(lieferscheine, "back_button")
+
+
+def test_document_archive_lists_sum_and_file_state_in_compact_columns(session, tmp_path):
+    _app()
+    from getraenkeladen_tool.models import Customer, Product
+    from getraenkeladen_tool.schemas import OrderCreate, OrderLineCreate
+    from getraenkeladen_tool.services.order_service import create_order, create_order_delivery_order, create_order_invoice
+    from getraenkeladen_tool.ui.document_archive_panel import DOCUMENT_ARCHIVE_COLUMNS, DocumentArchivePanel
+
+    customer = Customer(name="Cafe Nord", folder_path=str(tmp_path / "Kunden" / "Cafe Nord"), is_active=True)
+    product = Product(name="Wasser", unit="Kiste", standard_price_cents=1000, is_active=True)
+    session.add_all([customer, product])
+    session.commit()
+    order = create_order(
+        session,
+        OrderCreate(
+            order_number="AUF-1",
+            customer_id=customer.id,
+            order_date="2026-07-01",
+            delivery_date="2026-07-02",
+            lines=[OrderLineCreate(product_id=product.id, quantity=2, deposit_cents=300)],
+        ),
+    )
+    create_order_delivery_order(session, order.id, "LS-1", assets={"excel"})
+    create_order_invoice(session, order.id, "RE-1", assets={"excel"})
+
+    panel = DocumentArchivePanel(session_factory=lambda: session)
+    table = panel.document_table
+
+    assert DOCUMENT_ARCHIVE_COLUMNS == ("Art", "Datum", "Belegnummer", "Kunde", "Summe", "Dateien")
+    assert table.verticalHeader().isVisible() is False
+    rows = {table.item(row, 2).text(): (table.item(row, 4).text(), table.item(row, 5).text()) for row in range(table.rowCount())}
+    # Nur Excel erzeugt -> PDF fehlt; der Hinweis steht in einer Spalte statt dreier "vorhanden"-Spalten.
+    assert rows["RE-1"] == ("26,00 €", "⚠ PDF fehlt")
+    assert rows["LS-1"][1] == "⚠ PDF fehlt"
+    app = _app()
+    app.processEvents()
+    assert panel.list_footer.text() == "2 Belege"
+
+    panel.document_filter.setCurrentIndex(panel.document_filter.findData("Rechnung"))
+    app.processEvents()
+    assert panel.list_footer.text() == "1 Beleg"

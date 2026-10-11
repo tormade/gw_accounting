@@ -27,6 +27,9 @@ class FakeApplication:
     def setPalette(self, palette):
         self._palette = palette
 
+    def setWindowIcon(self, icon):
+        self._icon = icon
+
     def applicationName(self):
         return self._application_name
 

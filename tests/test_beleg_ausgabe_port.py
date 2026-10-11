@@ -91,7 +91,7 @@ def test_zahlart_bestimmt_den_fusstext_ueber_die_kernregel(session, tmp_path: Pa
         ausgabe=ausgabe,
     )
 
-    assert ausgabe.pdf_aufrufe[0]["fusstext"] == "Bitte ueberweisen Sie den Rechnungsbetrag bis zum 2026-07-08."
+    assert ausgabe.pdf_aufrufe[0]["fusstext"] == "Bitte überweisen Sie den Rechnungsbetrag bis zum 08.07.2026."
     assert session.query(OpenItem).one().due_date == "2026-07-08"
 
 
@@ -115,3 +115,75 @@ def test_nur_angeforderte_ausgabe_wird_erzeugt(session, tmp_path: Path):
     assert len(ausgabe.excel_aufrufe) == 1
     assert ausgabe.excel_aufrufe[0]["belegart"] == "Lieferschein"
     assert ausgabe.pdf_aufrufe == []
+
+
+class ScheiterndeAusgabe:
+    """Schreibt die Excel-Datei wirklich, scheitert dann beim PDF."""
+
+    def schreibe_excel(self, ziel, *args, **kwargs) -> None:
+        Path(ziel).write_bytes(b"excel")
+
+    def schreibe_pdf(self, ziel, *args, **kwargs) -> None:
+        Path(ziel).write_bytes(b"halbes pdf")
+        raise OSError("Drucker-Treiber weg")
+
+
+def _rechnung(kunde, nummer="RG-7100"):
+    return DocumentCreate(
+        customer_id=kunde.id,
+        document_type="Rechnung",
+        document_number=nummer,
+        delivery_date="2026-07-01",
+        line_items=[DocumentLineItem(name="Wasser 12x0,7", quantity=2, unit_price_cents=1299, deposit_cents=330)],
+    )
+
+
+def test_abbruch_hinterlaesst_weder_dateien_noch_datensatz(session, tmp_path: Path):
+    from getraenkeladen_tool.models import Document
+
+    kunde = _kunde(session, tmp_path)
+    try:
+        beleg_erzeugen(session, _rechnung(kunde), ausgabe=ScheiterndeAusgabe())
+    except OSError:
+        pass
+    else:
+        raise AssertionError("Fehler wurde verschluckt")
+
+    assert session.query(Document).count() == 0
+    assert session.query(OpenItem).count() == 0
+    kundenordner = tmp_path / "Kunden" / "Cafe Nord"
+    assert list(kundenordner.rglob("*")) == [] or all(path.is_dir() for path in kundenordner.rglob("*"))
+
+    # Derselbe Beleg laesst sich danach normal erzeugen - keine "Nummer bereits vorhanden"-Sackgasse.
+    ausgabe = AusgabeAttrappe()
+    document = beleg_erzeugen(session, _rechnung(kunde), ausgabe=ausgabe)
+    assert document.document_number == "RG-7100"
+
+
+def test_dateien_landen_am_endgueltigen_namen(session, tmp_path: Path):
+    from getraenkeladen_tool.models import Document
+
+    class EchteAttrappe(ScheiterndeAusgabe):
+        def schreibe_pdf(self, ziel, *args, **kwargs) -> None:
+            Path(ziel).write_bytes(b"pdf")
+
+    kunde = _kunde(session, tmp_path)
+    document = beleg_erzeugen(session, _rechnung(kunde, "RG-7101"), ausgabe=EchteAttrappe())
+
+    assert Path(document.excel_path).read_bytes() == b"excel"
+    assert Path(document.pdf_path).read_bytes() == b"pdf"
+    kundenordner = tmp_path / "Kunden" / "Cafe Nord"
+    assert not [path for path in kundenordner.rglob("*.tmp-*")]
+    assert session.query(Document).count() == 1
+
+
+def test_doppelte_lieferschein_nummer_nennt_den_belegtyp(session, tmp_path: Path):
+    kunde = _kunde(session, tmp_path)
+    payload = _rechnung(kunde, "LS-7102").model_copy(update={"document_type": "Lieferschein"})
+    beleg_erzeugen(session, payload, ausgabe=AusgabeAttrappe())
+    try:
+        beleg_erzeugen(session, payload, ausgabe=AusgabeAttrappe())
+    except ValueError as error:
+        assert str(error) == "Lieferschein-Nummer ist bereits vorhanden."
+    else:
+        raise AssertionError("Doppelte Nummer wurde akzeptiert")

@@ -28,18 +28,21 @@ def build_invoice_workbook(
     document_date: str | None = None,
     deposit_returns: list[dict] | None = None,
     delivery_fee_enabled: bool = False,
+    delivery_fee_cents: int = DELIVERY_FEE_CENTS,
     invoice_footer_text: str | None = None,
     source_workbook_path: Path | None = None,
+    document_title: str = "Rechnung",
 ) -> None:
     _build_document_workbook(
         output_path,
-        "Rechnung",
+        document_title,
         customer_name,
         document_number,
         line_items,
         document_date,
         deposit_returns or [],
         delivery_fee_enabled,
+        delivery_fee_cents,
         None,
         invoice_footer_text,
         source_workbook_path,
@@ -54,6 +57,7 @@ def build_delivery_note_workbook(
     document_date: str | None = None,
     deposit_returns: list[dict] | None = None,
     delivery_fee_enabled: bool = False,
+    delivery_fee_cents: int = DELIVERY_FEE_CENTS,
     delivery_comment: str | None = None,
     footer_text: str | None = None,
     source_workbook_path: Path | None = None,
@@ -67,6 +71,7 @@ def build_delivery_note_workbook(
         document_date,
         deposit_returns or [],
         delivery_fee_enabled,
+        delivery_fee_cents,
         delivery_comment,
         footer_text or DELIVERY_NOTE_FOOTER,
         source_workbook_path,
@@ -82,6 +87,7 @@ def _build_document_workbook(
     document_date: str | None,
     deposit_returns: list[dict],
     delivery_fee_enabled: bool,
+    delivery_fee_cents: int,
     delivery_comment: str | None,
     footer_text: str | None,
     source_workbook_path: Path | None,
@@ -127,7 +133,7 @@ def _build_document_workbook(
             )
             for deposit_return in deposit_returns
         ],
-        parameter=BelegParameter(lieferpauschale_aktiv=delivery_fee_enabled),
+        parameter=BelegParameter(lieferpauschale_aktiv=delivery_fee_enabled, lieferpauschale_cents=delivery_fee_cents),
     )
 
     cached_formula_values = {}
@@ -181,7 +187,7 @@ def _build_document_workbook(
     sheet["A31"] = 1 if delivery_fee_enabled else 0
     sheet["B31"] = "Lieferpauschale"
     sheet["C31"] = None
-    sheet["D31"] = _cents_to_euro(DELIVERY_FEE_CENTS)
+    sheet["D31"] = _cents_to_euro(delivery_fee_cents)
     sheet["E31"] = "=(C31+D31)*A31"
     cached_formula_values["E31"] = _cents_to_euro(beleg_summen.lieferpauschale_cents)
 

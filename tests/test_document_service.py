@@ -410,7 +410,7 @@ def test_invoice_for_bank_transfer_customer_gets_due_footer_and_open_item_due_da
     )
 
     open_item = session.query(OpenItem).one()
-    assert document.footer_text == "Bitte ueberweisen Sie den Rechnungsbetrag bis zum 2026-07-01."
+    assert document.footer_text == "Bitte überweisen Sie den Rechnungsbetrag bis zum 01.07.2026."
     assert open_item.document_date == "2026-06-24"
     assert open_item.due_date == "2026-07-01"
     assert open_item.payment_method == "Ueberweisung"

@@ -1,6 +1,9 @@
+from pathlib import Path
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..kern.regeln.zahlung import UEBERWEISUNG_ZAHLUNGSZIEL_TAGE
 from ..models import AppSetting, DropdownOption
 
 
@@ -26,6 +29,86 @@ def set_setting(session: Session, key: str, value: str | None) -> None:
     else:
         existing.value = value
     session.commit()
+
+
+# --- Verwaltung -> Einstellungen ---------------------------------------------------
+
+WINDOW_SIZE_SETTING_KEY = "fenster.startgroesse"
+# (Schluessel, Anzeige, Groesse). "automatisch" ist das bisherige Verhalten: so gross,
+# wie der Bildschirm erlaubt. Jede Groesse wird auf den Bildschirm begrenzt.
+WINDOW_SIZE_OPTIONS: tuple[tuple[str, str, tuple[int, int] | None], ...] = (
+    ("automatisch", "Automatisch (so groß wie möglich)", None),
+    ("kompakt", "Kompakt (1280 × 800)", (1280, 800)),
+    ("mittel", "Mittel (1440 × 900)", (1440, 900)),
+    ("gross", "Groß (1680 × 1050)", (1680, 1050)),
+    ("maximiert", "Ganzer Bildschirm", None),
+)
+DEFAULT_RHYTHM_SETTING_KEY = "kunden.standard_rhythmus_wochen"
+# 4 Wochen ist der haeufigste Rhythmus in der Lieferkunden-Liste (221 von 861 Kunden).
+DEFAULT_RHYTHM_WEEKS = 4
+PAYMENT_TERM_SETTING_KEY = "rechnung.zahlungsziel_tage"
+STORAGE_ROOT_SETTING_KEY = "ablage.arbeitsordner"
+
+
+def get_window_size_option(session: Session) -> str:
+    value = get_setting(session, WINDOW_SIZE_SETTING_KEY)
+    return value if value in {key for key, _label, _size in WINDOW_SIZE_OPTIONS} else "automatisch"
+
+
+def set_window_size_option(session: Session, option: str) -> None:
+    set_setting(session, WINDOW_SIZE_SETTING_KEY, option)
+
+
+def get_default_rhythm_weeks(session: Session) -> int:
+    return _positive_int_setting(session, DEFAULT_RHYTHM_SETTING_KEY, DEFAULT_RHYTHM_WEEKS)
+
+
+def set_default_rhythm_weeks(session: Session, weeks: int) -> None:
+    set_setting(session, DEFAULT_RHYTHM_SETTING_KEY, str(max(1, int(weeks))))
+
+
+def get_payment_term_days(session: Session) -> int:
+    value = get_setting(session, PAYMENT_TERM_SETTING_KEY)
+    try:
+        return max(0, int(value)) if value is not None else UEBERWEISUNG_ZAHLUNGSZIEL_TAGE
+    except ValueError:
+        return UEBERWEISUNG_ZAHLUNGSZIEL_TAGE
+
+
+def set_payment_term_days(session: Session, days: int) -> None:
+    set_setting(session, PAYMENT_TERM_SETTING_KEY, str(max(0, int(days))))
+
+
+def get_storage_root(session: Session) -> Path | None:
+    """Arbeitsordner, in dem der Ordner "Kunden" liegt (Basis fuer relative Kundenpfade)."""
+    value = get_setting(session, STORAGE_ROOT_SETTING_KEY)
+    return Path(value) if value else None
+
+
+def set_storage_root(session: Session, path: Path) -> None:
+    set_setting(session, STORAGE_ROOT_SETTING_KEY, str(path))
+
+
+def ensure_storage_root(session: Session, current_dir: Path) -> Path:
+    """Beim ersten Start wird der bisherige Startordner festgeschrieben.
+
+    Damit aendert sich fuer eine laufende Installation nichts, aber der Ablageort
+    haengt ab jetzt nicht mehr davon ab, wie das Programm gestartet wird.
+    """
+    root = get_storage_root(session)
+    if root is None:
+        root = current_dir
+        set_storage_root(session, root)
+    return root
+
+
+def _positive_int_setting(session: Session, key: str, default: int) -> int:
+    value = get_setting(session, key)
+    try:
+        number = int(value) if value is not None else default
+    except ValueError:
+        return default
+    return number if number > 0 else default
 
 
 def is_e_invoice_enabled(session: Session) -> bool:

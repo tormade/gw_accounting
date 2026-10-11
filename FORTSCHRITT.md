@@ -138,8 +138,97 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
 
 - Zurueck-Navigation in der Verwaltung ergaenzt: Keiner der 7 Verwaltungs-Unterbereiche (Kunden, Artikel, Pruefpunkte, Import, Belegarchiv, Firmendaten, Datenbank) hatte einen Weg zurueck zur Kachel-Startseite - der einzige "Ausweg" war, einen anderen Hauptbereich und danach wieder Verwaltung anzuklicken, und erneutes Klicken auf die schon aktive Verwaltung-Zeile in der Seitenleiste tat gar nichts (Qt feuert `currentRowChanged` nur bei echtem Zeilenwechsel). App-weit geprueft: das war die einzige echte Luecke (`order_panel.py`/`ReturnInvoicePanel` haben das etablierte `back_requested`-Muster schon, `DeliveryNotePanel`/`InvoicePanel` laufen nur als echte `QDialog`s mit nativem Schliessen-X, `customer_folder_panel.py`/`order_panel.py` sind persistente Einzel-Tabs ohne eigenen Stack). Jetzt bekommen alle 7 Unterbereiche denselben bereits vorhandenen Zurueck-Button wie `order_panel.py` (`back_requested`-Signal, "Zurück zur Verwaltung", verdrahtet auf eine neue `MainWindow.open_management_home()`); `document_archive_panel.py` (fuer zwei Kontexte verwendet) bekommt den Button nur in der Verwaltung/Belegarchiv-Instanz, nicht in der Lieferscheine-Instanz, die selbst ein Hauptbereich ist. Zusaetzlich: erneutes Anklicken von "Verwaltung" in der Seitenleiste springt jetzt ebenfalls zur Kachel-Startseite zurueck (`open_navigation_item`, gleiches Muster wie beim bestehenden Uebersicht-Sonderfall). Nachweis: 440 Tests gruen, Offscreen-Smoke bestaetigt alle 7 Zurueck-Buttons plus die Lieferscheine-Gegenprobe (kein Button dort).
 
+- Bedienbarkeits-Audit fuer IT-fernere Nutzer durchgefuehrt und alle Befunde umgesetzt (`docs/bedienbarkeit-audit-2026-09-02.md`): App mit echtem Stylesheet und echten Produktivdaten screenshotgestuetzt durchgeklickt, nicht nur den Code gelesen - ein erster Testlauf lief versehentlich ohne das eigentliche `APP_STYLESHEET`, was mehrere falsche Erst-Befunde erzeugt hat; nach Korrektur nur noch bestaetigte Punkte behoben. (1) Stale Text "zuerst 'Arbeiten' nutzen" auf der Verwaltung-Startseite korrigiert - "Arbeiten" gibt es seit der Objektnavigation nicht mehr. (2) `docs/bedienhilfe.md` war im Programm nirgends verlinkt und inhaltlich veraltet (alte Startseite mit drei Buttons) - komplett neu geschrieben und ueber einen neuen, immer sichtbaren "Hilfe"-Button unten in der Seitenleiste (`AppSidebar.help_requested`) als `GENERAL_HELP_TEXT` erreichbar. (3) Kontexthilfe ("?"-Button, bisher nur bei der Bestellaufnahme) auf neun weitere Panels ausgeweitet: Kunden, Rechnungen, Belegarchiv/Lieferscheine (beide Instanzen, je eigener Text) und alle 6 verbliebenen Verwaltungs-Unterseiten - jede mit eigenem, auf die Seite zugeschnittenem Hilfetext. (4) Leere "Mengenliste bearbeiten"-Tabelle bei der Bestellaufnahme zeigte keinen Hinweis, was zu tun ist - neuer wiederverwendbarer Helfer `bind_empty_state_hint()` (gleiches Signal-Muster wie `bind_table_height`) blendet einen Hinweistext nur bei 0 Zeilen ein. (5) Die Verwaltung-Kachel "Datenbank & Zuruecksetzen" sah aus wie jede harmlose Pflegeaufgabe - bekommt jetzt einen roten Rahmen/Text (`tone="critical"`-Property + QSS). (6) Die zwei Aktionen, die alles auf einmal unwiderruflich loeschen, nutzten dieselbe blasse `role="danger"`-Farbe wie "Position entfernen" - neue, kraeftigere Rolle `role="critical"` (2px roter Rahmen, weisser statt rosa Hintergrund) nur fuer diese zwei Buttons; die vielen alltaeglichen Loesch-Aktionen bleiben bei `danger`, damit nicht jede Aktion wie ein Alarm wirkt. (7) Auf breiten Fenstern blieb rechts viel Platz ungenutzt - `ContentSurface` begrenzt den Inhalt jetzt auf max. 1400px (linksbuendig mit Reserve rechts, bewusst nicht zentriert - eine mittig schwebende Spalte wirkte beim Test befremdlicher als der gewohnte Lesefluss). (8) Kurzer Hinweistext auf der Uebersicht erklaert jetzt, wann die dortige Kundensuche und wann die volle Kundenakte ("Alle Kunden oeffnen") gebraucht wird. Beim Nachpruefen der Screenshots zusaetzlich einen durch Punkt 7 sichtbar gewordenen, unabhaengigen Fehler gefunden und behoben: `MetricTile`s Beschriftung (`layouts.py`) ueberlappte den Kennzahlwert, sobald die Kachel schmaler als die laengste Beschriftung ("Offene Rechnungen") wurde - Qt berechnet `heightForWidth` fuer wortumbrechende Labels in dieser QHBoxLayout-Verschachtelung nicht zuverlaessig; behoben ueber eine Mindestbreite je Kachel statt ueber Zeilenumbruch. **Weiterhin offen, kein Bedienbarkeits-Thema:** Die E-Rechnung steht in der echten lokalen Datenbank noch mit den Test-Firmendaten aktiv - vor dem naechsten echten Rechnungslauf muessen unter Verwaltung -> Firmendaten die echten Werte eingetragen werden. Nachweis: 453 Tests gruen, `compileall` sauber, alle Aenderungen per Screenshot mit dem echten Stylesheet gegengeprueft.
+
+- Korrektur zu Punkt 7 oben: Die erste `ContentSurface`-Breitenbegrenzung war fehlerhaft und wurde vom Nutzer live gemeldet ("wieso jetzt so schmal?") - ein inneres Widget in einem QHBoxLayout+addStretch(1) ohne eigenen Stretch-Faktor bekam trotz Expanding-Policy praktisch keinen Platz zugeteilt (nachgemessen: bei 2000px Fensterbreite nur 113px Inhalt statt der gewuenschten 1400px-Obergrenze - fast der gesamte Raum landete im Stretch). Ersetzt durch eine deterministische Loesung ueber `resizeEvent`: Randbreite wird direkt aus der gemessenen Fensterbreite berechnet (`ContentSurface.BASE_MARGIN` plus die Haelfte dessen, was ueber `MAX_CONTENT_WIDTH` hinausgeht), keine konkurrierenden Layout-Stretches mehr. An drei echten Fenstergroessen mit der kompletten App verifiziert (2200px -> Rand waechst auf 304px, Inhalt bleibt komfortabel breit statt gequetscht; 1400px und 1100px/Fenstermindestgroesse -> Rand bleibt bei den ueblichen 28px, keine Aenderung gegenueber vorher). Nachweis: 453 Tests weiterhin gruen, Screenshots bei allen drei Groessen gegengeprueft.
+
+- Umsetzungsplan Fertigstellung (`docs/umsetzungsplan-fertigstellung-2026-10.md`), Phasen P0 und P1 umgesetzt (2026-10-10):
+  - **P0.1:** automatische Datenbanksicherung bei jedem Start (`data/backups/`, die neuesten 30).
+  - **P0.2:** nummerierte Schema-Migrationen mit `schema_version` statt `_add_missing_columns` (`migrations.py`).
+  - **P1.1:** gemeinsame Euro-Eingabe im Kern (`kern/regeln/betrag.py`). "12.99" wurde vorher zu 1299,00 EUR.
+  - **P1.2:** Artikel speichern ueberschreibt Einheit und Importquelle nicht mehr; falsche Betraege werden klar gemeldet.
+  - **P1.3:** Deaktivieren trifft die markierte Zeile; Rueckfrage vor Deaktivieren bzw. Kunde archivieren.
+  - **P1.4:** Lieferschein und Rechnung nehmen den aktuellen Zentralpreis (Invariante 3), Sonderpreise bleiben.
+  - **P1.5:** Die Rechnung uebernimmt den Stand des Lieferscheins. Weicht die Bestellung davon ab, wird gefragt, welcher Stand gilt.
+  - **P1.6:** Neu-Erzeugen behaelt den individuellen Lieferpauschalen-Betrag, auch in der E-Rechnung.
+  - **P1.7:** Belege werden erst in Temp-Dateien geschrieben, dann gespeichert. Ein Abbruch hinterlaesst nichts Halbes, keine "Nummer bereits vorhanden"-Sackgasse.
+  - **P1.8:** Der DATEV-Ordner kommt aus der Konfiguration (`<Datenordner>/datev_upload`) statt aus dem Startordner.
+  - **P1.9:** Zahlungstext und Faelligkeit nur noch aus dem Kern, jetzt mit "überweisen" und deutschem Datum.
+  - **P1.10:** Keine Bestellposition faellt still weg; ungueltige Zeilen werden verstaendlich gemeldet.
+  - **P1.11:** Unique-Index fuer Beleg- und Auftragsnummern.
+  - **P1.12:** "Zahlart fehlt" rot in der Kundenakte, Rueckfrage vor einer Rechnung ohne Zahlart.
+
+  Nachweis: 511 Tests gruen; Start mit Migrationen gegen eine Kopie der echten Datenbank erfolgreich (Schema-Version 2, beide Indizes angelegt, keine Dubletten).
+
+- Umsetzungsplan Fertigstellung, Phasen P2 bis P6 umgesetzt (2026-10-10):
+  - **P2 Ablauf absichern:**
+    - Statusregeln im Kern (`kern/regeln/status.py`).
+    - Berechnete Bestellung schreibgeschuetzt mit Hinweisband und "Als neue Bestellung kopieren".
+    - Kein neuer Lieferschein und keine zweite Rechnung nach der Rechnung (E4).
+    - Statusplakette, Zeile "Gehoert zu" mit klickbaren Belegen.
+    - Zusammenfassung vor dem Erstellen.
+    - Ein Hauptknopf je Beleg (Teil-Exporte nur noch im Belegarchiv).
+    - Nummer automatisch vorgeschlagen, mit Hinweis bei Abweichung (bleibt frei ueberschreibbar).
+    - Rueckfrage beim Archivieren.
+  - **P3 Navigation und Listen:**
+    - "Auftraege" startet mit einer Liste (Filter Offen / Lieferschein raus / Berechnet / Alle, Suche); die Liste war vorher gebaut, aber unsichtbar.
+    - Lieferscheinliste mit Ruecklaufstatus und Knopf "Ruecklauf abrechnen".
+    - Rechnungsseite mit Restbetrag, PDF, Sprung zur Bestellung und funktionierendem Ueberfaellig-Filter (filterte vorher nach falschem Wert).
+    - Uebersicht mit "Heute zu liefern" / "Heute anrufen" und klickbaren Kacheln.
+    - Artikel- und Kundenliste mit Suche und Aktiv/Archiviert-Filter; "Kundendaten bearbeiten" direkt aus der Kundenakte.
+    - Warnung bei ungespeicherten Aenderungen; abgeschnittene Spalten und falsche Texte korrigiert.
+  - **P4 Artikelpflege:**
+    - Dubletten-Pruefung (Name warnt, Artikelnummer blockiert).
+    - Hinweis bei Preisaenderung mit Anzahl betroffener offener Bestellungen und Sortimente.
+    - Aenderungsverlauf mit gezieltem Zuruecknehmen.
+    - Verwendungshinweis beim Deaktivieren.
+  - **P5 Geld und Korrektur:**
+    - Zahlungen als eigene Eintraege mit Betrag, Teilzahlungen und Restbetrag; Migration uebernimmt "bezahlt", Teilzahlungen ohne Betrag landen als Pruefpunkt.
+    - Rechnung stornieren per Gutschrift (`GS-`, E2): Posten "storniert", Bestellung wieder abrechenbar.
+    - Gutschrift als E-Rechnung Typ 381 mit Verweis auf die Originalrechnung (E3, schemavalide).
+    - Hinweis "Stattdessen stornieren" beim Loeschen von Rechnungen (Loeschen bleibt moeglich, E1).
+    - Belegverlauf (erstellt, neu erzeugt, Zahlung, storniert) im Belegarchiv.
+  - **P6 Abschluss:**
+    - Ende-zu-Ende-Test des kompletten Hauptwegs.
+    - Hilfetexte und `docs/bedienhilfe.md` aktualisiert.
+    - Screenshot-Pruefskript `scripts/screenshot_smoke.py` (arbeitet nur mit Kopie der Datenbank).
+
+  Nachweis: 553 Tests gruen (zweimal hintereinander stabil), Screenshot-Pruefung aller Bereiche mit Kopie der echten Datenbank.
+  Befund aus den echten Daten: 845 Kunden haben eine seit 2024 ueberfaellige Wiedervorlage (Altlast der Uebernahme); die Uebersicht zeigt deshalb nur heute und die letzten 14 Tage.
+- Professionalisierung nach Dolibarr-Vorbild, Q1 bis Q4 umgesetzt (2026-10-11, Plan `docs/professionalisierung-dolibarr-2026-10.md`):
+  - **Q1 Bausteine** (`ui/components/`):
+    - Kopfbanner, Aktionsleiste mit gesperrten Knoepfen samt Grund im Tooltip.
+    - Meldungsleiste oben (Erfolg verschwindet nach 3 s, Fehler bleiben stehen).
+    - Feldraster, einheitliche Liste (Sortieren per Kopfklick, Anzahl/Summe in der Fusszeile, Status-Plaketten, Leertext, Enter oeffnet).
+    - Eigene Icons, Euro- und Datumsformat an einer Stelle.
+  - **Q2 Liste -> Karte:**
+    - Karten fuer Bestellung, Lieferschein, Rechnung, Artikel und Kunde: Kopf, Felder, Positionen, Aktionen, Dateien, "Gehoert zu", Verlauf.
+    - Blaettern "x von y" durch die zuletzt gezeigte Liste.
+    - Bestellung aendern und kopieren aus der Karte.
+  - **Q3 Begriffe und Bereiche:**
+    - Einheitliche Begriffe (Bestellungen, Artikel, Euro-Zeichen).
+    - Hauptbereiche Uebersicht, Kunden, Bestellungen, Lieferscheine, Rechnungen, Verwaltung.
+  - **Q4 Feinschliff:**
+    - Ohne Bedienhinweis-Saetze; kompaktere Abstaende.
+    - Tastatur: Strg+F Suche, Strg+N Neu, Strg+S Speichern, Strg+1-6 Bereiche, Esc zurueck, Enter oeffnet.
+    - App-Icon, Fenstertitel je Bereich/Beleg, Ladeanzeige in der Kundenkarte, Icons im Windows-Paket.
+    - Abnahme per Screenshot-Skript: Belegarchiv/Lieferscheine ohne Rahmenkarten (Spalten Summe/Dateien statt dreier "vorhanden"-Spalten), Kundenkarte im Feldraster, Bestell-Editor ohne Zeilennummern mit Knopfreihe, Auswahlpfeil als SVG, ruhige Linkfarbe, Artikelkarte ohne doppelten Rand.
+
+  Nachweis: 585 Tests gruen, Screenshot-Abnahme aller Bereiche und Karten mit Kopie der echten Datenbank.
+  Nicht beauftragt und offen: Q0 (Rechnungs-PDF, u. a. Lieferdatum nach § 14 UStG).
+
 ## In Arbeit
 
+- Professionalisierung Q1–Q4 wartet auf Thomas' Abnahme; danach Commit (bisher nichts committet). Q0 (Rechnungs-PDF) ist noch nicht beauftragt.
+- Gesamtpruefung und Dolibarr-Abgleich 2026-10-11 (`docs/gesamtpruefung-dolibarr-2026-10-11.md`): belegte Fehler F1–F12 (u. a. MwSt fest 19 % trotz 7-%-Milch, PDF/E-Rechnung uneinheitlich, kein Rechnungsdatum, Import verliert Telefon/Rechnungs-Mail/ABO, falsche Offene-Posten-Warnung, kein Fehlerprotokoll, Sicherung zu kurz). Plan R0–R6; Entscheidungen E5–E13 offen. R0 braucht keine Entscheidung.
+- Verbesserungen ohne Entscheidungen (2026-10-11), erster Teil erledigt:
+  - Stammdaten-Import uebernimmt Telefon (Festnetz/Handy), Rechnungs-Mail, ABO, Rhythmus (Wochen), Prioritaet und letzte Lieferung; ein erneuter Import loescht keine selbst gepflegten Felder mehr (Zahlart, Ordner, Notizen), leere Zellen loeschen nichts, beim naechsten Kontakt gewinnt das spaetere Datum. `update_customer` aendert nur noch uebergebene Felder.
+  - Kundenformular: Rhythmus (Wochen), Prioritaet, Abo.
+  - Neue Seite Verwaltung -> Einstellungen: Fenstergroesse beim Start (vordefinierte Groessen), Standard-Rhythmus, Zahlungsziel bei Ueberweisung, Ablageordner (beim ersten Start festgeschrieben, Programm wechselt dorthin; Kundenpfade haengen nicht mehr vom Startordner ab).
+  - Nachweis: 598 Tests gruen.
+  - Offen aus R0: Offene-Posten-Warnung, Ueberzahlung, Fehlerprotokoll, Doppelstart, gesperrte Datei, E-Rechnung = PDF, ein Rechenweg.
+- Odoo-Abgleich 2026-10-11 (`docs/odoo-abgleich-2026-10-11.md`): bestaetigt die Gesamtpruefung, neue Ideen O1–O15 (u. a. Anruf erledigt + naechsten planen, Zahlungsdialog mit Differenz, Sperrdatum, Nummernvorschlag mit Datum, Hinweis beim Bestellen, Liste als Excel).
+- Vorschlag Belegausgabe (`docs/vorschlag-belegausgabe-2026-10-11.md`): Belege ohne Dateien speichern, PDF per Knopf bzw. Automatik je Belegart, Rechnungs-PDF festschreiben, Excel nur noch auf Wunsch. Wartet auf Thomas' Freigabe.
 - Echten Windows-Kundenordner fuer den naechsten Anwender-Smoke vorbereiten.
 - Firmendaten unter `Verwaltung -> Firmendaten` mit den echten Winklmeier-Angaben (USt-IdNr, Steuernummer, IBAN/BIC) befuellen, dann E-Rechnung aktivieren.
 - Excel-Fortschreibung im naechsten UAT mit echten Kundenordnern visuell gegen Originalausdruck pruefen.

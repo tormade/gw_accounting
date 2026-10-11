@@ -16,6 +16,10 @@ class CustomerCreate(BaseModel):
     delivery_notes: str | None = None
     opening_hours: str | None = None
     internal_notes: str | None = None
+    rhythm_weeks: int | None = Field(default=None, ge=1, le=104)
+    priority: int | None = None
+    last_delivery_date: str | None = None
+    abo_note: str | None = None
     is_active: bool = True
     source_file: str | None = None
     source_row: int | None = None
@@ -57,6 +61,9 @@ class DocumentCreate(BaseModel):
     line_items: list[DocumentLineItem] = Field(min_length=1)
     deposit_returns: list[DepositReturnCreate] = Field(default_factory=list)
     delivery_fee_enabled: bool = False
+    delivery_fee_cents: int = Field(default=390, ge=0)
+    # Nur bei Gutschriften: die stornierte Rechnung.
+    reference_document_id: int | None = None
     delivery_comment: str | None = None
     footer_text: str | None = None
     order_id: int | None = Field(default=None, gt=0)

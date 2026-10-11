@@ -237,3 +237,86 @@ def test_bootstrap_database_creates_dropdown_options_with_units(tmp_path: Path):
 
     assert "dropdown_options" in tables
     assert units[:3] == ["Kiste", "Flasche", "Fass"]
+
+
+def _schema_version(config: AppConfig) -> int:
+    connection = sqlite3.connect(config.database_path)
+    version = connection.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+    connection.close()
+    return version
+
+
+def test_bootstrap_sets_schema_version_to_latest_migration(tmp_path: Path):
+    from getraenkeladen_tool.migrations import MIGRATIONS
+
+    config = AppConfig(base_dir=tmp_path)
+    bootstrap_database(config)
+    assert _schema_version(config) == len(MIGRATIONS)
+
+    bootstrap_database(config)
+    connection = sqlite3.connect(config.database_path)
+    rows = connection.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0]
+    connection.close()
+    assert rows == 1
+    assert _schema_version(config) == len(MIGRATIONS)
+
+
+def test_old_database_without_schema_version_is_migrated(tmp_path: Path):
+    from getraenkeladen_tool.migrations import MIGRATIONS
+
+    config = AppConfig(base_dir=tmp_path)
+    config.database_path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(config.database_path)
+    connection.execute("CREATE TABLE products (id INTEGER PRIMARY KEY, name VARCHAR(200), unit VARCHAR(50), standard_price_cents INTEGER)")
+    connection.commit()
+    connection.close()
+
+    bootstrap_database(config)
+
+    connection = sqlite3.connect(config.database_path)
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(products)").fetchall()}
+    connection.close()
+    assert "default_deposit_cents" in columns
+    assert _schema_version(config) == len(MIGRATIONS)
+
+
+def test_database_rejects_duplicate_document_numbers(tmp_path: Path):
+    import pytest
+
+    config = AppConfig(base_dir=tmp_path)
+    bootstrap_database(config)
+    connection = sqlite3.connect(config.database_path)
+    connection.execute("INSERT INTO customers (id, name, folder_path, is_active) VALUES (1, 'Cafe', 'x', 1)")
+    insert = (
+        "INSERT INTO documents (customer_id, document_type, document_number, excel_path, pdf_path, "
+        "delivery_fee_enabled, delivery_fee_cents, number_released) VALUES (1, ?, ?, 'a', 'b', 0, 390, 0)"
+    )
+    connection.execute(insert, ("Rechnung", "RE-1"))
+    connection.execute(insert, ("Lieferschein", "RE-1"))  # anderer Belegtyp: erlaubt
+    with pytest.raises(sqlite3.IntegrityError):
+        connection.execute(insert, ("Rechnung", "RE-1"))
+    connection.close()
+
+
+def test_existing_duplicates_create_a_check_item_instead_of_failing(tmp_path: Path):
+    config = AppConfig(base_dir=tmp_path)
+    bootstrap_database(config)
+    connection = sqlite3.connect(config.database_path)
+    connection.execute("DROP INDEX ux_documents_type_number")
+    connection.execute("DROP TABLE schema_version")
+    connection.execute("INSERT INTO customers (id, name, folder_path, is_active) VALUES (1, 'Cafe', 'x', 1)")
+    insert = (
+        "INSERT INTO documents (customer_id, document_type, document_number, excel_path, pdf_path, "
+        "delivery_fee_enabled, delivery_fee_cents, number_released) VALUES (1, 'Rechnung', 'RE-9', 'a', 'b', 0, 390, 0)"
+    )
+    connection.execute(insert)
+    connection.execute(insert)
+    connection.commit()
+    connection.close()
+
+    bootstrap_database(config)
+
+    connection = sqlite3.connect(config.database_path)
+    messages = [row[0] for row in connection.execute("SELECT message FROM onboarding_issues").fetchall()]
+    connection.close()
+    assert any("RE-9" in message for message in messages)

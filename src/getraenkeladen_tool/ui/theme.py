@@ -1,9 +1,11 @@
+from .components.icons import icons_dir
+
 APP_STYLESHEET = """
 QMainWindow {
     background: #f1f1f1;
     color: #1d1d1f;
     font-family: "Open Sans", "Segoe UI", "Helvetica Neue", "Arial", sans-serif;
-    font-size: 14px;
+    font-size: 13px;
 }
 
 QWidget {
@@ -27,7 +29,7 @@ QWidget#inspectorPanel {
 
 QLabel#inspectorTitle {
     color: #1d1d1f;
-    font-size: 21px;
+    font-size: 17px;
     font-weight: 760;
 }
 
@@ -35,6 +37,26 @@ QLabel#inspectorSubtitle,
 QLabel#inspectorValue {
     color: #6e6e73;
     font-size: 14px;
+}
+
+QLabel#inspectorValue[state="warning"] {
+    color: #b42318;
+    font-weight: 650;
+}
+
+QLabel#numberHint {
+    color: #7a5300;
+    font-size: 13px;
+}
+
+QLabel#lockBanner {
+    background: #fff8e6;
+    border: 1px solid #f0d58a;
+    border-radius: 8px;
+    color: #5c4400;
+    font-size: 14px;
+    font-weight: 600;
+    padding: 8px 10px;
 }
 
 QLabel#nextStepValue {
@@ -70,27 +92,27 @@ QLabel#cardKicker {
 
 QLabel#headline {
     color: #000000;
-    font-size: 40px;
-    font-weight: 800;
+    font-size: 22px;
+    font-weight: 750;
 }
 
 QLabel#muted,
 QLabel#sectionSubtitle {
     color: #6e6e73;
-    font-size: 14px;
+    font-size: 13px;
 }
 
 QLabel#sectionTitle,
 QLabel#workflowBoardTitle {
     color: #1d1d1f;
-    font-size: 17px;
-    font-weight: 800;
+    font-size: 15px;
+    font-weight: 750;
 }
 
 QLabel#stepTitle {
     color: #1d1d1f;
-    font-size: 18px;
-    font-weight: 800;
+    font-size: 15px;
+    font-weight: 750;
 }
 
 QLabel#stepText {
@@ -130,7 +152,7 @@ QListWidget#sidebarNavigation {
     background: transparent;
     border: 0;
     color: #191e23;
-    font-size: 16px;
+    font-size: 14px;
     font-weight: 650;
     outline: 0;
     padding: 4px 0;
@@ -138,10 +160,10 @@ QListWidget#sidebarNavigation {
 
 QListWidget#sidebarNavigation::item {
     border: 0;
-    border-radius: 10px;
-    margin: 3px 0;
-    min-height: 46px;
-    padding: 10px 14px;
+    border-radius: 8px;
+    margin: 2px 0;
+    min-height: 30px;
+    padding: 6px 12px;
 }
 
 QListWidget#sidebarNavigation::item:selected {
@@ -200,7 +222,7 @@ QWidget#metricTile[highlighted="true"] {
 
 QLabel#metricLabel {
     color: #6e6e73;
-    font-size: 15px;
+    font-size: 13px;
     font-weight: 650;
 }
 
@@ -210,7 +232,7 @@ QWidget#metricTile[highlighted="true"] QLabel#metricLabel {
 
 QLabel#metricValue {
     color: #000000;
-    font-size: 34px;
+    font-size: 26px;
     font-weight: 800;
 }
 
@@ -235,7 +257,7 @@ QWidget#todayTaskRow {
     background: #ffffff;
     border: 1px solid #d2d2d7;
     border-radius: 10px;
-    padding: 18px;
+    padding: 14px;
 }
 
 QWidget#workspaceCard[tone="route"],
@@ -279,8 +301,8 @@ QLabel#statusBox {
     border: 1px solid #d2d2d7;
     border-radius: 10px;
     color: #000000;
-    padding: 14px;
-    font-size: 15px;
+    padding: 10px;
+    font-size: 14px;
     font-weight: 700;
 }
 
@@ -292,10 +314,10 @@ QLabel#totalAmount {
 
 QPushButton#disclosureButton {
     border-radius: 8px;
-    font-size: 15px;
-    font-weight: 760;
-    min-height: 42px;
-    padding: 8px 14px;
+    font-size: 13px;
+    font-weight: 700;
+    min-height: 30px;
+    padding: 4px 12px;
     text-align: left;
 }
 
@@ -390,8 +412,8 @@ QWidget#customerSearchHero {
 
 QLabel#heroTitle {
     color: #1d1d1f;
-    font-size: 24px;
-    font-weight: 800;
+    font-size: 18px;
+    font-weight: 750;
 }
 
 QWidget#customerSearchHero QLabel#sectionSubtitle {
@@ -418,14 +440,14 @@ QLabel#contactPreviewRow {
 
 QLabel#metricValue {
     color: #1d1d1f;
-    font-size: 34px;
+    font-size: 26px;
     font-weight: 800;
     min-width: 52px;
 }
 
 QLabel#metricLabel {
     color: #1d1d1f;
-    font-size: 15px;
+    font-size: 13px;
     font-weight: 800;
 }
 
@@ -443,17 +465,16 @@ QDateEdit {
     border: 1px solid #d2d2d7;
     border-radius: 8px;
     color: #1d1d1f;
-    font-size: 15px;
-    min-height: 40px;
-    min-height: 38px;
-    padding: 7px 10px;
+    font-size: 13px;
+    min-height: 30px;
+    padding: 3px 8px;
     selection-background-color: #d9ebff;
     selection-color: #1d1d1f;
 }
 
 QComboBox,
 QDateEdit {
-    padding-right: 40px;
+    padding-right: 32px;
 }
 
 QLineEdit:focus,
@@ -462,13 +483,13 @@ QSpinBox:focus,
 QDateEdit:focus {
     background: #ffffff;
     border: 2px solid #0a84ff;
-    padding: 6px 9px;
+    padding: 2px 7px;
 }
 
 QLineEdit[state="error"] {
     background: #fff7f7;
     border: 2px solid #c4312f;
-    padding: 6px 9px;
+    padding: 2px 7px;
 }
 
 QComboBox:on,
@@ -494,7 +515,7 @@ QDateEdit::drop-down {
     border-left: 1px solid #d2d2d7;
     border-top-right-radius: 7px;
     border-bottom-right-radius: 7px;
-    width: 34px;
+    width: 26px;
 }
 
 QComboBox::drop-down:hover,
@@ -504,31 +525,21 @@ QDateEdit::drop-down:hover {
 
 QComboBox::down-arrow,
 QDateEdit::down-arrow {
-    image: none;
+    /* Qt zeichnet keine CSS-Rahmendreiecke (ergab einen dunklen Balken) - daher ein SVG. */
+    image: url(@ICONS@/pfeil-unten.svg);
     border: 0;
-    width: 0;
-    height: 0;
-    margin-top: 4px;
-    margin-right: 12px;
-    border-left: 5px solid transparent;
-    border-right: 5px solid transparent;
-    border-top: 6px solid #6e6e73;
+    width: 12px;
+    height: 12px;
 }
 
-QComboBox::down-arrow:on,
-QDateEdit::down-arrow:on {
-    margin-top: 0;
-    border-top: 0;
-    border-bottom: 6px solid #6e6e73;
-}
 
 QLineEdit#tableSearchField {
     background: #ffffff;
     border: 1px solid #d2d2d7;
     border-radius: 8px;
     color: #1d1d1f;
-    min-height: 38px;
-    padding: 7px 10px;
+    min-height: 30px;
+    padding: 3px 8px;
 }
 
 QLineEdit#tableSearchField:focus {
@@ -592,9 +603,9 @@ QListWidget {
 }
 
 QListWidget::item {
-    border-radius: 8px;
-    min-height: 34px;
-    padding: 7px 9px;
+    border-radius: 6px;
+    min-height: 24px;
+    padding: 4px 8px;
 }
 
 QListWidget::item:selected {
@@ -612,15 +623,14 @@ QTableWidget {
     border: 1px solid #e6e6e6;
     border-radius: 8px;
     color: #1d1d1f;
-    font-size: 15px;
+    font-size: 13px;
     gridline-color: #ececec;
     selection-background-color: #fde8e8;
     selection-color: #1d1d1f;
 }
 
 QTableWidget::item {
-    padding: 8px;
-    min-height: 32px;
+    padding: 3px 8px;
 }
 
 QTableWidget::item:selected {
@@ -641,17 +651,17 @@ QHeaderView::section {
     border: 0;
     border-bottom: 1px solid #d2d2d7;
     color: #6e6e73;
-    font-size: 13px;
-    font-weight: 750;
-    padding: 9px;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 6px 8px;
 }
 
 QPushButton {
-    border-radius: 8px;
-    font-size: 14px;
+    border-radius: 7px;
+    font-size: 13px;
     font-weight: 650;
-    min-height: 38px;
-    padding: 7px 14px;
+    min-height: 30px;
+    padding: 4px 12px;
 }
 
 QPushButton[role="primary"] {
@@ -672,7 +682,7 @@ QPushButton[role="primary"]:pressed {
 
 QPushButton[role="primary"]:focus {
     border: 2px solid #6d0206;
-    padding: 6px 13px;
+    padding: 3px 11px;
 }
 
 QPushButton[role="secondary"] {
@@ -697,6 +707,48 @@ QPushButton[role="danger"]:hover {
     border-color: #d92d20;
 }
 
+/* Deutlich kraeftiger als role="danger": nur fuer die Handvoll Aktionen, die
+   nicht nur eine Zeile, sondern alles auf einmal unwiderruflich loeschen
+   (Bedienbarkeits-Audit 2026-09-02, Punkt B.6). role="danger" bleibt fuer die
+   vielen alltaeglichen Loesch-Aktionen (z. B. "Position entfernen") bewusst
+   zurueckhaltend, damit nicht jede kleine Aktion wie ein Alarm wirkt. */
+QPushButton[role="critical"] {
+    background: #ffffff;
+    border: 2px solid #d1050c;
+    color: #b42318;
+    font-weight: 750;
+}
+
+QPushButton[role="critical"]:hover {
+    background: #fff0f0;
+    border-color: #98060b;
+}
+
+QPushButton[role="critical"]:focus {
+    border: 2px solid #98060b;
+    padding: 3px 11px;
+}
+
+QPushButton[role="critical"]:disabled {
+    background: #f0f0f2;
+    border-color: #d2d2d7;
+    color: #8e8e93;
+}
+
+/* Verwaltung-Kachel "Datenbank & Zuruecksetzen": schon auf der Startseite als
+   die eine Kachel mit unwiderruflichem Loeschen erkennbar, nicht erst nach
+   dem Klick (Bedienbarkeits-Audit 2026-09-02, Punkt B.5). */
+QPushButton#managementRouteButton[tone="critical"] {
+    background: #fff7f7;
+    border: 1.5px solid #d1050c;
+    color: #7a1811;
+}
+
+QPushButton#managementRouteButton[tone="critical"]:hover {
+    background: #ffeded;
+    border-color: #98060b;
+}
+
 QPushButton[role="quiet"] {
     background: #fbfbfd;
     border: 1px solid #d9d9de;
@@ -713,7 +765,7 @@ QPushButton[role="secondary"]:focus,
 QPushButton[role="danger"]:focus,
 QPushButton[role="quiet"]:focus {
     border: 2px solid #0a84ff;
-    padding: 6px 13px;
+    padding: 3px 11px;
 }
 
 QPushButton[role="primary"]:disabled,
@@ -726,12 +778,12 @@ QPushButton[role="quiet"]:disabled {
 }
 
 QPushButton#helpButton {
-    border-radius: 8px;
+    border-radius: 7px;
     font-weight: 800;
-    max-height: 38px;
-    max-width: 38px;
-    min-height: 38px;
-    min-width: 38px;
+    max-height: 30px;
+    max-width: 30px;
+    min-height: 30px;
+    min-width: 30px;
     padding: 0;
 }
 
@@ -752,11 +804,11 @@ QTabBar::tab {
     border: 0;
     border-bottom: 2px solid transparent;
     color: #6e6e73;
-    font-size: 15px;
+    font-size: 13px;
     font-weight: 650;
-    margin-right: 4px;
-    min-height: 34px;
-    padding: 9px 16px;
+    margin-right: 2px;
+    min-height: 24px;
+    padding: 6px 12px;
 }
 
 QTabBar::tab:hover:!selected {
@@ -771,4 +823,164 @@ QTabBar::tab:selected {
 QDialog {
     background: #f5f5f7;
 }
+
+/* ---- Design-System-Bausteine (ui/components) ---------------------------- */
+
+QWidget#messageBar {
+    border-radius: 8px;
+    border: 1px solid #d2d2d7;
+    background: #ffffff;
+}
+
+QWidget#messageBar[kind="ok"] {
+    background: #e9f6ed;
+    border: 1px solid #b7dfc3;
+}
+
+QWidget#messageBar[kind="info"] {
+    background: #eaf1fb;
+    border: 1px solid #bcd0ee;
+}
+
+QWidget#messageBar[kind="warning"] {
+    background: #fff6df;
+    border: 1px solid #f0d58a;
+}
+
+QWidget#messageBar[kind="error"] {
+    background: #fdeceb;
+    border: 1px solid #f1b7b3;
+}
+
+QLabel#messageText {
+    color: #1d1d1f;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+QPushButton#messageClose {
+    background: transparent;
+    border: 0;
+    color: #6e6e73;
+    font-size: 18px;
+    min-height: 0;
+    min-width: 24px;
+    padding: 0 4px;
+}
+
+QWidget#objectBanner,
+QWidget#cardSection {
+    background: #ffffff;
+    border: 1px solid #d2d2d7;
+    border-radius: 10px;
+}
+
+QLabel#bannerTitle {
+    color: #000000;
+    font-size: 22px;
+    font-weight: 750;
+}
+
+QLabel#bannerSubtitle {
+    color: #515154;
+    font-size: 13px;
+}
+
+QLabel#bannerPosition {
+    color: #8e8e93;
+    font-size: 12px;
+    padding-right: 6px;
+}
+
+QPushButton#bannerBack {
+    background: transparent;
+    border: 0;
+    color: #6e6e73;
+    font-size: 12px;
+    font-weight: 650;
+    min-height: 0;
+    padding: 2px 4px;
+    text-align: left;
+}
+
+QPushButton#bannerBack:hover {
+    color: #d1050c;
+}
+
+QPushButton#bannerNav {
+    background: #ffffff;
+    border: 1px solid #d9d9de;
+    border-radius: 6px;
+    min-height: 24px;
+    max-height: 24px;
+    min-width: 26px;
+    max-width: 26px;
+    padding: 0;
+}
+
+QPushButton#bannerNav:disabled {
+    background: #f5f5f7;
+    border-color: #ececf0;
+}
+
+QLabel#cardSectionTitle {
+    color: #1d1d1f;
+    font-size: 13px;
+    font-weight: 750;
+}
+
+QLabel#fieldLabel {
+    color: #6e6e73;
+    font-size: 13px;
+}
+
+QLabel#fieldValue {
+    color: #1d1d1f;
+    font-size: 13px;
+}
+
+QLabel#fieldValue[tone="warning"] {
+    color: #b42318;
+    font-weight: 700;
+}
+
+QLabel#fieldValue[tone="strong"] {
+    font-size: 15px;
+    font-weight: 750;
+}
+
+QLabel#cardLinks,
+QLabel#cardHistory {
+    color: #1d1d1f;
+    font-size: 13px;
+}
+
+QPushButton[actionButton="true"] {
+    min-width: 0;
+    padding: 4px 12px;
+}
+
+QPushButton[refused="true"] {
+    background: #f5f5f7;
+    border: 1px dashed #c7c7cc;
+    color: #a1a1a6;
+}
+
+QTableWidget#dataTable {
+    border: 1px solid #e3e3e8;
+    border-radius: 8px;
+}
+
+QTableWidget#dataTable::item {
+    border-bottom: 1px solid #f0f0f2;
+}
+
+QLabel#tableFooter {
+    color: #6e6e73;
+    font-size: 12px;
+    padding: 2px 4px;
+}
 """
+
+# Bilder im Stylesheet brauchen einen absoluten Pfad (auch im gepackten Programm).
+APP_STYLESHEET = APP_STYLESHEET.replace("@ICONS@", icons_dir().as_posix())

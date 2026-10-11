@@ -29,11 +29,12 @@ from facturx import generate_from_file
 from PIL import ImageCms
 
 from ..models import CompanyProfile, DEFAULT_VAT_RATE_PERCENT
-from ..kern.regeln.beleg import BelegParameter, MwstZeile, berechne_mwst_aufschluesselung, berechne_mwst_zeile
+from ..kern.regeln.beleg import MwstZeile, berechne_mwst_aufschluesselung, berechne_mwst_zeile
 
 PDFA_OUTPUT_CONDITION = "sRGB IEC61966-2.1"
 
 INVOICE_TYPE_CODE = "380"  # UNTDID 1001: Handelsrechnung
+CREDIT_NOTE_TYPE_CODE = "381"  # UNTDID 1001: Gutschrift
 GUIDELINE_EN16931 = "urn:cen.eu:en16931:2017"
 SEPA_CREDIT_TRANSFER_CODE = "58"  # UNTDID 4461
 VAT_CATEGORY_STANDARD = "S"  # UNTDID 5305: Normalsatz
@@ -50,14 +51,26 @@ def build_invoice_xml(
     positionen: list[dict],
     pfand_rueckgaben: list[dict],
     lieferpauschale_aktiv: bool,
+    lieferpauschale_cents: int = 390,
     company_profile: CompanyProfile,
+    type_code: str = INVOICE_TYPE_CODE,
+    bezug: tuple[str, str | None] | None = None,
 ) -> bytes:
-    """Baut die EN16931-XML als Bytes. Wirft bei ungueltiger XML (check_xsd)."""
+    """Baut die EN16931-XML als Bytes. Wirft bei ungueltiger XML (check_xsd).
+
+    Gutschrift: ``type_code="381"`` und ``bezug`` = (Nummer, Datum) der
+    stornierten Rechnung (BT-25/BT-26). Die Betraege bleiben positiv - die Art
+    "Gutschrift" ergibt sich aus dem Typcode, nicht aus negativen Zahlen.
+    """
     doc = ZugferdDocument()
     doc.context.guideline_parameter.id = GUIDELINE_EN16931
     doc.header.id = belegnummer
-    doc.header.type_code = INVOICE_TYPE_CODE
+    doc.header.type_code = type_code
     doc.header.issue_date_time = date.today()
+    if bezug is not None:
+        reference = doc.trade.settlement.invoice_referenced_document
+        reference.issuer_assigned_id = bezug[0]
+        reference.issue_date_time = _parse_date(bezug[1] or "") or date.today()
 
     _fill_seller(doc, company_profile)
     _fill_buyer(doc, kundenname, kundenadresse)
@@ -90,7 +103,7 @@ def build_invoice_xml(
         )
 
     if lieferpauschale_aktiv:
-        gross_cents = BelegParameter().lieferpauschale_cents
+        gross_cents = lieferpauschale_cents
         line_id += 1
         zeile = berechne_mwst_zeile(gross_cents, DEFAULT_VAT_RATE_PERCENT / 100)
         mwst_zeilen.append(zeile)
@@ -113,7 +126,7 @@ def build_invoice_xml(
             )
         )
 
-    _fill_payment(doc, company_profile, faelligkeitsdatum)
+    _fill_payment(doc, company_profile, faelligkeitsdatum, credit_note=type_code == CREDIT_NOTE_TYPE_CODE)
 
     netto_gesamt_cents = sum(gruppe.netto_cents for gruppe in mwst_gruppen)
     mwst_gesamt_cents = sum(gruppe.mwst_cents for gruppe in mwst_gruppen)
@@ -191,7 +204,10 @@ def build_and_embed_invoice(
     positionen: list[dict],
     pfand_rueckgaben: list[dict],
     lieferpauschale_aktiv: bool,
+    lieferpauschale_cents: int = 390,
     company_profile: CompanyProfile,
+    type_code: str = INVOICE_TYPE_CODE,
+    bezug: tuple[str, str | None] | None = None,
 ) -> None:
     xml_bytes = build_invoice_xml(
         belegnummer=belegnummer,
@@ -202,7 +218,10 @@ def build_and_embed_invoice(
         positionen=positionen,
         pfand_rueckgaben=pfand_rueckgaben,
         lieferpauschale_aktiv=lieferpauschale_aktiv,
+        lieferpauschale_cents=lieferpauschale_cents,
         company_profile=company_profile,
+        type_code=type_code,
+        bezug=bezug,
     )
     embed_invoice_pdf(pdf_path, xml_bytes)
 
@@ -230,7 +249,12 @@ def _fill_buyer(doc: ZugferdDocument, kundenname: str, kundenadresse: str | None
     buyer.address.country_id = "DE"
 
 
-def _fill_payment(doc: ZugferdDocument, company_profile: CompanyProfile, faelligkeitsdatum: str | None) -> None:
+def _fill_payment(
+    doc: ZugferdDocument,
+    company_profile: CompanyProfile,
+    faelligkeitsdatum: str | None,
+    credit_note: bool = False,
+) -> None:
     means = PaymentMeans(type_code=SEPA_CREDIT_TRANSFER_CODE)
     if company_profile.iban:
         means.payee_account.iban = company_profile.iban
@@ -238,7 +262,9 @@ def _fill_payment(doc: ZugferdDocument, company_profile: CompanyProfile, faellig
         means.payee_institution.bic = company_profile.bic
     doc.trade.settlement.payment_means.add(means)
 
-    terms = PaymentTerms(description="Zahlbar per Ueberweisung.")
+    terms = PaymentTerms(
+        description="Betrag wird erstattet bzw. verrechnet." if credit_note else "Zahlbar per Ueberweisung."
+    )
     faellig = _parse_date(faelligkeitsdatum) if faelligkeitsdatum else None
     if faellig is not None:
         terms.due = faellig
@@ -257,14 +283,28 @@ def _add_line_item(
     # Netto/MwSt. kommen bereits fertig gerundet von berechne_mwst_zeile - hier NICHT
     # nochmal runden, sonst laeuft die Positionssumme wieder von der Steuer-
     # aufschluesselung auseinander (siehe kern/regeln/beleg.berechne_mwst_aufschluesselung).
-    unit_net_price = round((zeile.netto_cents / quantity) / 100, 4)
+    #
+    # Pfand-Rueckgaben kommen mit negativem gross_cents an (Gutschrift). BR-27/BR-28
+    # verbieten aber einen negativen Einzelpreis (BT-146/BT-148) - erlaubt ist nur eine
+    # negative Menge bei positivem Preis (Standardpraxis fuer Ruecknahme-/Gutschrift-
+    # positionen auf einer normalen Rechnung). Der Zeilen-Nettobetrag (BT-131, unten in
+    # monetary_summation.total_amount) bleibt bewusst negativ - das ist erlaubt und noetig,
+    # damit er die Rechnungssumme mindert.
+    unit_net_price = round((abs(zeile.netto_cents) / quantity) / 100, 4)
+    billed_quantity = -quantity if gross_cents < 0 else quantity
 
+    # BT-148 (Item gross price) ist wie BT-146 IMMER exklusive MwSt. - "brutto" meint
+    # hier "vor Positionsrabatt", nicht "inkl. MwSt." (es gibt dafuer auf Positionsebene
+    # gar kein Feld; MwSt.-inklusive Betraege werden im Kundenbeleg-PDF separat gezeigt,
+    # siehe pdf_service.build_document_pdf). Da dieses System nie einen Positionsrabatt
+    # kennt, bleibt BT-148 bewusst leer (optionales Feld) statt eines falschen, mit der
+    # Menge multiplizierten Werts - sonst meldet der Validator einen Netto/Brutto-
+    # Widerspruch (PEPPOL-EN16931-R046).
     line = LineItem()
     line.document.line_id = str(line_id)
     line.product.name = name
-    line.agreement.gross.amount = _cents_to_euro(gross_cents)
     line.agreement.net.amount = unit_net_price
-    line.delivery.billed_quantity = (quantity, GENERIC_UNIT_CODE)
+    line.delivery.billed_quantity = (billed_quantity, GENERIC_UNIT_CODE)
     line.settlement.trade_tax.type_code = "VAT"
     line.settlement.trade_tax.category_code = VAT_CATEGORY_STANDARD
     line.settlement.trade_tax.rate_applicable_percent = vat_rate_percent

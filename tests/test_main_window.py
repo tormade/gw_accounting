@@ -31,7 +31,7 @@ def _wait_until(predicate, timeout_seconds: float = 2.0) -> None:
 
 def test_main_window_navigates_by_objects():
     """Navigation nach Objekten: erst waehlen, womit gearbeitet wird."""
-    assert MAIN_TABS == ("Übersicht", "Kunden", "Aufträge", "Lieferscheine", "Rechnungen", "Verwaltung")
+    assert MAIN_TABS == ("Übersicht", "Kunden", "Bestellungen", "Lieferscheine", "Rechnungen", "Verwaltung")
 
 
 def test_start_page_opens_arbeiten_after_a_customer_is_selected():
@@ -175,7 +175,7 @@ def test_arbeiten_shell_no_longer_wires_dashboard_as_workflow_entry():
     assert "def open_open_items_tab" in source
     assert "def open_checklist_tab" in source
     assert 'MAIN_TABS.index("Kunden")' in source
-    assert 'MAIN_TABS.index("Aufträge")' in source
+    assert 'MAIN_TABS.index("Bestellungen")' in source
     assert 'MAIN_TABS.index("Rechnungen")' in source
     assert 'MAIN_TABS.index("Verwaltung")' in source
 
@@ -327,14 +327,12 @@ def test_master_data_panels_use_modern_list_with_detail_layout():
     customer_source = Path("src/getraenkeladen_tool/ui/customer_panel.py").read_text(encoding="utf-8")
     product_source = Path("src/getraenkeladen_tool/ui/product_panel.py").read_text(encoding="utf-8")
 
-    assert "ContentSurface" in customer_source
-    assert "WorkspaceCard" in customer_source
-    assert "layout.addWidget(edit_box)" in customer_source
-    assert "layout.addWidget(list_box, 1)" in customer_source
-    assert "ContentSurface" in product_source
-    assert "WorkspaceCard" in product_source
-    assert "layout.addWidget(edit_box)" in product_source
-    assert "layout.addWidget(list_box, 1)" in product_source
+    # Liste zuerst, Formular nur zum Anlegen/Aendern (Dolibarr-Muster Liste -> Karte).
+    for source in (customer_source, product_source):
+        assert "ContentSurface" in source
+        assert "self.pages = AdaptiveStack()" in source
+        assert "self.pages.addWidget(list_page)" in source
+    assert "class ProductCard(ObjectCard)" in product_source
 
 
 def test_dashboard_uses_guided_workflow_board():
@@ -366,7 +364,7 @@ def test_target_state_navigation_prioritizes_customer_folder_path():
 
     source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
 
-    assert MAIN_TABS == ("Übersicht", "Kunden", "Aufträge", "Lieferscheine", "Rechnungen", "Verwaltung")
+    assert MAIN_TABS == ("Übersicht", "Kunden", "Bestellungen", "Lieferscheine", "Rechnungen", "Verwaltung")
     assert "Heute" not in MAIN_TABS
     assert 'tabs.addTab(self.dashboard_panel, "Heute")' not in source
     assert 'tabs.addTab(self.customer_folder_panel, "Kunden")' not in source
@@ -446,6 +444,7 @@ def test_open_items_surface_shows_due_date_and_payment_method():
         "Fälligkeit",
         "Zahlart",
         "Betrag",
+        "Offen",
         "Status",
     )
 
@@ -480,7 +479,7 @@ def test_order_tab_exposes_guided_order_actions():
     assert ORDER_PANEL_ACTIONS == {
         "orderHelpButton": "?",
         "newOrderButton": "Neue Bestellung",
-        "copyOrderButton": "Als Vorlage kopieren",
+        "copyOrderButton": "Als neue Bestellung kopieren",
         "refreshOrderDataButton": "Daten neu laden",
         "suggestOrderNumberButton": "Vorschlagen",
         "addOrderLineButton": "Position hinzufügen",
@@ -548,7 +547,7 @@ def test_customer_folder_request_opens_order_tab_not_customer_tab():
 
     assert "def open_new_order_for_customer" in source
     assert "self.open_orders_tab()" in source
-    assert 'self.navigation.setCurrentRow(MAIN_TABS.index("Aufträge"))' in source
+    assert 'self.navigation.setCurrentRow(MAIN_TABS.index("Bestellungen"))' in source
     assert "self.order_panel.open_new_order_for_customer(customer_id)" in source
     assert "self.open_customer_folder_tab()\n        self.order_panel.open_new_order_for_customer(customer_id)" not in source
 
@@ -558,9 +557,9 @@ def test_main_window_embeds_order_intake_inside_arbeiten_workspace():
 
     source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
 
-    assert "self.pages.addWidget(self._scrollable_tab(self.order_panel))" in source
+    assert "self.pages.addWidget(self._scrollable_tab(self.orders_workspace))" in source
     assert '"Bestellungen"' not in MAIN_TABS
-    assert '"Aufträge": (self.order_panel.refresh_orders,)' in source
+    assert '"Bestellungen": (self.order_panel.refresh_orders, self.order_list_panel.refresh)' in source
     assert "self.order_panel: (self.order_panel.refresh_orders,)" not in source
 
 
@@ -595,7 +594,7 @@ def test_work_subscreens_can_return_to_work_overview():
 
     source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
 
-    assert "self.order_panel.back_requested.connect(self.open_work_start_tab)" in source
+    assert "self.order_panel.back_requested.connect(self._order_editor_back)" in source
     assert "self.return_invoice_panel.back_requested.connect(self.open_work_start_tab)" in source
 
 
@@ -605,11 +604,14 @@ def test_work_subscreen_back_buttons_click_to_work_overview():
 
     window = MainWindow(session_factory=None)
 
-    window.open_orders_tab()
-    assert window.pages.currentWidget().widget() is window.order_panel
+    window.open_order_list()
+    assert window.pages.currentWidget().widget() is window.orders_workspace
+    assert window.orders_workspace.currentWidget() is window.order_list_panel
+    window.open_new_order_dialog()
+    assert window.orders_workspace.currentWidget() is window.order_panel
     window.order_panel.back_button.click()
-    assert window.navigation.currentRow() == MAIN_TABS.index("Übersicht")
-    assert window.pages.currentWidget().widget() is window.work_start_panel
+    assert window.navigation.currentRow() == MAIN_TABS.index("Bestellungen")
+    assert window.orders_workspace.currentWidget() is window.order_list_panel
 
     window.delivery_workspace.setCurrentWidget(window.return_invoice_panel)
     assert window.delivery_workspace.currentWidget() is window.return_invoice_panel
@@ -625,8 +627,9 @@ def test_management_subsections_are_wired_back_to_the_management_home():
 
     assert "def open_management_home" in source
     assert "self.management_workspace.setCurrentWidget(self.management_home_panel)" in source
+    # Kunden: zurueck zur Verwaltung, ausser man kam aus der Kundenakte (dann dorthin).
+    assert "self.customer_panel.back_requested.connect(self._customer_panel_back)" in source
     for attribute in (
-        "customer_panel",
         "product_panel",
         "checklist_panel",
         "settings_panel",
@@ -724,25 +727,25 @@ def test_product_tab_exposes_price_list_actions():
     )
 
     assert PRODUCT_PANEL_ACTIONS == {
-        "newProductButton": "Neu",
-        "saveProductButton": "Produkt speichern",
+        "newProductButton": "Neuer Artikel",
+        "saveProductButton": "Artikel speichern",
         "discardProductChangesButton": "Verwerfen",
-        "undoProductChangeButton": "Rückgängig",
-        "refreshProductsButton": "Produktliste laden",
+        "undoProductChangeButton": "Änderungen anzeigen",
+        "refreshProductsButton": "Liste aktualisieren",
         "loadProductButton": "Auswahl bearbeiten",
-        "deactivateProductButton": "Produkt deaktivieren",
-        "restoreProductButton": "Produkt wiederherstellen",
+        "deactivateProductButton": "Artikel deaktivieren",
+        "restoreProductButton": "Artikel wiederherstellen",
     }
-    assert PRODUCT_PANEL_SECTIONS == ("1. Produkt erfassen", "2. Preisliste prüfen")
+    assert PRODUCT_PANEL_SECTIONS == ("Artikel erfassen", "Artikelliste")
     assert PRODUCT_GUIDANCE_STEPS == (
         "Artikel mit Standardpreis pflegen.",
         "Vorhandene Artikel unten auswählen und zur Bearbeitung laden.",
         "Änderungen können vor dem Speichern verworfen werden.",
     )
     assert PRODUCT_CONTEXT_ACTIONS == {
-        "edit": "Produkt bearbeiten",
-        "deactivate": "Produkt deaktivieren",
-        "restore": "Produkt wiederherstellen",
+        "edit": "Artikel bearbeiten",
+        "deactivate": "Artikel deaktivieren",
+        "restore": "Artikel wiederherstellen",
     }
 
 
@@ -780,15 +783,16 @@ def test_settings_panel_import_uses_a_background_task():
     assert "self._master_data_task.start(" in source
 
 
-def test_master_data_panels_show_inline_guidance_and_empty_states():
+def test_master_data_panels_drop_instruction_boxes_but_keep_empty_states():
+    """Q4.1: keine Anleitungskaesten mehr - die Struktur erklaert sich; Leerzustaende bleiben."""
     from pathlib import Path
 
     customer_source = Path("src/getraenkeladen_tool/ui/customer_panel.py").read_text(encoding="utf-8")
     product_source = Path("src/getraenkeladen_tool/ui/product_panel.py").read_text(encoding="utf-8")
     checklist_source = Path("src/getraenkeladen_tool/ui/checklist_panel.py").read_text(encoding="utf-8")
 
-    assert "layout.addWidget(self._guidance_box())" in customer_source
-    assert "layout.addWidget(self._guidance_box())" in product_source
+    assert "layout.addWidget(self._guidance_box())" not in customer_source
+    assert "layout.addWidget(self._guidance_box())" not in product_source
     assert "Keine Prüfpunkte vorhanden." in checklist_source
 
 
@@ -798,7 +802,7 @@ def test_product_panel_hides_unit_maintenance_from_user():
     source = Path("src/getraenkeladen_tool/ui/product_panel.py").read_text(encoding="utf-8")
 
     assert 'form.addRow("Einheit", self.unit)' not in source
-    assert 'PRODUCT_COLUMNS = ("Produkt", "Artikelnummer", "Preis", "Pfand", "Status")' in source
+    assert 'PRODUCT_COLUMNS = ("Artikel", "Artikelnummer", "Preis", "Pfand", "Status")' in source
 
 
 def test_dashboard_tab_exposes_daily_guidance():
@@ -1007,16 +1011,14 @@ def test_master_data_tables_pause_repaints_during_bulk_fill():
     assert "finally:" in checklist_source
 
 
-def test_report_tab_exposes_reporting_actions():
+def test_report_tab_is_a_list_that_opens_invoice_cards():
     from pathlib import Path
 
     from getraenkeladen_tool.ui.report_panel import REPORT_PANEL_ACTIONS
 
     assert REPORT_PANEL_ACTIONS == {
         "seedDemoDataButton": "Beispieldaten anlegen",
-        "refreshOpenItemsButton": "Aktualisieren",
-        "markPaidButton": "Bezahlt",
-        "markPartialButton": "Teilzahlung",
+        "openInvoiceButton": "Öffnen",
         "refreshDeliveriesButton": "Lieferliste laden",
         "refreshContactsButton": "Kontaktliste laden",
         "exportOpenItemsButton": "Exportieren",
@@ -1026,22 +1028,8 @@ def test_report_tab_exposes_reporting_actions():
     source = Path("src/getraenkeladen_tool/ui/report_panel.py").read_text(encoding="utf-8")
     assert "self.invoice_status_filter = QComboBox()" in source
     assert "list_invoice_worklist" in source
-    assert "mark_open_item_partially_paid" in source
-    assert "invoice_action_row = QHBoxLayout()" in source
-    assert "self.invoice_inspector.body.addLayout(invoice_action_row)" in source
-    assert "self.refresh_button.setMinimumWidth(220)" in source
-
-
-def test_report_mark_paid_requires_confirmation_and_does_not_auto_jump_selection():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/report_panel.py").read_text(encoding="utf-8")
-
-    assert "QMessageBox.question" in source
-    assert "Zahlung markieren" in source
-    assert "Diese Rechnung wirklich als bezahlt markieren?" in source
-    assert "self._select_open_item_by_id(open_item_id)" in source
-    assert "def _select_open_item_by_id" in source
+    assert "invoice_open_requested = Signal(int)" in source
+    assert "InspectorPanel" not in source
 
 
 def test_product_panel_marks_missing_required_name_inline():
@@ -1051,18 +1039,12 @@ def test_product_panel_marks_missing_required_name_inline():
 
     assert "def _validate_product_form" in source
     assert 'setProperty("state", "error")' in source
-    assert "Bitte Produktnamen eintragen." in source
+    assert "Bitte Artikelnamen eintragen." in source
     assert "self.product_name.setFocus()" in source
 
 
-def test_customer_inspector_does_not_overlap_text_and_buttons(session, tmp_path):
-    """Im schmalen Inspector darf der Hinweis nicht unter den Schaltflaechen verschwinden.
-
-    Der Fehler trat nur im echten Fenster auf: Der Inspector meldete eine zu
-    kleine Gesamthoehe, weil die Standard-Groessenempfehlung den Zeilenumbruch
-    bei der tatsaechlichen Breite nicht einrechnet. Qt hat die Texte daraufhin
-    gestaucht und die Schaltflaechen legten sich darueber.
-    """
+def test_customer_card_fields_do_not_overlap(session, tmp_path):
+    """Kundenkarte: Felder im Raster duerfen sich mit echtem Stylesheet nicht ueberlagern."""
     from getraenkeladen_tool.config import AppConfig
     from getraenkeladen_tool.db import create_session_factory
     from getraenkeladen_tool.schemas import CustomerCreate
@@ -1070,15 +1052,16 @@ def test_customer_inspector_does_not_overlap_text_and_buttons(session, tmp_path)
     from getraenkeladen_tool.ui.main_window import MainWindow
 
     app = _app()
-    # Ohne echten Kundenordner entsteht der lange dreizeilige Hinweis.
     customer = create_customer(
         session,
-        CustomerCreate(name="Metzgerei Karl", folder_path=str(tmp_path / "fehlt" / "Metzgerei Karl")),
+        CustomerCreate(
+            name="Metzgerei Karl",
+            folder_path=str(tmp_path / "fehlt" / "Metzgerei Karl"),
+            address="Hauptstraße 4, 85354 Freising",
+            delivery_notes="Hintereingang benutzen, vor 9 Uhr klingeln, Leergut im Hof abstellen",
+        ),
     )
     session_factory = create_session_factory(AppConfig(base_dir=tmp_path))
-
-    # Das Stylesheet bestimmt Schrift und Innenabstaende und damit, wie oft ein
-    # Text umbricht. Ohne es tritt die Stauchung nicht auf.
     previous_stylesheet = app.styleSheet()
     app.setStyleSheet(APP_STYLESHEET)
     try:
@@ -1087,20 +1070,43 @@ def test_customer_inspector_does_not_overlap_text_and_buttons(session, tmp_path)
         window.show()
         window.open_customer_focus(customer.id)
         _wait_until(lambda: not window.customer_folder_panel._customer_load_task.is_running)
+        panel = window.customer_folder_panel
+        assert panel.banner.title_label.text() == "Metzgerei Karl"
+        assert "Hauptstraße 4" in panel.banner.subtitle_label.text()
+        assert panel.banner.status_pill.text() == "Zahlart fehlt"
 
-        inspector = window.customer_folder_panel.inspector
-        boxes = []
-        for index in range(inspector.body.count()):
-            widget = inspector.body.itemAt(index).widget()
-            if widget is None or not widget.isVisibleTo(inspector):
-                continue
-            label = widget.text()[:40] if hasattr(widget, "text") else widget.__class__.__name__
-            boxes.append((widget.geometry().top(), widget.geometry().bottom(), label))
-
-        overlaps = [(a[2], b[2]) for a, b in zip(boxes, boxes[1:]) if a[1] >= b[0]]
-        assert overlaps == [], f"Ueberlappende Elemente im Inspector: {overlaps}"
-
-        hint = window.customer_folder_panel.customer_next_step_label
-        assert hint.height() >= hint.heightForWidth(hint.width())
+        labels = [
+            panel.customer_address_label,
+            panel.customer_contact_label,
+            panel.customer_payment_label,
+            panel.customer_delivery_notes_label,
+            panel.customer_folder_label,
+            panel.customer_documents_label,
+            panel.customer_invoice_warning_label,
+        ]
+        boxes = sorted((label.geometry().left(), label.geometry().top(), label.geometry().bottom()) for label in labels)
+        same_column = [(a, b) for a, b in zip(boxes, boxes[1:]) if a[0] == b[0] and a[2] >= b[1]]
+        assert same_column == []
     finally:
         app.setStyleSheet(previous_stylesheet)
+
+
+def test_sidebar_help_button_is_reachable_from_every_area():
+    # Bedienbarkeits-Audit 2026-09-02, Punkt A.2/B.3: bisher gab es
+    # Kontexthilfe nur bei der Bestellaufnahme. Der Hilfe-Button in der
+    # Seitenleiste ist von jedem der sechs Bereiche aus sichtbar.
+    _app()
+    from unittest.mock import patch
+    from getraenkeladen_tool.ui.main_window import MainWindow
+
+    window = MainWindow(session_factory=None)
+
+    assert hasattr(window.sidebar, "help_button")
+
+    with patch("getraenkeladen_tool.ui.main_window.QMessageBox.information") as info:
+        window.sidebar.help_button.click()
+
+    info.assert_called_once()
+    args = info.call_args[0]
+    assert "Übersicht" in args[2]
+    assert "Verwaltung" in args[2]

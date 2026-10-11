@@ -403,3 +403,105 @@ def _write_customer_file(path, rows):
     for row in rows:
         sheet.append(row)
     workbook.save(path)
+
+
+def _customer_row(**overrides):
+    """Eine Zeile im Aufbau der echten Lieferkunden-Liste (Kopf siehe _write_customer_file)."""
+    row = {
+        "Priorität": 2,
+        "Name": "Cafe Nord",
+        "Lieferung": datetime(2026, 9, 1),
+        "Druck": "",
+        "Menge": "",
+        "nächster Kontakt": datetime(2026, 9, 29),
+        "Rhythmus": 4,
+        "Straße": "Hauptstr.",
+        "Hausnummer": "1",
+        "PLZ": "85354",
+        "Ort": "Freising",
+        "Festnetz ": "08161 12345",
+        "Handy": "0170 1234567",
+        "e-mail (Kontakt)": "kontakt@example.org",
+        "e-mail (Re Versand)": "rechnung@example.org",
+        "Ansprechpartner": "Frau Muster",
+        "Bemerkungen": "Hof hinten",
+        "ABO ": "alle 2 Wochen 4 Kisten",
+        "Vormittag": "",
+    }
+    row.update(overrides)
+    return list(row.values())
+
+
+def test_import_takes_phone_invoice_mail_abo_rhythm_and_priority_from_the_list(session, tmp_path):
+    # Gesamtpruefung 2026-10-11, F4: Telefon, Rechnungs-Mail und ABO gingen verloren,
+    # Rhythmus/Prioritaet/letzte Lieferung hatten kein Feld.
+    path = tmp_path / CUSTOMER_FILE_NAME
+    _write_customer_file(path, [_customer_row()])
+
+    import_master_data(session, article_path=None, customer_path=path)
+
+    customer = session.query(Customer).filter_by(name="Cafe Nord").one()
+    assert customer.phone == "08161 12345 / 0170 1234567"
+    assert customer.contact_email == "kontakt@example.org"
+    assert customer.invoice_email == "rechnung@example.org"
+    assert customer.abo_note == "alle 2 Wochen 4 Kisten"
+    assert customer.rhythm_weeks == 4
+    assert customer.priority == 2
+    assert customer.last_delivery_date == "2026-09-01"
+    assert customer.delivery_notes == "Hof hinten"
+
+
+def test_reimport_keeps_fields_that_are_not_in_the_list(session, tmp_path):
+    # Zahlart, Ordner und eigene Notizen stehen nicht in der Liste und duerfen
+    # beim erneuten Import nicht geloescht werden.
+    path = tmp_path / CUSTOMER_FILE_NAME
+    _write_customer_file(path, [_customer_row()])
+    import_master_data(session, article_path=None, customer_path=path)
+    customer = session.query(Customer).filter_by(name="Cafe Nord").one()
+    customer.payment_method = "SEPA"
+    customer.folder_path = "/Ablage/Kunden/Cafe Nord"
+    customer.internal_notes = "Schluessel beim Nachbarn"
+    session.commit()
+
+    import_master_data(session, article_path=None, customer_path=path)
+
+    session.refresh(customer)
+    assert customer.payment_method == "SEPA"
+    assert customer.folder_path == "/Ablage/Kunden/Cafe Nord"
+    assert customer.internal_notes == "Schluessel beim Nachbarn"
+
+
+def test_reimport_does_not_clear_values_when_the_list_cell_is_empty(session, tmp_path):
+    path = tmp_path / CUSTOMER_FILE_NAME
+    _write_customer_file(path, [_customer_row()])
+    import_master_data(session, article_path=None, customer_path=path)
+    customer = session.query(Customer).filter_by(name="Cafe Nord").one()
+    customer.invoice_email = "buchhaltung@example.org"
+    session.commit()
+
+    _write_customer_file(path, [_customer_row(**{"e-mail (Re Versand)": "", "Festnetz ": "", "Handy": ""})])
+    import_master_data(session, article_path=None, customer_path=path)
+
+    session.refresh(customer)
+    assert customer.invoice_email == "buchhaltung@example.org"
+    assert customer.phone == "08161 12345 / 0170 1234567"
+
+
+def test_reimport_keeps_the_later_next_contact_date(session, tmp_path):
+    # Nach dem Onboarding schreibt das Programm die Wiedervorlage fort ("Anruf erledigt").
+    # Ein alter Stand aus der Liste darf sie nicht zurueckdrehen, ein neuerer gewinnt.
+    path = tmp_path / CUSTOMER_FILE_NAME
+    _write_customer_file(path, [_customer_row()])
+    import_master_data(session, article_path=None, customer_path=path)
+    customer = session.query(Customer).filter_by(name="Cafe Nord").one()
+    customer.next_contact_date = "2026-11-10"
+    session.commit()
+
+    import_master_data(session, article_path=None, customer_path=path)
+    session.refresh(customer)
+    assert customer.next_contact_date == "2026-11-10"
+
+    _write_customer_file(path, [_customer_row(**{"nächster Kontakt": datetime(2026, 12, 1)})])
+    import_master_data(session, article_path=None, customer_path=path)
+    session.refresh(customer)
+    assert customer.next_contact_date == "2026-12-01"

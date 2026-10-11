@@ -1,73 +1,153 @@
 # Bedienhilfe Getraenkeladen Tool
 
-Diese App ist fuer den lokalen Bueroalltag gedacht. Sie soll nicht wie ein grosses ERP wirken, sondern Schritt fuer Schritt durch die wichtigsten Aufgaben fuehren.
+Diese App ist fuer den lokalen Bueroalltag gedacht. Sie soll nicht wie ein
+grosses ERP wirken, sondern Schritt fuer Schritt durch die wichtigsten
+Aufgaben fuehren. Ueber den Button "Hilfe" unten links in der Seitenleiste ist
+eine kurze Fassung dieser Anleitung direkt im Programm erreichbar; hier steht
+die ausfuehrlichere Version.
 
-## Startseite
+## Die sechs Bereiche in der Seitenleiste
 
-Die Startseite ist der erste Blick in den Arbeitstag. Dort sehen Sie:
+- **Übersicht**: erster Blick in den Arbeitstag. Drei Kennzahlen (offene
+  Bestellungen, offene Ruecklaeufe, offene Rechnungen) - ein Klick darauf oeffnet
+  die passende Liste. Darunter "Heute zu liefern" und "Heute anrufen"
+  (Wiedervorlagen von heute und den letzten 14 Tagen), die Kundensuche fuer
+  eine neue Bestellung und die offenen Lieferschein-Ruecklaeufe.
+- **Kunden**: die Kundenakte. Kunde suchen, Adresse/Kontakt/Zahlart pruefen,
+  letzte Mengen und fruehere Bestellungen sehen, Kundenordner oeffnen.
+- **Bestellungen**: Liste aller Bestellungen mit Zustand (Offen, Lieferschein
+  raus, Berechnet, Alle) und Suche. Doppelklick oder Enter oeffnet die Karte der
+  Bestellung, "Ändern" den Bearbeitungsmodus, "Zurück" (oder Esc) fuehrt
+  wieder zur Liste.
+- **Lieferscheine**: erstellte Lieferscheine mit Ruecklauf-Status ("offen" oder
+  "abgerechnet mit RE-..."). "Rücklauf abrechnen" erstellt die Rechnung.
+- **Rechnungen**: offene Posten mit Restbetrag, Zahlungen erfassen (auch
+  Teilzahlungen), PDF oeffnen, zur Bestellung springen, Rechnung stornieren.
+- **Verwaltung**: seltener genutzte Pflegeaufgaben (Kunden-/Artikel-
+  Stammdaten, Pruefpunkte, Excel-Import, Belegarchiv, Firmendaten &
+  E-Rechnung, Datenbank & Zuruecksetzen). Jede Unterseite hat oben rechts
+  einen Button "Zurueck zur Verwaltung".
 
-- Lieferungen heute
-- Offene Posten
-- Kontaktanfragen heute
+## Listen und Karten
 
-Wenn hier etwas angezeigt wird, ist das der naechste Arbeitsvorrat.
+Jeder Bereich beginnt mit einer Liste. Ein Klick auf eine Spaltenueberschrift
+sortiert, die Fusszeile zeigt Anzahl und - wo sinnvoll - die Summe der
+sichtbaren Zeilen. Doppelklick oder Enter oeffnet die **Karte** des Eintrags
+(Bestellung, Lieferschein, Rechnung, Kunde, Artikel). Die Karte ist immer
+gleich aufgebaut:
 
-Die drei Startbuttons fuehren auf unterschiedliche Arbeitsbereiche:
+- oben der Kopf mit Name/Nummer, Status und den Pfeilen zum Blaettern durch
+  die zuletzt gezeigte Liste ("3 von 12");
+- links die Stammdaten, rechts die Betraege;
+- darunter die Positionen;
+- die Aktionsknoepfe in einer Reihe. Ein grauer Knopf ist gerade nicht
+  moeglich - der Grund steht im Hinweis, wenn man mit der Maus darauf zeigt;
+- unten Dateien (PDF/Excel), "Gehört zu" mit den verbundenen Belegen zum
+  Anklicken und der Verlauf.
 
-- Kundenordner oeffnen: normaler Weg fuer Kunde, alte Excel/PDF und neue Bestellung.
-- Offene Posten pruefen: Zahlungen, SEPA und offene Rechnungen kontrollieren.
-- Preis-/Importpruefung: unklare Artikel, Preise oder Kundenhinweise abarbeiten.
+Rueckmeldungen erscheinen oben als Leiste: Erfolg verschwindet nach wenigen
+Sekunden, Fehler bleiben stehen, bis man sie schliesst.
 
-## Kundenordner und Bestellung
+## Tastatur
 
-Der normale Ablauf ist:
+- **Strg+F**: Suchfeld des aktuellen Bereichs
+- **Strg+N**: neuer Eintrag im aktuellen Bereich (z. B. neue Bestellung)
+- **Strg+S**: speichern in der gerade offenen Bearbeitung
+- **Strg+1 bis Strg+6**: Bereiche der Seitenleiste
+- **Enter** in der Suche oder Liste: Treffer bzw. markierte Zeile oeffnen
+- **Esc**: zurueck (von der Karte zur Liste)
 
-1. Auf der Startseite "Kundenordner oeffnen" waehlen.
-2. Kunden suchen und in der Trefferliste anklicken.
-3. Alte Excel- oder PDF-Dateien im Kundenordner bei Bedarf oeffnen.
-4. Rechts die letzten importierten Mengen pruefen.
-5. "Neue Bestellung aus letzten Mengen starten" waehlen.
-6. Bestellnummer, Lieferdatum, Mengen, Preise und Pfand pruefen.
-7. Bestellung speichern.
-8. Danach Lieferschein oder Rechnung aus der markierten Bestellung erstellen.
+## Bestellung aufnehmen (normaler Ablauf)
 
-Bestell-, Lieferschein- und Rechnungsnummern werden frei eingetragen. Die App uebernimmt genau die Nummer, die im Feld steht.
+1. Auf "Übersicht" oder "Kunden" den Kunden suchen und anklicken.
+2. In der Kundenakte "Bestellung neu" bzw. "Leere Bestellung starten" waehlen
+   (Letzteres erscheint, wenn noch kein Kundenordner existiert).
+3. Auf der Seite "Bestellungen": Bestellnummer, Lieferdatum und Zeitfenster
+   pruefen. Ist noch kein Kundenordner vorhanden, sind die Mengen leer -
+   dann unter der Mengenliste mit "+ Artikel hinzufügen" beginnen.
+4. Mengen pruefen bzw. eintragen. 0 bleibt auf dem Beleg sichtbar, nur was
+   tatsaechlich geliefert wird, bekommt eine Menge groesser 0.
+5. Bestellung speichern.
+6. Lieferschein erstellen. Vor dem Erstellen zeigt das Programm eine
+   Zusammenfassung (Kunde, Positionen, Lieferpauschale, Gesamtsumme).
+7. Wenn der Lieferschein zurueckkommt: unter "Lieferscheine" (oder auf der
+   Übersicht) "Rücklauf abrechnen". Die Mengen vom Lieferschein sind
+   vorbelegt; Korrekturen eintragen und die Rechnung erstellen. Wurde die
+   Bestellung nach dem Lieferschein noch geaendert, fragt das Programm, welcher
+   Stand gelten soll.
+8. Zahlungseingang unter "Rechnungen" mit "Zahlung erfassen" eintragen.
 
-Datumsfelder koennen entweder ueber den Kalender ausgewaehlt oder direkt im Format TT.MM.JJJJ eingetragen werden, zum Beispiel 21.06.2026.
+Bestell-, Lieferschein- und Rechnungsnummern werden automatisch vorgeschlagen
+und bleiben frei ueberschreibbar - die App uebernimmt genau die Nummer, die im
+Feld steht. Weicht die Nummer vom Vorschlag ab, erscheint nur ein Hinweis.
 
-Der normale Ablauf fuer Positionen ist:
+Preise und Pfand lassen sich mit Komma oder Punkt eingeben (12,99 oder
+12.99). Belege nehmen immer den aktuellen Preis aus der Artikelliste, ausser
+eine Position ist ausdruecklich als Sonderpreis gekennzeichnet.
 
-1. Produkt waehlen.
-2. Menge pruefen.
-3. Position hinzufuegen.
-4. Bei Bedarf weitere Positionen hinzufuegen.
+## Berechnete Bestellungen und Korrekturen
 
-Wenn etwas fehlt, zeigt die Statuszeile unten an, was als Naechstes zu tun ist.
+Sobald die Rechnung erstellt ist, ist die Bestellung schreibgeschuetzt (gelber
+Hinweis oben) und der Lieferschein gesperrt. Fuer eine weitere Lieferung
+"Als neue Bestellung kopieren" nutzen.
+
+Ist auf einer Rechnung etwas falsch: unter "Rechnungen" die Rechnung anklicken
+und "Rechnung stornieren" waehlen. Es entsteht eine Gutschrift (Nummer GS-...,
+Excel und PDF im Kundenordner, bei aktiver E-Rechnung auch als E-Rechnung). Der
+offene Posten wird storniert, die Bestellung kann danach mit einer neuen
+Rechnungsnummer abgerechnet werden. Sind schon Zahlungen erfasst, muessen sie
+vorher geloescht werden. Datumsfelder lassen sich per Kalender oder direkt im Format
+TT.MM.JJJJ ausfuellen, zum Beispiel 21.06.2026.
 
 ## Kunden und Produkte pflegen
 
-Neue Kunden und Produkte werden links eingetragen. Vorhandene Stammdaten werden in der Liste ausgewaehlt und mit "Auswahl bearbeiten" wieder in das Formular geladen.
+Unter Verwaltung -> Kunden bzw. Artikel: vorhandene Eintraege ueber die Suche
+finden, Doppelklick oder Enter oeffnet die Karte. Bei Artikeln fuehrt dort
+"Ändern" ins Formular; die Artikelkarte zeigt Preis, Pfand, wie oft der Artikel
+in offenen Bestellungen und Kundensortimenten steckt, und den
+Aenderungsverlauf. Bei Kunden oeffnet sich die Kundenakte, "Kundendaten
+bearbeiten" fuehrt ins Formular und wieder zurueck. Neue Eintraege legen
+"Neu" bzw. "Neuer Artikel" (oder Strg+N) an. Die Reiter "Aktiv / Archiviert /
+Alle" grenzen die Liste ein.
 
-Bei Produkten koennen versehentliche Eingaben mit "Aenderungen verwerfen" zurueckgenommen werden, solange noch nicht gespeichert wurde. Die Einheit wird ueber ein Dropdown gewaehlt.
+Ungespeicherte Aenderungen gehen nicht verloren: Beim Wechsel fragt das
+Programm "Speichern / Verwerfen / Abbrechen". Bei einer Preisaenderung zeigt
+es, wie viele offene Bestellungen und Kundensortimente betroffen sind;
+"Änderungen anzeigen" listet den Preisverlauf.
 
-In den Listen fuer Kunden, Produkte und Bestellungen koennen Eintraege per Rechtsklick bearbeitet, archiviert oder wiederhergestellt werden. Doppelklick laedt einen Eintrag ebenfalls zur Bearbeitung.
+Wichtig: Archivieren statt loeschen. Dadurch verschwinden Kunden oder
+Produkte aus dem normalen Alltag, koennen aber bei einem Fehler ueber
+"Wiederherstellen" zurueckgeholt werden. Nur unter Verwaltung -> Datenbank
+lassen sich Daten wirklich unwiderruflich loeschen - das ist bewusst
+abgesichert (Bestaetigung plus Eintippen von "LOESCHEN").
 
-Wichtig: Archivieren statt loeschen. Dadurch verschwinden Kunden oder Produkte aus dem normalen Alltag, koennen aber bei einem Fehler wiederhergestellt werden.
+## Excel-Import
 
-## Einstellungen
+Unter Verwaltung -> Import werden Stammdaten aus den Dateien "Artikel Liste
+Preise.xlsx" und "Lieferkunden Liste.xlsx" gepruefte und uebernommen. Die App
+liest diese Dateien nur, sie schreibt nichts in die Originaldateien zurueck.
+Neue Kunden/Produkte werden angelegt, vorhandene anhand des Namens
+aktualisiert; archivierte Kunden und deaktivierte Produkte bleiben so. Jede
+Preis-, Pfand- oder Adressaenderung wird protokolliert und laesst sich
+gezielt zuruecknehmen.
 
-Im Bereich Einstellungen werden zentrale Auswahlwerte und Hilfsfunktionen gepflegt.
+## Firmendaten & E-Rechnung
 
-Zusaetzlich koennen Stammdaten manuell aus dem Input-Ordner importiert werden. Erwartet werden die Dateien "Artikel Liste Preise.xlsx" und "Lieferkunden Liste.xlsx". Die App liest diese Excel-Dateien nur aus und schreibt keine Aenderungen in die Originaldateien zurueck.
-
-Beim Import werden neue Kunden und Produkte in die Datenbank uebernommen. Bereits vorhandene Kunden oder Produkte werden anhand des Namens aktualisiert. Archivierte Kunden und deaktivierte Produkte bleiben archiviert beziehungsweise deaktiviert.
-
-Preis-, Pfand- und Adressaenderungen werden als Aenderungshistorie gespeichert. Dadurch kann eine falsche Stammdatenkorrektur spaeter wieder nachvollzogen und gezielt zurueckgenommen werden.
-
-## Listen bearbeiten
-
-Im Bereich Listen werden offene Posten, Tageslieferungen und faellige Kundenkontakte gesammelt. Hier koennen offene Zahlungen markiert und Listen exportiert werden.
+Ab 01.01.2027 muessen inlaendische B2B-Rechnungen als E-Rechnung (ZUGFeRD/
+Factur-X) versendbar sein. Unter Verwaltung -> Firmendaten muessen dafuer
+USt-IdNr, Steuernummer und IBAN echte Werte enthalten - erst dann laesst
+sich der Schalter "E-Rechnung fuer neue Rechnungen aktivieren" einschalten.
+Solange er aus ist, aendert sich am gewohnten Rechnungs-PDF nichts.
 
 ## Windows
 
-Die App ist so vorbereitet, dass sie spaeter auf einem Windows-Rechner mit PyInstaller als ausfuehrbare Anwendung gebaut werden kann. Der erste echte Test sollte auf einem einzelnen Windows-PC mit lokalen Daten erfolgen. Erst danach sollte ein NAS-Pfad oder ein gemeinsam genutzter Ordner ausprobiert werden.
+Die App laeuft lokal auf einem Windows-PC. Der erste echte Einsatz sollte auf
+einem einzelnen Rechner mit lokalen Daten erfolgen; ein NAS-Pfad oder ein
+gemeinsam genutzter Ordner ist erst danach sinnvoll auszuprobieren.
+
+
+## Datensicherung
+
+Bei jedem Programmstart legt die App automatisch eine Kopie der Datenbank im
+Ordner `data/backups` neben der Datenbank an. Die neuesten 30 Kopien bleiben
+erhalten.
