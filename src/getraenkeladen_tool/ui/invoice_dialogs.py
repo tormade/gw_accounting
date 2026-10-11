@@ -117,3 +117,15 @@ def ask_credit_note_number(parent: QWidget, invoice_number: str, amount: str, cu
     cancel.clicked.connect(dialog.reject)
     dialog.exec()
     return chosen[0] if chosen else None
+
+
+def confirm_overpayment(parent: QWidget, overpaid_cents: int, remaining_cents: int) -> bool:
+    answer = QMessageBox.question(
+        parent,
+        "Zahlung höher als offen",
+        f"Die Zahlung ist {_euro(overpaid_cents)} höher als der offene Rest von {_euro(remaining_cents)}.\n\n"
+        "Trotzdem so erfassen? (Der Mehrbetrag bleibt als Guthaben des Kunden stehen.)",
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    return answer == QMessageBox.StandardButton.Yes

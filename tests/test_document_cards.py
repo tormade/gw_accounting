@@ -175,3 +175,62 @@ def test_order_card_flow_view_edit_save_back(tmp_path, monkeypatch):
     assert not card.action_bar.button("edit").isEnabled()
     assert "Stornierung" in card.action_bar.button("edit").toolTip()
     assert "Rechnung RE-F1" in card.links_label.text()
+
+
+def test_invoice_card_asks_before_recording_an_overpayment(session, tmp_path, monkeypatch):
+    _app()
+    from getraenkeladen_tool.ui.cards.document_cards import InvoiceCard
+
+    _order_id, _delivery_note_id, invoice_id = _invoice(session, tmp_path)
+    card = InvoiceCard(session_factory=lambda: session)
+    card.load(invoice_id)
+    monkeypatch.setattr(card, "ask_payment", lambda number, remaining: (5000, "2026-07-05", None))
+    questions = []
+    monkeypatch.setattr(card, "confirm_overpayment", lambda over, remaining: questions.append((over, remaining)) or False)
+
+    card.record_payment()
+    assert questions == [(2010, 2990)]
+    assert card.banner.status_pill.text() == "Offen"
+
+    monkeypatch.setattr(card, "confirm_overpayment", lambda over, remaining: True)
+    card.record_payment()
+    assert card.banner.status_pill.text() == "Bezahlt"
+
+
+def test_invoice_card_shows_vat_per_rate_like_pdf_and_e_invoice(session, tmp_path):
+    _app()
+    from getraenkeladen_tool.kern.regeln.beleg import BelegParameter, Position, berechne_beleg
+    from getraenkeladen_tool.schemas import DocumentCreate, DocumentLineItem
+    from getraenkeladen_tool.services.document_service import create_document
+    from getraenkeladen_tool.ui.cards.document_cards import InvoiceCard
+
+    customer = Customer(name="Cafe Milch", folder_path=str(tmp_path / "Kunden" / "Milch"), is_active=True)
+    session.add(customer)
+    session.commit()
+    invoice = create_document(
+        session,
+        DocumentCreate(
+            customer_id=customer.id,
+            document_type="Rechnung",
+            document_number="RE-M1",
+            delivery_date="2026-10-01",
+            line_items=[
+                DocumentLineItem(name="Wasser", quantity=2, unit_price_cents=1000, deposit_cents=300),
+                DocumentLineItem(name="H-Milch", quantity=1, unit_price_cents=2150, vat_rate_percent=7.0),
+            ],
+        ),
+        assets={"excel"},
+    )
+    beleg = berechne_beleg(
+        [Position("Wasser", 2, 1000, 300, 0.19), Position("H-Milch", 1, 2150, 0, 0.07)], [], BelegParameter()
+    )
+    card = InvoiceCard(session_factory=lambda: session)
+    card.load(invoice.id)
+
+    def euro(cents: int) -> str:
+        return f"{cents / 100:.2f}".replace(".", ",") + " €"
+
+    assert card.right_fields.value("Netto") == euro(beleg.netto_cents)
+    gruppen = {round(g.mwst_satz * 100): g for g in beleg.mwst_gruppen}
+    assert card.right_fields.value("MwSt. 19 %") == euro(gruppen[19].mwst_cents)
+    assert card.right_fields.value("MwSt. 7 %") == euro(gruppen[7].mwst_cents)

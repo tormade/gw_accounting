@@ -162,3 +162,35 @@ def test_build_document_pdf_with_embed_fonts_embeds_every_used_font(tmp_path: Pa
                 descriptor = font.get("/FontDescriptor")
                 assert descriptor is not None
                 assert "/FontFile2" in descriptor
+
+
+def test_build_document_pdf_shows_vat_per_rate_from_the_shared_calculation(tmp_path: Path):
+    # Gesamtpruefung F1/F2: Steueraufschluesselung je Satz, Werte aus berechne_beleg.
+    from getraenkeladen_tool.kern.regeln.beleg import BelegParameter, Position, berechne_beleg
+
+    output_path = tmp_path / "RG-7.pdf"
+    line_items = [
+        {"name": "Wasser", "quantity": 2, "unit_price_cents": 1000, "deposit_cents": 300, "vat_rate_percent": 19.0},
+        {"name": "H-Milch", "quantity": 1, "unit_price_cents": 2150, "deposit_cents": 0, "vat_rate_percent": 7.0},
+    ]
+    build_document_pdf(
+        output_path=output_path,
+        document_title="Rechnung",
+        customer_name="Cafe Nord",
+        document_number="RG-7",
+        line_items=line_items,
+    )
+    beleg = berechne_beleg(
+        [Position("Wasser", 2, 1000, 300, 0.19), Position("H-Milch", 1, 2150, 0, 0.07)], [], BelegParameter()
+    )
+    gruppen = {round(g.mwst_satz * 100): g for g in beleg.mwst_gruppen}
+
+    def euro(cents: int) -> str:
+        return f"{cents / 100:.2f}".replace(".", ",") + " EUR"
+
+    pdf_text = output_path.read_bytes().decode("latin-1")
+    assert "MwSt. 19%" in pdf_text and "MwSt. 7%" in pdf_text
+    assert euro(beleg.netto_cents) in pdf_text
+    assert euro(gruppen[19].mwst_cents) in pdf_text
+    assert euro(gruppen[7].mwst_cents) in pdf_text
+    assert euro(beleg.brutto_cents) in pdf_text

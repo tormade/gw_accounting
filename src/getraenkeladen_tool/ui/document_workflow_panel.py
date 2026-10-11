@@ -557,7 +557,7 @@ class DocumentWorkflowPanel(QWidget):
     def _creation_summary(self, request: DocumentCreationRequest, customer_name: str) -> str:
         totals = berechne_beleg(
             positionen=[
-                Position(item.name, item.quantity, item.unit_price_cents, item.deposit_cents)
+                Position(item.name, item.quantity, item.unit_price_cents, item.deposit_cents, item.vat_rate_percent / 100)
                 for item in request.line_items
             ],
             ruecknahmen=[

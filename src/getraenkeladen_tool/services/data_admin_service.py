@@ -7,6 +7,7 @@ und muessen bei Bedarf getrennt entfernt werden.
 """
 
 from dataclasses import dataclass
+import logging
 
 from sqlalchemy.orm import Session
 
@@ -26,6 +27,28 @@ from ..models import (
     Product,
     ProductAlias,
 )
+
+
+_logger = logging.getLogger("getraenkeladen_tool.loeschen")
+
+
+def _log_document_deletion(session: Session, document_ids: list[int], reason: str) -> None:
+    """Jede Loeschung eines Belegs mit Art, Nummer und Betrag protokollieren (wie Odoo)."""
+    for document in session.query(Document).filter(Document.id.in_(document_ids)):
+        total = (
+            session.query(DocumentLine.total_cents)
+            .filter(DocumentLine.document_id == document.id, DocumentLine.line_type == "summary")
+            .scalar()
+        )
+        amount = f"{(total or 0) / 100:.2f}".replace(".", ",")
+        _logger.warning(
+            "Beleg gelöscht (%s): %s %s, Lieferdatum %s, Betrag %s €",
+            reason,
+            document.document_type,
+            document.document_number,
+            document.delivery_date or "-",
+            amount,
+        )
 
 
 @dataclass(slots=True)
@@ -136,6 +159,7 @@ def delete_document(session: Session, document_id: int) -> bool:
     exists = session.query(Document).filter(Document.id == document_id).count() > 0
     if not exists:
         return False
+    _log_document_deletion(session, [document_id], "Verwaltung")
     _delete_document_dependents(session, [document_id])
     session.query(Document).filter(Document.id == document_id).delete(
         synchronize_session=False
@@ -166,6 +190,7 @@ def delete_order(session: Session, order_id: int) -> bool:
         for row in session.query(Document.id).filter(Document.order_id == order_id).all()
     ]
     if document_ids:
+        _log_document_deletion(session, document_ids, "mit Bestellung")
         _delete_document_dependents(session, document_ids)
         session.query(Document).filter(Document.id.in_(document_ids)).delete(
             synchronize_session=False
@@ -186,6 +211,12 @@ def _delete_transactional_tables(session: Session) -> ResetSummary:
         orders=session.query(Order).count(),
         documents=session.query(Document).count(),
         open_items=session.query(OpenItem).count(),
+    )
+    _logger.warning(
+        "Zurücksetzen: %s Bestellungen, %s Belege, %s offene Posten gelöscht",
+        summary.orders,
+        summary.documents,
+        summary.open_items,
     )
     session.query(Payment).delete(synchronize_session=False)
     session.query(DocumentEvent).delete(synchronize_session=False)

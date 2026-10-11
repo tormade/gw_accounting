@@ -55,5 +55,7 @@ class BelegAusgabe(Protocol):
         faelligkeitsdatum: str | None = None,
         # Nur bei Gutschriften: (Nummer, Datum) der stornierten Rechnung.
         bezug: tuple[str, str | None] | None = None,
+        # Zahlart des Kunden (Lastschrift/Ueberweisung/bar) fuer die E-Rechnung.
+        zahlart: str | None = None,
     ) -> None:
         ...

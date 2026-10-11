@@ -90,11 +90,11 @@ def test_mwst_aufschluesselung_summiert_je_satz_exakt_die_positionsbetraege():
 
 
 def test_mwst_aufschluesselung_kann_von_der_blendenden_beleg_rundung_um_wenige_cent_abweichen():
-    # Dokumentiert bewusst den Unterschied zu berechne_beleg: Bei MEHREREN Positionen
-    # rundet berechne_beleg einmal den gesamten Bruttobetrag, waehrend die
-    # E-Rechnung jede Position einzeln rundet. Beide Wege sind fuer sich korrekt,
-    # koennen aber um ein bis zwei Cent auseinanderlaufen - das ist kein Fehler,
-    # sondern der Grund, warum die E-Rechnung eigene Positions-Rundung braucht.
+    # Zeigt, warum berechne_beleg den Rundungsrest verteilt: Rundet man jede
+    # Position unabhaengig (berechne_mwst_zeile) und summiert, weicht das Netto um
+    # 1 Cent vom Beleg-Netto ab. Bis 2026-10 hat die E-Rechnung genau so gerechnet
+    # und damit vom PDF abgewichen (Gesamtpruefung F2). Heute lesen beide
+    # berechne_beleg().zeilen, siehe test_zeilen_ergeben_exakt_das_beleg_netto_*.
     beleg = berechne_beleg(
         positionen=[
             Position("Adelholzener Classic 12x0,7", 5, 1128, 330),
@@ -125,3 +125,54 @@ def test_mwst_aufschluesselung_kann_von_der_blendenden_beleg_rundung_um_wenige_c
     assert gruppen[0].mwst_cents == 2975
     assert beleg.netto_cents == 15662
     assert beleg.mwst_cents == 2976
+
+
+def test_zeilen_ergeben_exakt_das_beleg_netto_metzgerei_karl():
+    # Gesamtpruefung F2 / Odoo "round globally": Netto je Zeile gerundet, Rundungsrest
+    # auf eine Zeile verteilt - Summe der Zeilen = Beleg-Netto (Golden 156,62 EUR).
+    result = berechne_beleg(
+        positionen=[
+            Position("Adelholzener Classic 12x0,7", 5, 1128, 330),
+            Position("Frucade Colamix 20x0,5", 3, 1048, 310),
+            Position("Labertaler Apfelschorle 20x0,5", 8, 1198, 310),
+        ],
+        ruecknahmen=[PfandRueckgabe("Leergut 3,10", 8, 310), PfandRueckgabe("Leergut 3,30", 7, 330)],
+        parameter=BelegParameter(lieferpauschale_aktiv=False),
+    )
+    assert len(result.zeilen) == 5
+    assert sum(zeile.netto_cents for zeile in result.zeilen) == result.netto_cents == 15662
+    assert sum(zeile.mwst_cents for zeile in result.zeilen) == result.mwst_cents == 2976
+    assert [(g.mwst_satz, g.netto_cents, g.mwst_cents) for g in result.mwst_gruppen] == [(0.19, 15662, 2976)]
+
+
+def test_gemischte_steuersaetze_werden_je_satz_berechnet():
+    # Milch 7 %, Wasser 19 %: Netto = Summe je Satz (Brutto / (1 + Satz)).
+    result = berechne_beleg(
+        positionen=[
+            Position("Wasser", 2, 1000, 300),
+            Position("H-Milch", 1, 2150, 0, mwst_satz=0.07),
+        ],
+        ruecknahmen=[],
+        parameter=BelegParameter(lieferpauschale_aktiv=True),
+    )
+    assert result.brutto_cents == 2600 + 2150 + 390
+    gruppen = {g.mwst_satz: g for g in result.mwst_gruppen}
+    assert gruppen[0.19].netto_cents == round((2600 + 390) / 1.19)
+    assert gruppen[0.07].netto_cents == round(2150 / 1.07)
+    assert result.netto_cents == gruppen[0.19].netto_cents + gruppen[0.07].netto_cents
+    assert result.mwst_cents == result.brutto_cents - result.netto_cents
+
+
+def test_zeilen_und_belegsumme_passen_bei_allen_mengenkombinationen():
+    # Die Gesamtpruefung fand 1.571 von 4.095 Kombinationen mit 1 Cent Abweichung
+    # zwischen PDF und E-Rechnung. Mit dem gemeinsamen Ergebnis: keine.
+    import itertools
+
+    preise = [1130 + 330, 1380 + 450, 2650 + 450, 2080 + 510, 1680 + 310, 1300 + 450]
+    for mengen in itertools.product(range(0, 4), repeat=6):
+        positionen = [Position("x", menge, preis) for menge, preis in zip(mengen, preise) if menge]
+        if not positionen:
+            continue
+        result = berechne_beleg(positionen, [], BelegParameter())
+        assert sum(zeile.netto_cents for zeile in result.zeilen) == result.netto_cents
+        assert result.netto_cents == round(result.brutto_cents / 1.19)

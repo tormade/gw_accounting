@@ -134,7 +134,7 @@ def _load_customer_context_in_background(session_factory, customer_id: int) -> C
             excel_previews=tuple(list_customer_folder_excel_previews(session, customer_id)),
             invoice_warning=get_customer_invoice_warning(
                 session,
-                customer.name,
+                customer.id,
                 target_date=date.today().isoformat(),
             ),
         )

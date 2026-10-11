@@ -93,17 +93,9 @@ def test_build_invoice_xml_summen_stimmen_mit_der_kernberechnung_ueberein():
         parameter=BelegParameter(lieferpauschale_aktiv=True),
     )
 
-    # Das Netto/die MwSt. in der XML sind bottom-up je Position gerundet (siehe
-    # kern/regeln/beleg.berechne_mwst_zeile) - nicht die blendende Beleg-Rundung.
-    erwartete_gruppen = berechne_mwst_aufschluesselung(
-        [
-            berechne_mwst_zeile((1128 + 330) * 5, 0.19),
-            berechne_mwst_zeile((1048 + 310) * 3, 0.19),
-            berechne_mwst_zeile(-310 * 8, 0.19),
-            berechne_mwst_zeile(BelegParameter().lieferpauschale_cents, 0.19),
-        ]
-    )
-    erwartetes_netto_cents = sum(g.netto_cents for g in erwartete_gruppen)
+    # Gesamtpruefung F2: XML und PDF zeigen dasselbe Netto - beide lesen das eine
+    # Ergebnis von berechne_beleg (Rundungsrest auf eine Zeile verteilt).
+    erwartetes_netto_cents = beleg.netto_cents
 
     def euro(cents: int) -> str:
         # Muss exakt der Formatierung von e_invoice_service._cents_to_euro folgen
@@ -322,3 +314,47 @@ def test_create_document_bettet_e_rechnung_nur_bei_aktivem_schalter_ein(session,
         .one()
     )
     assert f"<ram:GrandTotalAmount>{summary_line.total_cents / 100}</ram:GrandTotalAmount>" in xml_text
+
+
+def _xml(**overrides) -> str:
+    values = dict(
+        belegnummer="RE-1",
+        belegdatum="2026-09-03",
+        faelligkeitsdatum=None,
+        kundenname="Cafe Nord",
+        kundenadresse="Marktplatz 4, 85354 Freising",
+        positionen=[{"name": "Wasser", "quantity": 2, "unit_price_cents": 1000, "deposit_cents": 300, "vat_rate_percent": 19.0}],
+        pfand_rueckgaben=[],
+        lieferpauschale_aktiv=False,
+        company_profile=_real_company_profile(),
+    )
+    values.update(overrides)
+    xml_bytes = build_invoice_xml(**values)
+    xml_check_xsd(xml_bytes, flavor="factur-x", level="en16931")
+    return xml_bytes.decode("utf-8")
+
+
+def test_xml_rechnungsdatum_ist_das_belegdatum_nicht_der_erzeugungstag():
+    # Gesamtpruefung F2: Bisher stand im XML date.today(), im PDF das Belegdatum.
+    xml_text = _xml(belegdatum="2026-09-03")
+    issue = xml_text.split("<rsm:ExchangedDocument>")[1].split("</rsm:ExchangedDocument>")[0]
+    assert ">20260903<" in issue
+
+
+def test_xml_zahlungsart_folgt_der_zahlart_des_kunden():
+    lastschrift = _xml(zahlart="SEPA")
+    assert "<ram:TypeCode>59</ram:TypeCode>" in lastschrift
+    assert "Lastschrift" in lastschrift
+    assert "Ueberweisung" not in lastschrift and "Überweisung" not in lastschrift
+
+    ueberweisung = _xml(zahlart="Überweisung")
+    assert "<ram:TypeCode>58</ram:TypeCode>" in ueberweisung
+
+
+def test_xml_kaeuferanschrift_mit_plz_und_ort():
+    # F11: PLZ und Ort aus "Strasse Nr, PLZ Ort" in die eigenen Felder.
+    xml_text = _xml(kundenadresse="Marktplatz 4, 85354 Freising")
+    buyer = xml_text.split("<ram:BuyerTradeParty>")[1].split("</ram:BuyerTradeParty>")[0]
+    assert "<ram:PostcodeCode>85354</ram:PostcodeCode>" in buyer
+    assert "<ram:LineOne>Marktplatz 4</ram:LineOne>" in buyer
+    assert "<ram:CityName>Freising</ram:CityName>" in buyer

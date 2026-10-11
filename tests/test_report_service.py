@@ -151,7 +151,7 @@ def test_customer_invoice_warning_counts_open_due_and_overdue_items(session, tmp
         ),
     )
 
-    warning = get_customer_invoice_warning(session, "Gasthof Süd", target_date="2026-07-05")
+    warning = get_customer_invoice_warning(session, customer.id, target_date="2026-07-05")
 
     assert warning.open_count == 2
     assert warning.overdue_count == 1
@@ -536,3 +536,79 @@ def test_overdue_filter_value_matches_service_bucket():
     values = [panel.invoice_status_filter.itemData(i) for i in range(panel.invoice_status_filter.count())]
     assert "ueberfaellig" in values
     assert "überfällig" not in values
+
+
+def test_customer_invoice_warning_ignores_cancelled_and_counts_only_the_remainder(session, tmp_path: Path):
+    # Gesamtpruefung 2026-10-11, F5: Stornierte Rechnungen zaehlten mit, Teilzahlungen nicht,
+    # und nach dem Umbenennen des Kunden war die Warnung leer.
+    from getraenkeladen_tool.models import Customer, OpenItem
+    from getraenkeladen_tool.services.document_service import cancel_invoice
+    from getraenkeladen_tool.services.report_service import record_payment
+
+    customer = create_customer(
+        session,
+        CustomerCreate(name="Cafe Nord", folder_path=str(tmp_path / "Kunden" / "Cafe Nord"), payment_method="Überweisung"),
+    )
+    first = create_document(
+        session,
+        DocumentCreate(
+            customer_id=customer.id,
+            document_type="Rechnung",
+            document_number="RE-1",
+            delivery_date="2026-10-01",
+            line_items=[DocumentLineItem(name="Wasser", quantity=10, unit_price_cents=1000)],
+        ),
+        assets={"excel"},
+    )
+    second = create_document(
+        session,
+        DocumentCreate(
+            customer_id=customer.id,
+            document_type="Rechnung",
+            document_number="RE-2",
+            delivery_date="2026-10-01",
+            line_items=[DocumentLineItem(name="Limo", quantity=5, unit_price_cents=1000)],
+        ),
+        assets={"excel"},
+    )
+    cancel_invoice(session, second.id, "GS-1")
+    open_item = session.query(OpenItem).filter_by(document_id=first.id).one()
+    record_payment(session, open_item.id, 9000)
+
+    warning = get_customer_invoice_warning(session, customer.id)
+    assert (warning.open_count, warning.amount_cents) == (1, 1000)
+
+    session.get(Customer, customer.id).name = "Cafe Nord GmbH"
+    session.commit()
+    assert get_customer_invoice_warning(session, customer.id).open_count == 1
+
+
+def test_record_payment_refuses_overpayment_unless_confirmed(session, tmp_path: Path):
+    # Gesamtpruefung F6 / Dolibarr "Zahlungsbetrag uebersteigt ...": nicht still annehmen.
+    import pytest
+
+    from getraenkeladen_tool.models import OpenItem
+    from getraenkeladen_tool.services.report_service import OverpaymentError, paid_cents, record_payment
+
+    customer = create_customer(session, CustomerCreate(name="Cafe Nord", folder_path=str(tmp_path / "Kunden" / "Cafe Nord")))
+    invoice = create_document(
+        session,
+        DocumentCreate(
+            customer_id=customer.id,
+            document_type="Rechnung",
+            document_number="RE-1",
+            delivery_date="2026-10-01",
+            line_items=[DocumentLineItem(name="Wasser", quantity=10, unit_price_cents=1000)],
+        ),
+        assets={"excel"},
+    )
+    open_item = session.query(OpenItem).filter_by(document_id=invoice.id).one()
+
+    with pytest.raises(OverpaymentError) as error:
+        record_payment(session, open_item.id, 14000)
+    assert error.value.overpaid_cents == 4000
+    assert "40,00" in str(error.value)
+    assert paid_cents(session, open_item.id) == 0
+
+    record_payment(session, open_item.id, 14000, allow_overpayment=True)
+    assert paid_cents(session, open_item.id) == 14000

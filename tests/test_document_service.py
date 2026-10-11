@@ -493,3 +493,33 @@ def test_document_lines_carry_an_explicit_vat_rate_through_to_the_snapshot(sessi
         .one()
     )
     assert position_line.vat_rate_percent == 7.0
+
+
+def test_locked_file_gives_a_clear_message_and_saves_nothing(session, tmp_path: Path, monkeypatch):
+    # Gesamtpruefung F9: Unter Windows laesst sich eine in Excel geoeffnete Datei nicht
+    # ersetzen. Statt "[WinError 32] ..." soll ein verstaendlicher Satz erscheinen.
+    import pytest
+
+    from getraenkeladen_tool.models import Document
+    from getraenkeladen_tool.services import document_service
+
+    customer = create_customer(session, CustomerCreate(name="Cafe Nord", folder_path=str(tmp_path / "Kunden" / "Cafe Nord")))
+
+    def locked(_source, target):
+        raise PermissionError(13, "Der Prozess kann nicht auf die Datei zugreifen", str(target))
+
+    monkeypatch.setattr(document_service.os, "replace", locked)
+    with pytest.raises(ValueError) as error:
+        create_document(
+            session,
+            DocumentCreate(
+                customer_id=customer.id,
+                document_type="Rechnung",
+                document_number="RE-9",
+                delivery_date="2026-10-01",
+                line_items=[DocumentLineItem(name="Wasser", quantity=1, unit_price_cents=1000)],
+            ),
+        )
+    assert "geöffnet" in str(error.value)
+    assert "RE-9" in str(error.value)
+    assert session.query(Document).count() == 0

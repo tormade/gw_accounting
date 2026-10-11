@@ -1,4 +1,5 @@
 from datetime import date
+import logging
 import os
 from pathlib import Path
 from uuid import uuid4
@@ -15,9 +16,11 @@ from ..models import Customer, DEFAULT_VAT_RATE_PERCENT, Document, DocumentLine,
 from ..schemas import DepositReturnCreate, DocumentCreate, DocumentLineItem
 from .company_profile_service import get_company_profile
 from .file_naming_service import build_document_paths
-from .file_service import ensure_parent_folder
+from .file_service import ensure_parent_folder, locked_file_message
 from .document_event_service import log_document_event
 from .settings_service import get_payment_term_days, is_e_invoice_enabled
+
+_logger = logging.getLogger("getraenkeladen_tool.belege")
 
 
 def create_document(
@@ -113,6 +116,7 @@ def create_document(
                 company_profile=e_invoice_company_profile,
                 faelligkeitsdatum=due_date,
                 bezug=bezug,
+                zahlart=customer.payment_method,
             )
 
         document = _store_document(
@@ -137,12 +141,20 @@ def create_document(
             document.datev_export_path = str(datev_export_path)
 
         session.commit()
+    except PermissionError as error:
+        session.rollback()
+        for temp_path in temp_paths.values():
+            temp_path.unlink(missing_ok=True)
+        _logger.warning("Datei gesperrt bei %s %s: %s", document_type, document_number, error)
+        raise ValueError(f"{document_type} {document_number}: {locked_file_message(error.filename)}") from error
     except Exception:
         session.rollback()
         for temp_path in temp_paths.values():
             temp_path.unlink(missing_ok=True)
+        _logger.exception("Beleg konnte nicht erstellt werden: %s %s", document_type, document_number)
         raise
     session.refresh(document)
+    _logger.info("Beleg gespeichert: %s %s (%s)", document_type, document_number, ", ".join(sorted(requested_assets)))
     return document
 
 
@@ -388,7 +400,7 @@ def _latest_customer_excel(customer_folder: Path, exclude_path: Path | None = No
 def _document_calculation(payload: DocumentCreate) -> BelegSummen:
     return berechne_beleg(
         positionen=[
-            Position(item.name, item.quantity, item.unit_price_cents, item.deposit_cents)
+            Position(item.name, item.quantity, item.unit_price_cents, item.deposit_cents, item.vat_rate_percent / 100)
             for item in payload.line_items
         ],
         ruecknahmen=[

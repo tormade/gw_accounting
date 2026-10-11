@@ -122,8 +122,9 @@ def get_customer_quickstart(session: Session, customer_id: int) -> CustomerQuick
     open_items = list(
         session.scalars(
             select(OpenItem)
-            .where(OpenItem.customer_name == customer.name)
-            .where(OpenItem.status == "offen")
+            .join(Document, Document.id == OpenItem.document_id)
+            .where(Document.customer_id == customer.id)
+            .where(OpenItem.status.in_(("offen", "teilbezahlt")))
             .order_by(OpenItem.due_date, OpenItem.document_number)
         )
     )

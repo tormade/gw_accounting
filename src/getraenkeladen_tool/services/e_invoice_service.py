@@ -7,10 +7,13 @@ menschenlesbare PDF ein (ueber ``factur-x``) - das Ergebnis ist ein
 ZUGFeRD/Factur-X-Hybrid: fuer Menschen unveraendert lesbar, zusaetzlich
 maschinenlesbar.
 
-Bewusste Vereinfachungen fuers MVP (siehe docs/kritische-analyse und Plan):
-- Zahlungsart in der XML ist immer SEPA-Ueberweisung mit der IBAN aus dem
-  Firmenprofil, unabhaengig von der beim Kunden hinterlegten Zahlart.
-- Kundenadresse ist freier Text -> eine Adresszeile, Land fest "DE".
+XML und PDF zeigen dieselben Werte (Gesamtpruefung F2): Netto/MwSt. je Zeile kommen
+aus ``berechne_beleg`` (ein Rechenweg), das Rechnungsdatum ist das Belegdatum und die
+Zahlungsart folgt der Zahlart des Kunden (Lastschrift 59, Ueberweisung 58, bar 10).
+
+Bewusste Vereinfachungen:
+- Kundenadresse ist freier Text; "Strasse Nr, PLZ Ort" wird in Zeile, PLZ und Ort
+  zerlegt, sonst bleibt alles in der Adresszeile. Land fest "DE".
 - Pfand-Rueckgaben und die Lieferpauschale bekommen den Standard-Steuersatz.
 - Volle PDF/A-3-Konformitaet ist nicht Teil des MVP (siehe Plan, Phase 7);
   die eingebettete XML ist trotzdem korrekt und EN16931-schema-valide.
@@ -18,6 +21,7 @@ Bewusste Vereinfachungen fuers MVP (siehe docs/kritische-analyse und Plan):
 
 from datetime import date
 from pathlib import Path
+import re
 
 import pikepdf
 from drafthorse.models.accounting import ApplicableTradeTax
@@ -29,7 +33,8 @@ from facturx import generate_from_file
 from PIL import ImageCms
 
 from ..models import CompanyProfile, DEFAULT_VAT_RATE_PERCENT
-from ..kern.regeln.beleg import MwstZeile, berechne_mwst_aufschluesselung, berechne_mwst_zeile
+from ..kern.regeln.beleg import BelegParameter, MwstZeile, PfandRueckgabe, Position, berechne_beleg
+from ..kern.regeln.zahlung import ist_sepa
 
 PDFA_OUTPUT_CONDITION = "sRGB IEC61966-2.1"
 
@@ -37,6 +42,9 @@ INVOICE_TYPE_CODE = "380"  # UNTDID 1001: Handelsrechnung
 CREDIT_NOTE_TYPE_CODE = "381"  # UNTDID 1001: Gutschrift
 GUIDELINE_EN16931 = "urn:cen.eu:en16931:2017"
 SEPA_CREDIT_TRANSFER_CODE = "58"  # UNTDID 4461
+SEPA_DIRECT_DEBIT_CODE = "59"  # UNTDID 4461
+CASH_CODE = "10"  # UNTDID 4461: bar
+_PLZ_ORT = re.compile(r"^(?P<line>.*?),?\s*(?P<plz>\d{5})\s+(?P<ort>.+)$")
 VAT_CATEGORY_STANDARD = "S"  # UNTDID 5305: Normalsatz
 GENERIC_UNIT_CODE = "C62"  # UN/ECE Rec 20: Stueck - keine Einheitencode-Zuordnung im Datenmodell
 
@@ -55,6 +63,8 @@ def build_invoice_xml(
     company_profile: CompanyProfile,
     type_code: str = INVOICE_TYPE_CODE,
     bezug: tuple[str, str | None] | None = None,
+    zahlart: str | None = None,
+    lieferdatum: str | None = None,
 ) -> bytes:
     """Baut die EN16931-XML als Bytes. Wirft bei ungueltiger XML (check_xsd).
 
@@ -66,7 +76,8 @@ def build_invoice_xml(
     doc.context.guideline_parameter.id = GUIDELINE_EN16931
     doc.header.id = belegnummer
     doc.header.type_code = type_code
-    doc.header.issue_date_time = date.today()
+    # Rechnungsdatum = Belegdatum wie im PDF (bisher stand hier der Erzeugungstag).
+    doc.header.issue_date_time = _parse_date(belegdatum) or date.today()
     if bezug is not None:
         reference = doc.trade.settlement.invoice_referenced_document
         reference.issuer_assigned_id = bezug[0]
@@ -75,46 +86,62 @@ def build_invoice_xml(
     _fill_seller(doc, company_profile)
     _fill_buyer(doc, kundenname, kundenadresse)
 
-    mwst_zeilen: list[MwstZeile] = []
+    # Ein Rechenweg fuer PDF und XML: Netto/MwSt. je Zeile aus berechne_beleg, der
+    # Rundungsrest ist dort schon auf eine Zeile verteilt (BR-CO-10 stimmt so immer).
+    beleg = berechne_beleg(
+        positionen=[
+            Position(
+                position["name"],
+                position["quantity"],
+                position["unit_price_cents"],
+                position.get("deposit_cents", 0),
+                position.get("vat_rate_percent", DEFAULT_VAT_RATE_PERCENT) / 100,
+            )
+            for position in positionen
+        ],
+        ruecknahmen=[
+            PfandRueckgabe(rueckgabe["name"], rueckgabe["quantity"], rueckgabe["deposit_cents"])
+            for rueckgabe in pfand_rueckgaben
+        ],
+        parameter=BelegParameter(
+            lieferpauschale_aktiv=lieferpauschale_aktiv,
+            lieferpauschale_cents=lieferpauschale_cents,
+            mwst_satz=DEFAULT_VAT_RATE_PERCENT / 100,
+        ),
+    )
+    zeilen = iter(beleg.zeilen)
     line_id = 0
-    for position in positionen:
+    for position, gross_cents in zip(positionen, beleg.positionssummen_cents):
+        zeile = next(zeilen)
         quantity = position["quantity"]
         if quantity <= 0:
             # Reine Merktext-Zeilen (Menge 0) tragen nichts zur Rechnung bei -
             # das PDF zeigt sie als Hinweis, die E-Rechnung braucht sie nicht.
             continue
         line_id += 1
-        vat_rate_percent = position.get("vat_rate_percent", DEFAULT_VAT_RATE_PERCENT)
-        gross_cents = (position["unit_price_cents"] + position.get("deposit_cents", 0)) * quantity
-        zeile = berechne_mwst_zeile(gross_cents, vat_rate_percent / 100)
-        mwst_zeilen.append(zeile)
-        _add_line_item(doc, line_id, position["name"], quantity, gross_cents, zeile, vat_rate_percent)
+        _add_line_item(doc, line_id, position["name"], quantity, gross_cents, zeile, zeile.mwst_satz * 100)
 
-    for rueckgabe in pfand_rueckgaben:
+    for rueckgabe, gross_cents in zip(pfand_rueckgaben, beleg.ruecknahme_summen_cents):
+        zeile = next(zeilen)
         quantity = rueckgabe["quantity"]
         if quantity <= 0:
             continue
         line_id += 1
-        gross_cents = -rueckgabe["deposit_cents"] * quantity
-        zeile = berechne_mwst_zeile(gross_cents, DEFAULT_VAT_RATE_PERCENT / 100)
-        mwst_zeilen.append(zeile)
         _add_line_item(
-            doc, line_id, f"Pfand-Rueckgabe: {rueckgabe['name']}", quantity, gross_cents, zeile, DEFAULT_VAT_RATE_PERCENT
+            doc, line_id, f"Pfand-Rueckgabe: {rueckgabe['name']}", quantity, gross_cents, zeile, zeile.mwst_satz * 100
         )
 
-    if lieferpauschale_aktiv:
-        gross_cents = lieferpauschale_cents
+    if beleg.lieferpauschale_cents:
+        zeile = next(zeilen)
         line_id += 1
-        zeile = berechne_mwst_zeile(gross_cents, DEFAULT_VAT_RATE_PERCENT / 100)
-        mwst_zeilen.append(zeile)
-        _add_line_item(doc, line_id, "Lieferpauschale", 1, gross_cents, zeile, DEFAULT_VAT_RATE_PERCENT)
+        _add_line_item(doc, line_id, "Lieferpauschale", 1, beleg.lieferpauschale_cents, zeile, zeile.mwst_satz * 100)
 
-    lieferdatum = _parse_date(belegdatum)
-    if lieferdatum is not None:
-        doc.trade.delivery.event.occurrence = lieferdatum
+    leistungsdatum = _parse_date(lieferdatum or belegdatum)
+    if leistungsdatum is not None:
+        doc.trade.delivery.event.occurrence = leistungsdatum
 
     doc.trade.settlement.currency_code = "EUR"
-    mwst_gruppen = berechne_mwst_aufschluesselung(mwst_zeilen)
+    mwst_gruppen = beleg.mwst_gruppen
     for gruppe in mwst_gruppen:
         doc.trade.settlement.trade_tax.add(
             ApplicableTradeTax(
@@ -126,7 +153,7 @@ def build_invoice_xml(
             )
         )
 
-    _fill_payment(doc, company_profile, faelligkeitsdatum, credit_note=type_code == CREDIT_NOTE_TYPE_CODE)
+    _fill_payment(doc, company_profile, faelligkeitsdatum, credit_note=type_code == CREDIT_NOTE_TYPE_CODE, zahlart=zahlart)
 
     netto_gesamt_cents = sum(gruppe.netto_cents for gruppe in mwst_gruppen)
     mwst_gesamt_cents = sum(gruppe.mwst_cents for gruppe in mwst_gruppen)
@@ -208,6 +235,8 @@ def build_and_embed_invoice(
     company_profile: CompanyProfile,
     type_code: str = INVOICE_TYPE_CODE,
     bezug: tuple[str, str | None] | None = None,
+    zahlart: str | None = None,
+    lieferdatum: str | None = None,
 ) -> None:
     xml_bytes = build_invoice_xml(
         belegnummer=belegnummer,
@@ -222,6 +251,8 @@ def build_and_embed_invoice(
         company_profile=company_profile,
         type_code=type_code,
         bezug=bezug,
+        zahlart=zahlart,
+        lieferdatum=lieferdatum,
     )
     embed_invoice_pdf(pdf_path, xml_bytes)
 
@@ -243,10 +274,23 @@ def _fill_buyer(doc: ZugferdDocument, kundenname: str, kundenadresse: str | None
     buyer = doc.trade.agreement.buyer
     buyer.name = kundenname
     if kundenadresse:
-        # Freitext-Adresse: erste Zeile reicht fuer EN16931 (nur Laendercode ist
-        # bei der Postanschrift zwingend vorgeschrieben).
-        buyer.address.line_one = kundenadresse.splitlines()[0].strip()
+        line, postcode, city = split_address(kundenadresse)
+        buyer.address.line_one = line
+        if postcode:
+            buyer.address.postcode = postcode
+            buyer.address.city_name = city
     buyer.address.country_id = "DE"
+
+
+def split_address(address: str) -> tuple[str, str | None, str | None]:
+    """'Marktplatz 4, 85354 Freising' (auch zweizeilig) -> (Zeile, PLZ, Ort).
+
+    Passt das Muster nicht, bleibt die ganze Adresse in der Adresszeile."""
+    flat = ", ".join(part.strip() for part in address.splitlines() if part.strip())
+    match = _PLZ_ORT.match(flat)
+    if match and match["line"].strip():
+        return match["line"].strip().rstrip(","), match["plz"], match["ort"].strip()
+    return flat, None, None
 
 
 def _fill_payment(
@@ -254,17 +298,25 @@ def _fill_payment(
     company_profile: CompanyProfile,
     faelligkeitsdatum: str | None,
     credit_note: bool = False,
+    zahlart: str | None = None,
 ) -> None:
-    means = PaymentMeans(type_code=SEPA_CREDIT_TRANSFER_CODE)
+    # Wie Odoo: Lastschrift (59) nur bei Lastschrift-Kunden, sonst Ueberweisung (58).
+    if credit_note:
+        type_code, description = SEPA_CREDIT_TRANSFER_CODE, "Betrag wird erstattet bzw. verrechnet."
+    elif ist_sepa(zahlart):
+        type_code, description = SEPA_DIRECT_DEBIT_CODE, "Der Rechnungsbetrag wird per SEPA-Lastschrift eingezogen."
+    elif "bar" in (zahlart or "").lower():
+        type_code, description = CASH_CODE, "Barzahlung bei Lieferung."
+    else:
+        type_code, description = SEPA_CREDIT_TRANSFER_CODE, "Zahlbar per Überweisung."
+    means = PaymentMeans(type_code=type_code)
     if company_profile.iban:
         means.payee_account.iban = company_profile.iban
     if company_profile.bic:
         means.payee_institution.bic = company_profile.bic
     doc.trade.settlement.payment_means.add(means)
 
-    terms = PaymentTerms(
-        description="Betrag wird erstattet bzw. verrechnet." if credit_note else "Zahlbar per Ueberweisung."
-    )
+    terms = PaymentTerms(description=description)
     faellig = _parse_date(faelligkeitsdatum) if faelligkeitsdatum else None
     if faellig is not None:
         terms.due = faellig

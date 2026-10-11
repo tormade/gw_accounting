@@ -226,7 +226,16 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
   - Kundenformular: Rhythmus (Wochen), Prioritaet, Abo.
   - Neue Seite Verwaltung -> Einstellungen: Fenstergroesse beim Start (vordefinierte Groessen), Standard-Rhythmus, Zahlungsziel bei Ueberweisung, Ablageordner (beim ersten Start festgeschrieben, Programm wechselt dorthin; Kundenpfade haengen nicht mehr vom Startordner ab).
   - Nachweis: 598 Tests gruen.
-  - Offen aus R0: Offene-Posten-Warnung, Ueberzahlung, Fehlerprotokoll, Doppelstart, gesperrte Datei, E-Rechnung = PDF, ein Rechenweg.
+- Punkt 1 "Fehler ohne Ablaufaenderung" erledigt (2026-10-11):
+  - Warnung "Offene Rechnungen" und Kunden-Schnelluebersicht ueber die Kunden-ID, ohne stornierte Posten, Betrag = Restbetrag.
+  - Ueberzahlung nur nach Rueckfrage (`OverpaymentError`).
+  - Programmprotokoll `data/logs/programm.log` (rotierend), globaler Fehlerfaenger mit verstaendlicher Meldung, Protokoll jeder Beleg-Loeschung, jedes Belegs und jeder Zahlung.
+  - Sperre gegen Doppelstart (`QLockFile`).
+  - Gesperrte Datei (z. B. in Excel geoeffnet) ergibt einen verstaendlichen Satz statt Systemtext; es wird nichts gespeichert.
+  - Nummernvorschlag erkennt Tag/Monat/Jahr in der Nummer (Odoo-Muster) und ueberspringt vergebene Nummern.
+  - Ein Rechenweg: `berechne_beleg` liefert Netto/MwSt. je Zeile und je Steuersatz, Rundungsrest auf die groesste Zeile; PDF, Excel, Rechnungskarte und E-Rechnung lesen nur noch dieses Ergebnis (Golden-Werte unveraendert, 0 Abweichungen in der Simulation).
+  - E-Rechnung: Rechnungsdatum = Belegdatum, Zahlungsart nach Zahlart (Lastschrift 59, Ueberweisung 58, bar 10), Kaeuferanschrift mit PLZ und Ort.
+  - Nachweis: 617 Tests gruen.
 - Odoo-Abgleich 2026-10-11 (`docs/odoo-abgleich-2026-10-11.md`): bestaetigt die Gesamtpruefung, neue Ideen O1–O15 (u. a. Anruf erledigt + naechsten planen, Zahlungsdialog mit Differenz, Sperrdatum, Nummernvorschlag mit Datum, Hinweis beim Bestellen, Liste als Excel).
 - Vorschlag Belegausgabe (`docs/vorschlag-belegausgabe-2026-10-11.md`): Belege ohne Dateien speichern, PDF per Knopf bzw. Automatik je Belegart, Rechnungs-PDF festschreiben, Excel nur noch auf Wunsch. Wartet auf Thomas' Freigabe.
 - Echten Windows-Kundenordner fuer den naechsten Anwender-Smoke vorbereiten.

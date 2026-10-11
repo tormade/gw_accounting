@@ -12,7 +12,8 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Document, DocumentLine, OpenItem, Order
+from ..kern.regeln.beleg import summen_aus_bruttozeilen
+from ..models import DEFAULT_VAT_RATE_PERCENT, Document, DocumentLine, OpenItem, Order
 from .document_event_service import describe_event, list_document_events
 from .report_service import list_payments
 
@@ -63,6 +64,8 @@ class DocumentCardData:
     excel_exists: bool
     pdf_exists: bool
     status_key: str  # offen, ueberfaellig, teilbezahlt, bezahlt, storniert, lieferschein_offen, abgerechnet, ...
+    # (Steuersatz in Prozent, MwSt. in Cent) je Satz - wie auf PDF und E-Rechnung.
+    vat_groups: list[tuple[float, int]] = field(default_factory=list)
     open_item_id: int | None = None
     due_date: str | None = None
     paid_cents: int = 0
@@ -107,7 +110,15 @@ def document_card_data(session: Session, document_id: int, today: str | None = N
     ]
     summary = next((line for line in snapshot if line.line_type == "summary"), None)
     brutto = summary.total_cents if summary is not None else sum(line.total_cents for line in lines)
-    netto = round(brutto / 1.19)
+    # Dasselbe Rechenergebnis wie PDF und E-Rechnung (Rundungsrest verteilt, je Satz).
+    netto, _mwst, gruppen = summen_aus_bruttozeilen(
+        [
+            (line.total_cents, (line.vat_rate_percent or DEFAULT_VAT_RATE_PERCENT) / 100)
+            for line in snapshot
+            if line.line_type != "summary"
+        ]
+        or [(brutto, DEFAULT_VAT_RATE_PERCENT / 100)]
+    )
     order = session.get(Order, document.order_id) if document.order_id is not None else None
     customer = document.customer
 
@@ -127,6 +138,7 @@ def document_card_data(session: Session, document_id: int, today: str | None = N
         brutto_cents=brutto,
         netto_cents=netto,
         mwst_cents=brutto - netto,
+        vat_groups=[(gruppe.mwst_satz * 100, gruppe.mwst_cents) for gruppe in gruppen],
         excel_path=document.excel_path,
         pdf_path=document.pdf_path,
         excel_exists=Path(document.excel_path).is_file(),

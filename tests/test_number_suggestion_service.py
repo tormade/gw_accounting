@@ -1,4 +1,4 @@
-from getraenkeladen_tool.models import Order
+from getraenkeladen_tool.models import Customer, Order
 from getraenkeladen_tool.schemas import CustomerCreate, DocumentCreate, DocumentLineItem
 from getraenkeladen_tool.services.customer_service import create_customer
 from getraenkeladen_tool.services.document_service import create_document
@@ -33,3 +33,41 @@ def test_suggest_order_number_increments_latest_order_number(session):
     session.commit()
 
     assert suggest_order_number(session, prefix="AUF-") == "AUF-1010"
+
+
+def _invoice(session, tmp_path, number):
+    customer = session.query(Customer).first()
+    if customer is None:
+        customer = create_customer(session, CustomerCreate(name="Cafe Nord", folder_path=str(tmp_path / "Cafe")))
+    create_document(
+        session,
+        DocumentCreate(
+            customer_id=customer.id,
+            document_type="Rechnung",
+            document_number=number,
+            delivery_date="2026-09-03",
+            line_items=[DocumentLineItem(name="Wasser", quantity=1, unit_price_cents=1000)],
+        ),
+        assets={"excel"},
+    )
+
+
+def test_daily_number_moves_to_the_new_date_and_restarts(session, tmp_path):
+    # Odoo-Idee O4: Aus "RE-20260903-5" wurde am 11.10. bisher "RE-20260903-6".
+    _invoice(session, tmp_path, "RE-20260903-5")
+    assert suggest_document_number(session, "Rechnung", fallback_date="2026-10-11") == "RE-20261011-1"
+    assert suggest_document_number(session, "Rechnung", fallback_date="2026-09-03") == "RE-20260903-6"
+
+
+def test_yearly_and_monthly_numbers_restart_in_the_new_period(session, tmp_path):
+    _invoice(session, tmp_path, "RE-2026-0042")
+    assert suggest_document_number(session, "Rechnung", fallback_date="2026-12-31") == "RE-2026-0043"
+    assert suggest_document_number(session, "Rechnung", fallback_date="2027-01-02") == "RE-2027-0001"
+    _invoice(session, tmp_path, "RE-2026-10-007")
+    assert suggest_document_number(session, "Rechnung", fallback_date="2026-11-02") == "RE-2026-11-001"
+
+
+def test_suggestion_skips_numbers_that_already_exist(session, tmp_path):
+    _invoice(session, tmp_path, "RE-20261011-1")
+    _invoice(session, tmp_path, "RE-20260903-5")
+    assert suggest_document_number(session, "Rechnung", fallback_date="2026-10-11") == "RE-20261011-2"

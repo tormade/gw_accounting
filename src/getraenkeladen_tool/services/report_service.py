@@ -4,10 +4,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 from pathlib import Path
 from dataclasses import dataclass
+import logging
 
 from ..models import Customer, Document, OpenItem, Order, Payment
 from .document_event_service import log_document_event
 from .file_service import ensure_parent_folder
+
+_logger = logging.getLogger("getraenkeladen_tool.zahlungen")
 
 
 @dataclass(frozen=True)
@@ -99,12 +102,15 @@ def list_invoice_worklist(session: Session, status_filter: str = "offen", target
     return [item for item in items if item.status_bucket == status_filter or item.status == status_filter]
 
 
-def get_customer_invoice_warning(session: Session, customer_name: str, target_date: str | None = None) -> CustomerInvoiceWarning:
+def get_customer_invoice_warning(session: Session, customer_id: int, target_date: str | None = None) -> CustomerInvoiceWarning:
+    """Offene Rechnungen eines Kunden: ueber die Kunden-ID (nicht den Namen), ohne
+    stornierte und bezahlte Posten, Betrag = noch offener Rest (Teilzahlungen abgezogen)."""
     items = list(
         session.scalars(
             select(OpenItem)
-            .where(OpenItem.customer_name == customer_name)
-            .where(OpenItem.status != "bezahlt")
+            .join(Document, Document.id == OpenItem.document_id)
+            .where(Document.customer_id == customer_id)
+            .where(OpenItem.status.not_in(("bezahlt", "storniert")))
             .order_by(OpenItem.due_date, OpenItem.document_number)
         )
     )
@@ -120,7 +126,7 @@ def get_customer_invoice_warning(session: Session, customer_name: str, target_da
         open_count=len(items),
         due_count=due_count,
         overdue_count=overdue_count,
-        amount_cents=sum(item.amount_cents for item in items),
+        amount_cents=sum(max(item.amount_cents - paid_cents(session, item.id), 0) for item in items),
     )
 
 
@@ -185,14 +191,30 @@ def list_payments(session: Session, open_item_id: int) -> list[Payment]:
     )
 
 
+class OverpaymentError(ValueError):
+    """Zahlung uebersteigt den offenen Rest - erst nach ausdruecklicher Bestaetigung erfassen."""
+
+    def __init__(self, overpaid_cents: int, remaining_cents: int) -> None:
+        self.overpaid_cents = overpaid_cents
+        self.remaining_cents = remaining_cents
+        super().__init__(
+            f"Die Zahlung ist {_format_cents(overpaid_cents)} € höher als der offene Rest "
+            f"von {_format_cents(remaining_cents)} €."
+        )
+
+
 def record_payment(
     session: Session,
     open_item_id: int,
     amount_cents: int,
     payment_date: str | None = None,
     note: str | None = None,
+    allow_overpayment: bool = False,
 ) -> OpenItem:
-    """Zahlungseingang erfassen; der Status folgt aus der Summe aller Zahlungen."""
+    """Zahlungseingang erfassen; der Status folgt aus der Summe aller Zahlungen.
+
+    Eine Ueberzahlung wird wie in Dolibarr nicht still angenommen, sondern erst mit
+    ``allow_overpayment=True`` (nach Rueckfrage in der Oberflaeche)."""
     open_item = session.get(OpenItem, open_item_id)
     if open_item is None:
         raise ValueError("Offener Posten wurde nicht gefunden.")
@@ -200,6 +222,9 @@ def record_payment(
         raise ValueError("Die Rechnung ist storniert. Zahlungen sind nicht mehr möglich.")
     if amount_cents <= 0:
         raise ValueError("Bitte einen Betrag größer 0 eingeben.")
+    remaining_cents = max(open_item.amount_cents - paid_cents(session, open_item.id), 0)
+    if amount_cents > remaining_cents and not allow_overpayment:
+        raise OverpaymentError(amount_cents - remaining_cents, remaining_cents)
     session.add(
         Payment(
             open_item_id=open_item.id,
@@ -212,6 +237,7 @@ def record_payment(
     session.flush()
     _sync_open_item_status(session, open_item)
     log_document_event(session, open_item.document_id, "zahlung_erfasst", f"{_format_cents(amount_cents)} EUR")
+    _logger.info("Zahlung erfasst: %s, %s €", open_item.document_number, _format_cents(amount_cents))
     session.commit()
     session.refresh(open_item)
     return open_item
@@ -223,6 +249,7 @@ def delete_payment(session: Session, payment_id: int) -> OpenItem:
         raise ValueError("Zahlung wurde nicht gefunden.")
     open_item = session.get(OpenItem, payment.open_item_id)
     log_document_event(session, open_item.document_id, "zahlung_geloescht", f"{_format_cents(payment.amount_cents)} EUR")
+    _logger.warning("Zahlung gelöscht: %s, %s €", open_item.document_number, _format_cents(payment.amount_cents))
     session.delete(payment)
     session.flush()
     _sync_open_item_status(session, open_item)

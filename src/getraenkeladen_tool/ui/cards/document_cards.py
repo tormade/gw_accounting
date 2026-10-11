@@ -17,7 +17,7 @@ from ...services.document_archive_service import regenerate_document_asset
 from ...services.document_service import cancel_invoice
 from ...services.document_view_service import STATUS_LABELS, document_card_data
 from ...services.number_suggestion_service import suggest_document_number
-from ...services.report_service import delete_payment, mark_open_item_paid, record_payment
+from ...services.report_service import OverpaymentError, delete_payment, mark_open_item_paid, record_payment
 from .. import invoice_dialogs
 from ..components.format import datum, euro
 from ..components.message_bar import report
@@ -182,9 +182,12 @@ class InvoiceCard(DocumentCard):
         if data.order_number:
             left.append(("Bestellung", data.order_number))
         self.left_fields.set_rows(left)
+        vat_rows = [(f"MwSt. {rate:g} %", euro(cents), "right") for rate, cents in data.vat_groups] or [
+            ("MwSt. 19 %", euro(data.mwst_cents), "right")
+        ]
         right = [
             ("Netto", euro(data.netto_cents), "right"),
-            ("MwSt. 19 %", euro(data.mwst_cents), "right"),
+            *vat_rows,
             ("Gesamt", euro(data.brutto_cents), "right", "strong"),
         ]
         if not is_credit_note:
@@ -234,6 +237,9 @@ class InvoiceCard(DocumentCard):
     def ask_payment(self, document_number: str, remaining_cents: int):
         return invoice_dialogs.ask_payment(self, document_number, remaining_cents)
 
+    def confirm_overpayment(self, overpaid_cents: int, remaining_cents: int) -> bool:
+        return invoice_dialogs.confirm_overpayment(self, overpaid_cents, remaining_cents)
+
     def confirm_delete_payment(self, amount: str, payment_date: str) -> bool:
         return invoice_dialogs.confirm_delete_payment(self, amount, payment_date)
 
@@ -260,7 +266,16 @@ class InvoiceCard(DocumentCard):
         amount_cents, payment_date, note = entry
         session = self.session_factory()
         try:
-            item = record_payment(session, data.open_item_id, amount_cents, payment_date, note)
+            try:
+                item = record_payment(session, data.open_item_id, amount_cents, payment_date, note)
+            except OverpaymentError as overpayment:
+                session.rollback()
+                if not self.confirm_overpayment(overpayment.overpaid_cents, overpayment.remaining_cents):
+                    report(self, "Zahlung nicht erfasst.", "info")
+                    return
+                item = record_payment(
+                    session, data.open_item_id, amount_cents, payment_date, note, allow_overpayment=True
+                )
             status = item.status
         except ValueError as error:
             report(self, str(error), "error")

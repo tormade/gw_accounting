@@ -18,7 +18,8 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-from ..kern.regeln.beleg import BelegParameter, PfandRueckgabe, Position, berechne_beleg
+from ..kern.regeln.beleg import BelegParameter, BelegSummen, PfandRueckgabe, Position, berechne_beleg
+from ..models import DEFAULT_VAT_RATE_PERCENT
 from .file_service import ensure_parent_folder
 
 
@@ -206,7 +207,7 @@ def _build_story(
     )
     story.extend([meta_table, Spacer(1, 8 * mm), Paragraph(_display_title(document_title).upper(), title), Spacer(1, 5 * mm)])
 
-    rows, gross_total_cents = _line_rows(line_items, deposit_returns, delivery_fee_enabled, delivery_fee_cents)
+    rows, beleg_summen = _line_rows(line_items, deposit_returns, delivery_fee_enabled, delivery_fee_cents)
     # Artikelnamen sind als reiner String sonst NICHT umbruchfaehig - eine zu lange
     # Bezeichnung wuerde ueber die Spaltengrenze hinaus geschrieben und die Nachbarspalte
     # (Preis) ueberlappen, statt in eine zweite Zeile umzubrechen. Als Paragraph bekommt
@@ -249,13 +250,16 @@ def _build_story(
     )
     story.extend([table, Spacer(1, 7 * mm)])
 
-    net_cents = round(gross_total_cents / 1.19)
-    tax_cents = gross_total_cents - net_cents
+    # Netto/MwSt. kommen aus dem gemeinsamen Rechenergebnis (berechne_beleg) -
+    # dieselben Werte wie auf der Karte und in der E-Rechnung, je Steuersatz.
+    tax_rows = [
+        [f"MwSt. {gruppe.mwst_satz * 100:g}%", _format_euro(gruppe.mwst_cents)] for gruppe in beleg_summen.mwst_gruppen
+    ] or [["MwSt. 19%", _format_euro(0)]]
     totals = Table(
         [
-            ["Netto", _format_euro(net_cents)],
-            ["MwSt. 19%", _format_euro(tax_cents)],
-            ["Gesamtbetrag", _format_euro(gross_total_cents)],
+            ["Netto", _format_euro(beleg_summen.netto_cents)],
+            *tax_rows,
+            ["Gesamtbetrag", _format_euro(beleg_summen.brutto_cents)],
         ],
         colWidths=[38 * mm, 32 * mm],
         hAlign="RIGHT",
@@ -266,8 +270,8 @@ def _build_story(
                 ("BACKGROUND", (0, 0), (-1, -1), SOFT_GREEN),
                 ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#cfe3d9")),
                 ("FONTNAME", (0, 0), (-1, -1), font_regular),
-                ("FONTNAME", (0, 2), (-1, 2), font_bold),
-                ("TEXTCOLOR", (0, 2), (-1, 2), BRAND_GREEN),
+                ("FONTNAME", (0, -1), (-1, -1), font_bold),
+                ("TEXTCOLOR", (0, -1), (-1, -1), BRAND_GREEN),
                 ("ALIGN", (1, 0), (1, -1), "RIGHT"),
                 ("PADDING", (0, 0), (-1, -1), 7),
             ]
@@ -282,7 +286,7 @@ def _build_story(
 
 def _line_rows(
     line_items: list[dict], deposit_returns: list[dict], delivery_fee_enabled: bool, delivery_fee_cents: int
-) -> tuple[list[list[str]], int]:
+) -> tuple[list[list[str]], BelegSummen]:
     rows = [["Menge", "Artikel", "Preis", "Pfand", "Summe"]]
     beleg_summen = berechne_beleg(
         positionen=[
@@ -291,6 +295,7 @@ def _line_rows(
                 menge=item["quantity"],
                 preis_cents=item["unit_price_cents"],
                 pfand_cents=item.get("deposit_cents", 0),
+                mwst_satz=item.get("vat_rate_percent", DEFAULT_VAT_RATE_PERCENT) / 100,
             )
             for item in line_items
         ],
@@ -340,7 +345,7 @@ def _line_rows(
                     _format_euro(line_total),
                 ]
             )
-    return rows, beleg_summen.brutto_cents
+    return rows, beleg_summen
 
 
 def _draw_page_background(canvas, document, font_name: str = "Helvetica") -> None:

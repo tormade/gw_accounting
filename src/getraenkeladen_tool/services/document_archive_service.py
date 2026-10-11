@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 from openpyxl import load_workbook
 
+from .file_service import locked_file_message
 from ..kern.regeln.zahlung import faelligkeitsdatum
 from ..models import DEFAULT_VAT_RATE_PERCENT, Document, DocumentLine
 from . import e_invoice_service
@@ -45,6 +46,15 @@ def document_totals(session: Session, document_ids: list[int]) -> dict[int, int]
 
 
 def regenerate_document_asset(session: Session, document_id: int, asset: str) -> Document:
+    """Erzeugt Excel oder PDF eines Belegs neu; eine gesperrte Datei ergibt eine klare Meldung."""
+    try:
+        return _regenerate_document_asset(session, document_id, asset)
+    except PermissionError as error:
+        session.rollback()
+        raise ValueError(locked_file_message(error.filename)) from error
+
+
+def _regenerate_document_asset(session: Session, document_id: int, asset: str) -> Document:
     """Erzeugt Excel oder PDF eines Belegs neu.
 
     Quelle sind die beim Erzeugen gespeicherten Beleg-Snapshotzeilen. Damit ist ein
@@ -111,6 +121,7 @@ def regenerate_document_asset(session: Session, document_id: int, asset: str) ->
                     else e_invoice_service.INVOICE_TYPE_CODE
                 ),
                 bezug=bezug,
+                zahlart=document.customer.payment_method,
             )
         log_document_event(session, document.id, "neu_erzeugt", "PDF")
         session.commit()

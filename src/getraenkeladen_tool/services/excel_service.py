@@ -122,6 +122,7 @@ def _build_document_workbook(
                 menge=item["quantity"],
                 preis_cents=item["unit_price_cents"],
                 pfand_cents=item.get("deposit_cents", 0),
+                mwst_satz=item.get("vat_rate_percent", 19.0) / 100,
             )
             for item in line_items
         ],
@@ -208,8 +209,14 @@ def _build_document_workbook(
     sheet["A32"] = f"=SUM(A{FIRST_ITEM_ROW}:A{MAX_ITEM_ROW})"
     sheet["F32"] = f"=SUM(E{FIRST_ITEM_ROW}:E31)"
     sheet["F40"] = f"=SUM(E{FIRST_RETURN_ROW}:E{MAX_RETURN_ROW})"
-    sheet["F41"] = "=ROUND(F43/1.19,2)"
-    sheet["F42"] = "=F43-F41"
+    if [gruppe.mwst_satz for gruppe in beleg_summen.mwst_gruppen] in ([], [0.19]):
+        sheet["F41"] = "=ROUND(F43/1.19,2)"
+        sheet["F42"] = "=F43-F41"
+    else:
+        # Gemischte Steuersaetze (z. B. Milch 7 %): Die Vorlagenformel kennt nur 19 %,
+        # deshalb die fertig berechneten Werte (gleich wie PDF und E-Rechnung).
+        sheet["F41"] = _cents_to_euro(beleg_summen.netto_cents)
+        sheet["F42"] = _cents_to_euro(beleg_summen.mwst_cents)
     sheet["F43"] = "=F32+F40"
 
     cached_formula_values.update(

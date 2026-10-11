@@ -62,3 +62,16 @@ def test_create_runtime_bootstraps_local_database(tmp_path):
 
     assert runtime.config.database_path.exists()
     assert runtime.session_factory is not None
+
+
+def test_second_start_on_the_same_data_is_refused(tmp_path):
+    # Gesamtpruefung F8: zweimal Doppelklick = zwei Fenster auf derselben Datenbank.
+    from getraenkeladen_tool.app import acquire_single_instance_lock
+
+    first = acquire_single_instance_lock(tmp_path)
+    assert first is not None
+    assert acquire_single_instance_lock(tmp_path) is None
+    first.unlock()
+    again = acquire_single_instance_lock(tmp_path)
+    assert again is not None
+    again.unlock()

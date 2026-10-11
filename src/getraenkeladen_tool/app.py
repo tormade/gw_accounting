@@ -1,14 +1,16 @@
 from dataclasses import dataclass
+import logging
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QTimer
+from PySide6.QtCore import QCoreApplication, QLockFile, QTimer
 from PySide6.QtCore import QLibraryInfo
 from PySide6.QtGui import QColor, QPalette
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from .config import AppConfig
 from .db import bootstrap_database, create_session_factory
+from .services.log_service import configure_logging, install_exception_hook
 from .services.settings_service import ensure_storage_root
 from .ui.main_window import MainWindow
 from .ui.components.icons import app_icon
@@ -25,6 +27,21 @@ def create_runtime(base_dir: Path | None = None) -> AppRuntime:
     config = AppConfig(base_dir=base_dir or Path.home() / ".getraenkeladen_tool")
     bootstrap_database(config)
     return AppRuntime(config=config, session_factory=create_session_factory(config))
+
+
+def acquire_single_instance_lock(base_dir: Path) -> QLockFile | None:
+    """Sperre gegen einen zweiten Start auf denselben Daten.
+
+    Zwei Fenster auf einer Datenbank halten unterschiedliche Staende und koennen
+    sich beim Speichern gegenseitig ueberschreiben. Eine verwaiste Sperre nach einem
+    Absturz erkennt QLockFile selbst (Prozess existiert nicht mehr).
+    """
+    base_dir.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(base_dir / "programm.lock"))
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(100):
+        return None
+    return lock
 
 
 def activate_storage_root(session_factory) -> Path | None:
@@ -99,9 +116,23 @@ def create_main_window() -> MainWindow:
 
 def main() -> int:
     app = create_app()
-    runtime = create_runtime()
+    base_dir = Path.home() / ".getraenkeladen_tool"
+    instance_lock = acquire_single_instance_lock(base_dir)
+    if instance_lock is None:
+        QMessageBox.information(
+            None,
+            "Getränke Winklmeier",
+            "Das Programm ist bereits geöffnet. Bitte das vorhandene Fenster verwenden.",
+        )
+        return 0
+    runtime = create_runtime(base_dir)
+    log_file = configure_logging(runtime.config.base_dir / "data" / "logs")
+    logging.getLogger("getraenkeladen_tool").info("Programmstart, Protokoll: %s", log_file)
     storage_root = activate_storage_root(runtime.session_factory)
     window = MainWindow(session_factory=runtime.session_factory, config=runtime.config)
+    install_exception_hook(
+        lambda message: QMessageBox.critical(window, "Fehler", message)
+    )
     if window.start_maximized:
         window.showMaximized()
     else:
@@ -113,6 +144,7 @@ def main() -> int:
                 "Ablageordner nicht erreichbar - bitte unter Verwaltung → Einstellungen prüfen.", "warning"
             ),
         )
+    window.instance_lock = instance_lock  # Sperre lebt so lange wie das Fenster
     QTimer.singleShot(0, window.raise_)
     QTimer.singleShot(0, window.activateWindow)
     return app.exec()

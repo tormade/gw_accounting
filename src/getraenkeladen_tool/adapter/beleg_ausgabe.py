@@ -93,6 +93,7 @@ class DateiBelegAusgabe:
         company_profile: "CompanyProfile | None" = None,
         faelligkeitsdatum: str | None = None,
         bezug: tuple[str, str | None] | None = None,
+        zahlart: str | None = None,
     ) -> None:
         # Eingebettete Schriften nur, wenn die E-Rechnung tatsaechlich folgt: PDF/A-3
         # verlangt sie, alle anderen Belege bleiben bei der Standardschrift.
@@ -131,4 +132,5 @@ class DateiBelegAusgabe:
                     else e_invoice_service.INVOICE_TYPE_CODE
                 ),
                 bezug=bezug,
+                zahlart=zahlart,
             )
