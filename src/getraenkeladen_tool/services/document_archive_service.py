@@ -79,7 +79,7 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str) -
     if document.document_type == "Gutschrift" and document.reference_document_id is not None:
         invoice = session.get(Document, document.reference_document_id)
         if invoice is not None:
-            bezug = (invoice.document_number, invoice.delivery_date)
+            bezug = (invoice.document_number, invoice.document_date or invoice.delivery_date)
 
     if asset == "pdf":
         e_rechnung_folgt = document.document_type in {"Rechnung", "Gutschrift"} and is_e_invoice_enabled(session)
@@ -90,7 +90,8 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str) -
             document.document_number,
             line_items,
             deposit_returns=deposit_returns,
-            document_date=document.delivery_date,
+            document_date=document.document_date or document.delivery_date,
+            delivery_date=document.delivery_date,
             customer_address=document.customer.address,
             delivery_fee_enabled=bool(document.delivery_fee_enabled),
             delivery_fee_cents=document.delivery_fee_cents,
@@ -102,11 +103,12 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str) -
             e_invoice_service.build_and_embed_invoice(
                 Path(document.pdf_path),
                 belegnummer=document.document_number,
-                belegdatum=document.delivery_date or "ohne-datum",
+                belegdatum=document.document_date or document.delivery_date or "ohne-datum",
                 faelligkeitsdatum=faelligkeitsdatum(
                     belegart=document.document_type,
                     zahlart=document.customer.payment_method,
-                    belegdatum=document.delivery_date or "ohne-datum",
+                lieferdatum=document.delivery_date,
+                    belegdatum=document.document_date or document.delivery_date or "ohne-datum",
                 ),
                 kundenname=document.customer.name,
                 kundenadresse=document.customer.address,

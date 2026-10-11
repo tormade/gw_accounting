@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from .components.message_bar import report
 from ..models import CompanyProfile
 from ..schemas import CompanyProfileUpdate
+from ..services.e_invoice_service import e_invoice_hints
 from ..services.company_profile_service import company_profile_has_placeholders, get_company_profile, update_company_profile
 from ..services.settings_service import is_e_invoice_enabled, set_e_invoice_enabled
 from .background_task import BackgroundTask
@@ -69,6 +70,7 @@ class CompanyProfileLoadResult:
     geschaeftsfuehrer: str | None
     has_placeholders: bool
     e_invoice_enabled: bool
+    hints: tuple[str, ...] = ()
 
 
 def _load_company_profile_in_background(session_factory) -> CompanyProfileLoadResult:
@@ -93,6 +95,7 @@ def _load_company_profile_in_background(session_factory) -> CompanyProfileLoadRe
             geschaeftsfuehrer=profile.geschaeftsfuehrer,
             has_placeholders=company_profile_has_placeholders(profile),
             e_invoice_enabled=is_e_invoice_enabled(session),
+            hints=tuple(e_invoice_hints(profile, None)),
         )
     finally:
         session.close()
@@ -228,6 +231,7 @@ class CompanyProfilePanel(QWidget):
         for field_name, _label in COMPANY_PROFILE_FIELDS:
             self.fields[field_name].setText(getattr(result, field_name) or "")
         self._has_placeholders = result.has_placeholders
+        self._profile_hints = list(result.hints)
         self.e_invoice_toggle.blockSignals(True)
         self.e_invoice_toggle.setChecked(result.e_invoice_enabled)
         self.e_invoice_toggle.blockSignals(False)
@@ -235,6 +239,11 @@ class CompanyProfilePanel(QWidget):
         self.status_label.setText("Firmendaten geladen.")
 
     def _update_e_invoice_hint(self) -> None:
+        hints = getattr(self, "_profile_hints", [])
+        if hints:
+            # Pruefziffern und Testdaten wie Odoo base_vat/base_iban - nur Hinweis.
+            self.e_invoice_hint_label.setText("Bitte prüfen:\n" + "\n".join(f"• {hint}" for hint in hints))
+            return
         if self._has_placeholders:
             self.e_invoice_hint_label.setText(
                 "Es stehen noch Platzhalterwerte (\"TODO: ...\") in den Firmendaten. Bitte erst echte "
@@ -276,6 +285,7 @@ class CompanyProfilePanel(QWidget):
             self._show_error("Firmendaten konnten nicht gespeichert werden.")
             return
         self._has_placeholders = company_profile_has_placeholders(result)
+        self._profile_hints = e_invoice_hints(result, None)
         self._update_e_invoice_hint()
         report(self, "Firmendaten gespeichert.")
 

@@ -94,6 +94,7 @@ def build_document_pdf(
     note_text: str | None = None,
     footer_text: str | None = None,
     embed_fonts: bool = False,
+    delivery_date: str | None = None,
 ) -> None:
     """``embed_fonts=True`` zeichnet mit einer eingebetteten TrueType-Schrift statt der
     Standard-PDF-Schrift Helvetica - Voraussetzung fuer PDF/A-3 (E-Rechnung). Das
@@ -115,6 +116,7 @@ def build_document_pdf(
         line_items=line_items,
         deposit_returns=deposit_returns or [],
         document_date=document_date,
+        delivery_date=delivery_date,
         delivery_fee_enabled=delivery_fee_enabled,
         delivery_fee_cents=delivery_fee_cents,
         note_text=note_text,
@@ -152,6 +154,7 @@ def _build_story(
     footer_text: str | None,
     font_regular: str = "Helvetica",
     font_bold: str = "Helvetica-Bold",
+    delivery_date: str | None = None,
 ) -> list:
     styles = getSampleStyleSheet()
     normal = ParagraphStyle(
@@ -180,11 +183,11 @@ def _build_story(
     meta_table = Table(
         [
             [
-                Paragraph("<b>Empfaenger</b><br/>" + "<br/>".join(recipient_lines), normal),
+                Paragraph("<b>Empfänger</b><br/>" + "<br/>".join(recipient_lines), normal),
                 Paragraph(
                     f"<b>{_display_title(document_title)}</b><br/>"
                     f"Belegnummer: {document_number}<br/>"
-                    f"Datum: {_display_date(document_date)}"
+                    + _date_lines(_display_title(document_title), document_date, delivery_date)
                     + (f"<br/>{note_text}" if note_text else ""),
                     normal,
                 ),
@@ -255,12 +258,20 @@ def _build_story(
     tax_rows = [
         [f"MwSt. {gruppe.mwst_satz * 100:g}%", _format_euro(gruppe.mwst_cents)] for gruppe in beleg_summen.mwst_gruppen
     ] or [["MwSt. 19%", _format_euro(0)]]
-    totals = Table(
-        [
+    is_delivery_note = _display_title(document_title) == "Lieferschein"
+    # Lieferschein ohne Steuerausweis (wie Dolibarr/Odoo): Ein Lieferschein mit
+    # gesonderter MwSt. kann im Zweifel als Rechnung gelten.
+    total_rows = (
+        [["Gesamtbetrag", _format_euro(beleg_summen.brutto_cents)]]
+        if is_delivery_note
+        else [
             ["Netto", _format_euro(beleg_summen.netto_cents)],
             *tax_rows,
             ["Gesamtbetrag", _format_euro(beleg_summen.brutto_cents)],
-        ],
+        ]
+    )
+    totals = Table(
+        total_rows,
         colWidths=[38 * mm, 32 * mm],
         hAlign="RIGHT",
     )
@@ -280,7 +291,9 @@ def _build_story(
     story.extend([totals, Spacer(1, 7 * mm)])
     if footer_text:
         story.extend([Paragraph(footer_text, muted), Spacer(1, 3 * mm)])
-    story.append(Paragraph("Vielen Dank fuer Ihren Einkauf", muted))
+    if is_delivery_note:
+        story.extend([_delivery_receipt_box(normal), Spacer(1, 4 * mm)])
+    story.append(Paragraph("Vielen Dank für Ihren Einkauf", muted))
     return story
 
 
@@ -333,7 +346,7 @@ def _line_rows(
             ]
         )
     if deposit_returns:
-        rows.append(["", "Pfandrueckgabe:", "", "", ""])
+        rows.append(["", "Pfandrückgabe:", "", "", ""])
         for index, deposit_return in enumerate(deposit_returns):
             line_total = beleg_summen.ruecknahme_summen_cents[index]
             rows.append(
@@ -377,6 +390,42 @@ def _load_letterhead() -> dict[str, str]:
 
 def _display_title(document_title: str) -> str:
     return "Lieferschein" if document_title == "Lieferauftrag" else document_title
+
+
+def _delivery_receipt_box(style: ParagraphStyle) -> Table:
+    """Feld fuer den Fahrer: Leergut-Ruecknahme notieren und Empfang quittieren lassen.
+
+    Der ausgefuellte Lieferschein ist die Grundlage fuer den Ruecklauf (Rechnung)."""
+    box = Table(
+        [
+            [Paragraph("<b>Leergut zurück / Bemerkungen</b>", style), ""],
+            [Paragraph("<b>Ware erhalten</b><br/>Datum, Unterschrift", style), ""],
+        ],
+        colWidths=[CONTENT_WIDTH * 0.32, CONTENT_WIDTH * 0.68],
+        rowHeights=[22 * mm, 18 * mm],
+    )
+    box.setStyle(
+        TableStyle(
+            [
+                ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#b9b6ad")),
+                ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#d8d6cf")),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("PADDING", (0, 0), (-1, -1), 6),
+            ]
+        )
+    )
+    return box
+
+
+def _date_lines(title: str, document_date: str | None, delivery_date: str | None) -> str:
+    """Rechnung: Rechnungs- UND Lieferdatum (§ 14 UStG); Lieferschein: Lieferdatum."""
+    if title == "Lieferschein":
+        return f"Lieferdatum: {_display_date(delivery_date or document_date)}"
+    label = "Rechnungsdatum" if title == "Rechnung" else "Datum"
+    return (
+        f"{label}: {_display_date(document_date)}<br/>"
+        f"Lieferdatum: {_display_date(delivery_date or document_date)}"
+    )
 
 
 def _display_date(document_date: str | None) -> str:

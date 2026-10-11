@@ -128,7 +128,7 @@ def build_invoice_xml(
             continue
         line_id += 1
         _add_line_item(
-            doc, line_id, f"Pfand-Rueckgabe: {rueckgabe['name']}", quantity, gross_cents, zeile, zeile.mwst_satz * 100
+            doc, line_id, f"Pfand-Rückgabe: {rueckgabe['name']}", quantity, gross_cents, zeile, zeile.mwst_satz * 100
         )
 
     if beleg.lieferpauschale_cents:
@@ -377,3 +377,45 @@ def _parse_date(value: str) -> date | None:
         return date.fromisoformat(value)
     except ValueError:
         return None
+
+
+def e_invoice_hints(company_profile: CompanyProfile | None, customer) -> list[str]:
+    """Vorabpruefung wie Odoo (``_export_invoice_constraints``): alle Luecken auf einmal.
+
+    Liefert verstaendliche Hinweise; blockiert nichts. Die E-Rechnung wird trotzdem
+    erzeugt, aber die Hinweise stehen vorher in der Zusammenfassung.
+    """
+    from ..kern.regeln.pruefziffern import iban_gueltig, ust_id_gueltig
+
+    hints: list[str] = []
+    if company_profile is None:
+        return ["Firmendaten fehlen (Verwaltung → Firmendaten)."]
+    if "TESTDATEN" in (company_profile.legal_name or "").upper():
+        hints.append("Firmendaten sind noch Testdaten – die E-Rechnung trägt erfundene Angaben.")
+    missing = [
+        label
+        for label, value in (
+            ("Firmenname", company_profile.legal_name),
+            ("Straße", company_profile.street),
+            ("PLZ", company_profile.postal_code),
+            ("Ort", company_profile.city),
+        )
+        if not (value or "").strip()
+    ]
+    if missing:
+        hints.append(f"Firmendaten unvollständig: {', '.join(missing)}.")
+    if not (company_profile.ust_id_nr or company_profile.steuernummer):
+        hints.append("Weder USt-IdNr. noch Steuernummer in den Firmendaten.")
+    elif company_profile.ust_id_nr and not ust_id_gueltig(company_profile.ust_id_nr):
+        hints.append(f"USt-IdNr. {company_profile.ust_id_nr} hat eine ungültige Prüfziffer.")
+    if not (company_profile.iban or "").strip():
+        hints.append("Keine IBAN in den Firmendaten – Überweisungen sind in der E-Rechnung ohne Konto.")
+    elif not iban_gueltig(company_profile.iban):
+        hints.append(f"IBAN {company_profile.iban} hat eine ungültige Prüfziffer.")
+    if customer is not None:
+        _line, postcode, _city = split_address(customer.address or "")
+        if not postcode:
+            hints.append(f"Kundenanschrift „{customer.name}“: PLZ und Ort nicht erkennbar (Format „Straße Nr, PLZ Ort“).")
+        if not (customer.payment_method or "").strip():
+            hints.append(f"Bei „{customer.name}“ fehlt die Zahlart – die E-Rechnung nimmt Überweisung an.")
+    return hints

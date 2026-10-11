@@ -31,6 +31,7 @@ class ProductCreate(BaseModel):
     standard_price_cents: int = Field(ge=0)
     default_deposit_cents: int = Field(default=0, ge=0)
     article_number: str | None = None
+    vat_rate_percent: float = Field(default=DEFAULT_VAT_RATE_PERCENT, ge=0, le=100)
     is_active: bool = True
     source_file: str | None = None
     source_row: int | None = None
@@ -56,6 +57,8 @@ class DocumentCreate(BaseModel):
     customer_id: int = Field(gt=0)
     document_type: str = Field(min_length=1)
     document_number: str = Field(min_length=1)
+    # Rechnungsdatum; leer = Lieferdatum (so wie bisher).
+    document_date: str | None = None
     delivery_date: str | None = None
     delivery_slot: str | None = None
     line_items: list[DocumentLineItem] = Field(min_length=1)

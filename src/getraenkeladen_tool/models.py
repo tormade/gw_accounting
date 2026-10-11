@@ -49,6 +49,9 @@ class Product(Base):
     standard_price_cents: Mapped[int] = mapped_column(Integer())
     default_deposit_cents: Mapped[int] = mapped_column(Integer(), default=0)
     article_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # Steuersatz des Artikels (19 oder 7). Belege nehmen ihn wie den Preis zum
+    # Zeitpunkt der Belegerzeugung aus dem Artikelstamm.
+    vat_rate_percent: Mapped[float] = mapped_column(Float(), default=DEFAULT_VAT_RATE_PERCENT)
     is_active: Mapped[bool] = mapped_column(Boolean(), default=True)
     source_file: Mapped[str | None] = mapped_column(String(500), nullable=True)
     source_row: Mapped[int | None] = mapped_column(Integer(), nullable=True)
@@ -145,6 +148,8 @@ class Document(Base):
     excel_path: Mapped[str] = mapped_column(String(500))
     pdf_path: Mapped[str] = mapped_column(String(500))
     datev_export_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Rechnungs-/Belegdatum (Ausstellung). Getrennt vom Lieferdatum (§ 14 UStG).
+    document_date: Mapped[str | None] = mapped_column(String(20), nullable=True)
     delivery_date: Mapped[str | None] = mapped_column(String(20), nullable=True)
     delivery_slot: Mapped[str | None] = mapped_column(String(30), nullable=True)
     delivery_fee_enabled: Mapped[bool] = mapped_column(Boolean(), default=False)

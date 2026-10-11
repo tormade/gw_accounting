@@ -28,6 +28,8 @@
 - Standard-Lieferpauschale: 3,90 EUR.
 - Brutto = Lieferwert + Pfand-Rueckgabe + Lieferpauschale.
 - Netto = Brutto / 1,19.
+  - Artikel mit 7 % (z. B. H-Milch, Satz aus der Artikelliste abgeleitet) werden je Steuersatz gerechnet: Netto = Summe je Satz (Brutto des Satzes / (1 + Satz)). Reine 19-%-Belege bleiben unveraendert.
+  - Netto/MwSt. je Zeile kommen aus `berechne_beleg`; PDF, Excel, Karte und E-Rechnung rechnen nicht selbst.
 - MwSt = Brutto - Netto.
 - Zahlart steuert Fuss-/Hinweistext: SEPA fuehrt zu Lastschrifttext, Ueberweisung zu Ueberweisungstext mit Faelligkeit.
 

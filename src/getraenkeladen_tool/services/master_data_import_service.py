@@ -282,9 +282,22 @@ def _product_payload_from_row(path: Path, row_number: int, row: dict, name: str)
         unit=_unit_from_article_row(row),
         standard_price_cents=_price_to_cents(row.get("Liefer Preis") or row.get("Laden VK") or row.get("Re.-Preis")),
         default_deposit_cents=_price_to_cents(row.get("Pfand")),
+        vat_rate_percent=_vat_rate_from_article_row(row),
         source_file=str(path),
         source_row=row_number,
     )
+
+
+def _vat_rate_from_article_row(row: dict) -> float:
+    """Die Artikelliste rechnet ihre Netto-Spalten selbst mit 1,07 bzw. 1,19 - daraus
+    wird der Satz abgeleitet: 7 %, wenn die Liste 1,07 zeigt und nirgends 1,19."""
+    factors = set()
+    for gross_key, net_key in (("Liefer Preis", "Liefern Netto"), ("Laden VK", "Netto VK")):
+        try:
+            factors.add(round(float(row.get(gross_key)) / float(row.get(net_key)), 2))
+        except (TypeError, ValueError, ZeroDivisionError):
+            continue
+    return 7.0 if 1.07 in factors and 1.19 not in factors else 19.0
 
 
 def _customer_payload_from_row(path: Path, row_number: int, row: dict, name: str) -> CustomerCreate:

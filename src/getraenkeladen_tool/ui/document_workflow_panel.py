@@ -39,11 +39,15 @@ from ..services.order_service import (
     linked_documents,
     list_active_orders,
     order_delivery_fee_cents,
+    line_vat_rate,
     resolve_line_unit_price,
 )
+from ..services.company_profile_service import get_company_profile
+from ..services.e_invoice_service import e_invoice_hints
+from ..services.settings_service import is_e_invoice_enabled
 from .background_task import BackgroundTask
 from .components.message_bar import report
-from .date_input import to_display_date
+from .date_input import DateInput, to_display_date
 from .deposit_return_presets import DEPOSIT_RETURN_PRESETS
 from .file_open import open_in_file_manager
 from .layouts import LinkedDocumentsLabel, NumberSuggestionHint, bind_table_height, ContentSurface, PageHeader, ResponsiveSplitter, WorkspaceCard, configure_form_layout, set_button_role
@@ -84,6 +88,7 @@ class DocumentCreationRequest:
     assets: frozenset[str]
     delivery_fee_cents: int = DEFAULT_DELIVERY_FEE_CENTS
     datev_upload_dir: Path | None = None
+    document_date: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +162,10 @@ class DocumentWorkflowPanel(QWidget):
         self.linked_documents_label.document_requested.connect(lambda path: self._open_local_file(Path(path)))
         self.document_number = QLineEdit()
         self.document_number.setPlaceholderText(self.number_label)
+        # Rechnungsdatum (Ausstellung), vorbelegt mit heute; das Lieferdatum bleibt das
+        # der Bestellung. Nur bei Rechnungen sichtbar (§ 14 UStG: beide Daten).
+        self.document_date = DateInput(date.today().isoformat())
+        self.document_date.setMaximumWidth(320)
         self.number_hint = NumberSuggestionHint(self.document_number)
         self.suggest_document_number_button = self._button("suggestDocumentNumberButton")
         # Ob ueberhaupt eine Pauschale berechnet wird, bleibt ein Haken; der Betrag ist
@@ -351,6 +360,12 @@ class DocumentWorkflowPanel(QWidget):
         document_number_row.addWidget(self.suggest_document_number_button)
         finish_form.addRow(self.number_label, document_number_row)
         finish_form.addRow("", self.number_hint)
+        finish_form.addRow("Rechnungsdatum", self.document_date)
+        is_invoice = self.document_singular == "Rechnung"
+        self.document_date.setVisible(is_invoice)
+        label = finish_form.labelForField(self.document_date)
+        if label is not None:
+            label.setVisible(is_invoice)
         delivery_fee_row = QHBoxLayout()
         delivery_fee_row.addWidget(self.delivery_fee_checkbox)
         delivery_fee_row.addWidget(self.delivery_fee_amount)
@@ -479,7 +494,13 @@ class DocumentWorkflowPanel(QWidget):
             if source_hint is None:
                 # Zentraler Preis zum Zeitpunkt des Belegs; nur Sonderpreise bleiben.
                 for line in order.lines:
-                    self._append_line(line.product_name, line.quantity, resolve_line_unit_price(line), line.deposit_cents)
+                    self._append_line(
+                        line.product_name,
+                        line.quantity,
+                        resolve_line_unit_price(line),
+                        line.deposit_cents,
+                        line_vat_rate(line),
+                    )
                 for deposit_return in order.deposit_returns:
                     self._append_return(deposit_return.name, deposit_return.quantity, deposit_return.deposit_cents)
                 fee_hint = self._apply_delivery_fee_from_existing_documents(session, order.id)
@@ -546,10 +567,18 @@ class DocumentWorkflowPanel(QWidget):
         """Zusammenfassung wie in Dolibarr vor allem, was sich nicht zuruecknehmen laesst."""
         session = self.session_factory()
         try:
-            customer_name = get_order(session, request.order_id).customer.name
+            customer = get_order(session, request.order_id).customer
+            customer_name = customer.name
+            hints = []
+            if self.document_singular == "Rechnung" and is_e_invoice_enabled(session):
+                # Vorabpruefung wie Odoo: alle Luecken der E-Rechnung auf einmal nennen.
+                hints = e_invoice_hints(get_company_profile(session), customer)
         finally:
             session.close()
-        if self.confirm_document_summary(self._creation_summary(request, customer_name)):
+        summary = self._creation_summary(request, customer_name)
+        if hints:
+            summary += "\n\nHinweise zur E-Rechnung:\n" + "\n".join(f"• {hint}" for hint in hints)
+        if self.confirm_document_summary(summary):
             return True
         self.status_label.setText(f"{self.document_singular} nicht erstellt.")
         return False
@@ -606,6 +635,7 @@ class DocumentWorkflowPanel(QWidget):
             assets=frozenset(assets),
             delivery_fee_cents=self._delivery_fee_cents(),
             datev_upload_dir=self.datev_upload_dir,
+            document_date=(self.document_date.iso_date() or None) if self.document_singular == "Rechnung" else None,
         )
 
     def _start_document_creation(self, request: DocumentCreationRequest, asset_label: str) -> None:
@@ -704,6 +734,11 @@ class DocumentWorkflowPanel(QWidget):
     def _default_note_for_order(self, order) -> str:
         return self.default_note_text
 
+    def _row_vat_rate(self, row: int) -> float:
+        item = self.lines_table.item(row, 0)
+        rate = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        return float(rate) if rate else 19.0
+
     def _line_items_from_table(self) -> list[DocumentLineItem]:
         items = []
         for row in range(self.lines_table.rowCount()):
@@ -719,6 +754,7 @@ class DocumentWorkflowPanel(QWidget):
                     quantity=int(quantity_item.text()) if quantity_item is not None else 1,
                     unit_price_cents=self._parse_euro_cents(price_item.text() if price_item is not None else "0"),
                     deposit_cents=self._parse_euro_cents(deposit_item.text() if deposit_item is not None else "0"),
+                    vat_rate_percent=self._row_vat_rate(row),
                 )
             )
         return items
@@ -797,7 +833,14 @@ class DocumentWorkflowPanel(QWidget):
             self.returns_table.removeRow(row)
             self.update_total()
 
-    def _append_line(self, product_name: str, quantity: int, unit_price_cents: int, deposit_cents: int) -> None:
+    def _append_line(
+        self,
+        product_name: str,
+        quantity: int,
+        unit_price_cents: int,
+        deposit_cents: int,
+        vat_rate_percent: float = 19.0,
+    ) -> None:
         row = self.lines_table.rowCount()
         self.lines_table.blockSignals(True)
         self.lines_table.insertRow(row)
@@ -810,6 +853,9 @@ class DocumentWorkflowPanel(QWidget):
         )
         for column, value in enumerate(values):
             item = QTableWidgetItem(value)
+            if column == 0:
+                # Steuersatz unsichtbar an der Zeile, damit er bis zum Beleg erhalten bleibt.
+                item.setData(Qt.ItemDataRole.UserRole, float(vat_rate_percent))
             if column == 4:
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.lines_table.setItem(row, column, item)
@@ -845,6 +891,7 @@ class DocumentWorkflowPanel(QWidget):
                         self._parse_int(self.lines_table.item(row, 1)),
                         self._parse_euro_cents_or_zero(self._item_text(self.lines_table.item(row, 2))),
                         self._parse_euro_cents_or_zero(self._item_text(self.lines_table.item(row, 3))),
+                        self._row_vat_rate(row) / 100,
                     )
                     for row in range(self.lines_table.rowCount())
                     if self._item_text(self.lines_table.item(row, 0)).strip()
@@ -1034,7 +1081,7 @@ class InvoicePanel(DocumentWorkflowPanel):
         ):
             return None
         for item in content.line_items:
-            self._append_line(item.name, item.quantity, item.unit_price_cents, item.deposit_cents)
+            self._append_line(item.name, item.quantity, item.unit_price_cents, item.deposit_cents, item.vat_rate_percent)
         for item in content.deposit_returns:
             self._append_return(item.name, item.quantity, item.deposit_cents)
         self._set_delivery_fee_enabled(content.delivery_fee_enabled)
@@ -1077,6 +1124,7 @@ class InvoicePanel(DocumentWorkflowPanel):
             footer_text=request.note,
             datev_upload_dir=request.datev_upload_dir,
             assets=set(request.assets),
+            document_date=request.document_date,
         )
 
 

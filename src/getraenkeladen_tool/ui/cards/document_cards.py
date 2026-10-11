@@ -170,7 +170,7 @@ class InvoiceCard(DocumentCard):
             ("Kunde", data.customer_name),
             ("Adresse", (data.customer_address or "").replace("\n", ", ")),
             ("Zahlart", data.payment_method or "fehlt – bitte beim Kunden eintragen", "left", payment_warning),
-            ("Rechnungsdatum", datum(data.delivery_date)),
+            ("Rechnungsdatum" if not is_credit_note else "Datum", datum(data.document_date or data.delivery_date)),
             ("Lieferdatum", datum(data.delivery_date)),
         ]
         if is_credit_note:

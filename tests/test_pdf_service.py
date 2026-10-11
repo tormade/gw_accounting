@@ -78,8 +78,12 @@ def test_build_document_pdf_reduces_total_by_deposit_returns(tmp_path: Path):
         deposit_returns=[{"name": "Leergut Kiste 4,80", "quantity": 1, "deposit_cents": 480}],
     )
 
-    pdf_text = output_path.read_bytes().decode("latin-1")
-    assert "Pfandrueckgabe:" in pdf_text
+    from pypdf import PdfReader
+
+    with PdfReader(output_path) as reader:
+        pdf_text = "".join(page.extract_text() for page in reader.pages)
+    assert "Pfandrückgabe:" in pdf_text
+    assert "Empfänger" in pdf_text
     assert "-4,80 EUR" in pdf_text
     assert "10,30 EUR" in pdf_text
 
@@ -194,3 +198,30 @@ def test_build_document_pdf_shows_vat_per_rate_from_the_shared_calculation(tmp_p
     assert euro(gruppen[19].mwst_cents) in pdf_text
     assert euro(gruppen[7].mwst_cents) in pdf_text
     assert euro(beleg.brutto_cents) in pdf_text
+
+
+def test_delivery_note_has_no_vat_lines_but_a_signature_and_empties_box(tmp_path: Path):
+    # Gesamtpruefung F12 / Dolibarr+Odoo: Lieferschein ohne Steuerausweis, mit Unterschrift.
+    from pypdf import PdfReader
+
+    def text_of(title: str) -> str:
+        output_path = tmp_path / f"{title}.pdf"
+        build_document_pdf(
+            output_path=output_path,
+            document_title=title,
+            customer_name="Cafe Nord",
+            document_number="X-1",
+            line_items=[{"name": "Wasser", "quantity": 2, "unit_price_cents": 1000, "deposit_cents": 300}],
+        )
+        with PdfReader(output_path) as reader:
+            return "".join(page.extract_text() for page in reader.pages)
+
+    delivery_note = text_of("Lieferschein")
+    assert "MwSt" not in delivery_note and "Netto" not in delivery_note
+    assert "Gesamtbetrag" in delivery_note
+    assert "Leergut zurück" in delivery_note
+    assert "Datum, Unterschrift" in delivery_note
+
+    invoice = text_of("Rechnung")
+    assert "MwSt. 19%" in invoice
+    assert "Unterschrift" not in invoice

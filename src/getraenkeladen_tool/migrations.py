@@ -223,6 +223,28 @@ def migration_5_kundenplanung(connection) -> None:
     )
 
 
+def migration_6_steuersatz_je_artikel(connection) -> None:
+    """Steuersatz am Artikel. Ausdruecklich als 7 % gekennzeichnete Artikel bekommen 7 %;
+    den Rest leitet der naechste Import aus der Artikelliste ab (1,07 / 1,19)."""
+    _add_columns(connection, "products", {"vat_rate_percent": "FLOAT DEFAULT 19.0 NOT NULL"})
+    if "products" in set(inspect(connection).get_table_names()):
+        connection.execute(
+            text(
+                "UPDATE products SET vat_rate_percent = 7.0 "
+                "WHERE replace(lower(name), ' ', '') LIKE '%7\\%mwst%' ESCAPE '\\'"
+            )
+        )
+
+
+def migration_7_rechnungsdatum(connection) -> None:
+    """Eigenes Beleg-/Rechnungsdatum; Altbelege behalten ihr bisheriges Datum (= Lieferdatum)."""
+    _add_columns(connection, "documents", {"document_date": "VARCHAR(20)"})
+    if "documents" in set(inspect(connection).get_table_names()):
+        columns = {column["name"] for column in inspect(connection).get_columns("documents")}
+        if "delivery_date" in columns:
+            connection.execute(text("UPDATE documents SET document_date = delivery_date WHERE document_date IS NULL"))
+
+
 def _add_columns(connection, table: str, columns: dict[str, str]) -> None:
     if table not in set(inspect(connection).get_table_names()):
         return
@@ -238,6 +260,8 @@ MIGRATIONS = (
     migration_3_zahlungen,
     migration_4_gutschrift_bezug,
     migration_5_kundenplanung,
+    migration_6_steuersatz_je_artikel,
+    migration_7_rechnungsdatum,
 )
 
 

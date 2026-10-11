@@ -175,7 +175,10 @@ def test_invoice_copies_to_configured_datev_folder_not_working_directory(session
 
     assert request.datev_upload_dir == datev_dir
     assert document.datev_export_path is not None
-    assert str(datev_dir / "2026-07") in document.datev_export_path
+    # DATEV-Monat = Monat des Rechnungsdatums (heute), nicht des Lieferdatums.
+    from datetime import date
+
+    assert str(datev_dir / date.today().isoformat()[:7]) in document.datev_export_path
 
 
 def test_main_window_derives_datev_folder_from_config(tmp_path):

@@ -47,7 +47,8 @@ def create_document(
     if document is not None and (document.customer_id != customer.id or document.order_id != payload.order_id):
         raise ValueError(_duplicate_number_message(document_type))
 
-    document_date = payload.delivery_date or "ohne-datum"
+    # Rechnungsdatum (Ausstellung) getrennt vom Lieferdatum; ohne Angabe wie bisher.
+    document_date = payload.document_date or payload.delivery_date or "ohne-datum"
     payment_term_days = get_payment_term_days(session)
     footer_text = _document_footer_text(document_type, customer, payload, payment_term_days)
     due_date = _invoice_due_date(document_type, customer, document_date, payment_term_days)
@@ -117,6 +118,7 @@ def create_document(
                 faelligkeitsdatum=due_date,
                 bezug=bezug,
                 zahlart=customer.payment_method,
+                lieferdatum=payload.delivery_date,
             )
 
         document = _store_document(
@@ -183,6 +185,7 @@ def _store_document(
             excel_path=str(paths.excel_path),
             pdf_path=str(paths.pdf_path),
             datev_export_path=None,
+            document_date=payload.document_date or payload.delivery_date,
             delivery_date=payload.delivery_date,
             delivery_slot=payload.delivery_slot,
             delivery_fee_enabled=payload.delivery_fee_enabled,
@@ -198,6 +201,7 @@ def _store_document(
         log_document_event(session, document.id, "neu_erzeugt", "Excel/PDF vervollständigt")
         document.excel_path = str(paths.excel_path)
         document.pdf_path = str(paths.pdf_path)
+        document.document_date = payload.document_date or payload.delivery_date
         document.delivery_date = payload.delivery_date
         document.delivery_slot = payload.delivery_slot
         document.delivery_fee_enabled = payload.delivery_fee_enabled
@@ -219,7 +223,7 @@ def _store_document(
                     document_id=document.id,
                     customer_name=customer.name,
                     document_number=document_number,
-                    document_date=payload.delivery_date,
+                    document_date=document.document_date,
                     due_date=due_date,
                     amount_cents=amount_cents,
                     payment_method=customer.payment_method or "unbekannt",
@@ -229,7 +233,7 @@ def _store_document(
         else:
             open_item.customer_name = customer.name
             open_item.document_number = document_number
-            open_item.document_date = payload.delivery_date
+            open_item.document_date = document.document_date
             open_item.due_date = due_date
             open_item.amount_cents = amount_cents
             open_item.payment_method = customer.payment_method or "unbekannt"
@@ -243,7 +247,7 @@ def _credit_note_reference(session: Session, payload: DocumentCreate) -> tuple[s
     invoice = session.get(Document, payload.reference_document_id)
     if invoice is None or invoice.document_type != "Rechnung":
         raise ValueError("Die zu stornierende Rechnung wurde nicht gefunden.")
-    return invoice.document_number, invoice.delivery_date
+    return invoice.document_number, invoice.document_date or invoice.delivery_date
 
 
 def is_invoice_cancelled(session: Session, invoice_id: int) -> bool:
@@ -294,7 +298,9 @@ def cancel_invoice(
         order_id=invoice.order_id,
         document_type="Gutschrift",
         document_number=credit_note_number,
-        delivery_date=date.today().isoformat(),
+        # Gutschrift ist heute ausgestellt; das Lieferdatum bleibt das der Rechnung.
+        document_date=date.today().isoformat(),
+        delivery_date=invoice.delivery_date,
         delivery_slot=invoice.delivery_slot,
         line_items=[
             DocumentLineItem(
@@ -316,7 +322,7 @@ def cancel_invoice(
         delivery_fee_cents=fee_line.unit_price_cents if fee_line is not None else 390,
         footer_text=(
             f"Gutschrift zur Rechnung {invoice.document_number} vom "
-            f"{_german_date(invoice.delivery_date)}. Der Betrag wird erstattet bzw. verrechnet."
+            f"{_german_date(invoice.document_date or invoice.delivery_date)}. Der Betrag wird erstattet bzw. verrechnet."
         ),
         reference_document_id=invoice.id,
     )
@@ -487,7 +493,7 @@ def _document_footer_text(
     return fusstext(
         belegart=document_type,
         zahlart=customer.payment_method,
-        belegdatum=payload.delivery_date or "ohne-datum",
+        belegdatum=payload.document_date or payload.delivery_date or "ohne-datum",
         vorgabe=payload.footer_text,
         zahlungsziel_tage=payment_term_days,
     )

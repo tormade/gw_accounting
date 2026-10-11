@@ -57,5 +57,7 @@ class BelegAusgabe(Protocol):
         bezug: tuple[str, str | None] | None = None,
         # Zahlart des Kunden (Lastschrift/Ueberweisung/bar) fuer die E-Rechnung.
         zahlart: str | None = None,
+        # Lieferdatum, wenn es vom Belegdatum (Rechnungsdatum) abweicht.
+        lieferdatum: str | None = None,
     ) -> None:
         ...

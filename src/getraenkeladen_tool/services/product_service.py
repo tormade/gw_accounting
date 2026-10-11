@@ -30,7 +30,9 @@ def list_products(session: Session) -> list[Product]:
 
 # Felder, die das Artikelformular pflegt. Einheit und Importquelle stehen nicht
 # im Formular und duerfen beim Speichern dort nicht ueberschrieben werden.
-PRODUCT_FORM_FIELDS = frozenset({"name", "standard_price_cents", "default_deposit_cents", "article_number", "is_active"})
+PRODUCT_FORM_FIELDS = frozenset(
+    {"name", "standard_price_cents", "default_deposit_cents", "article_number", "is_active", "vat_rate_percent"}
+)
 
 
 def update_product(

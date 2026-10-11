@@ -236,6 +236,13 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
   - Ein Rechenweg: `berechne_beleg` liefert Netto/MwSt. je Zeile und je Steuersatz, Rundungsrest auf die groesste Zeile; PDF, Excel, Rechnungskarte und E-Rechnung lesen nur noch dieses Ergebnis (Golden-Werte unveraendert, 0 Abweichungen in der Simulation).
   - E-Rechnung: Rechnungsdatum = Belegdatum, Zahlungsart nach Zahlart (Lastschrift 59, Ueberweisung 58, bar 10), Kaeuferanschrift mit PLZ und Ort.
   - Nachweis: 617 Tests gruen.
+- Punkt 2 "Rechnung rechtssicher" erledigt (2026-10-11):
+  - Steuersatz je Artikel (19 / 7 %). Der Import leitet ihn aus der Artikelliste ab (die Liste rechnet H-Milch selbst mit 1,07); Migration setzt die ausdruecklich mit "7%Mwst" benannten Artikel. Artikelformular und -karte zeigen den Satz; Belege nehmen ihn wie den Preis aus dem Artikelstamm.
+  - Eigenes Rechnungsdatum (vorbelegt heute, im Rechnungsdialog aenderbar) getrennt vom Lieferdatum; Faelligkeit, DATEV-Monat und E-Rechnung zaehlen ab Rechnungsdatum; PDF zeigt Rechnungs- und Lieferdatum. Gutschrift: heute ausgestellt, Lieferdatum der Rechnung.
+  - Lieferschein-PDF ohne MwSt.-Ausweis, mit Feld "Leergut zurueck / Bemerkungen" und "Ware erhalten – Datum, Unterschrift".
+  - Vorabpruefung der E-Rechnung (Odoo-Muster): Testdaten, Pflichtangaben, Pruefziffern von USt-IdNr. und IBAN, Kundenanschrift; Hinweise in der Rechnungs-Zusammenfassung und in den Firmendaten (blockiert nichts).
+  - PDF und E-Rechnung mit echten Umlauten.
+  - Nachweis: 633 Tests gruen.
 - Odoo-Abgleich 2026-10-11 (`docs/odoo-abgleich-2026-10-11.md`): bestaetigt die Gesamtpruefung, neue Ideen O1–O15 (u. a. Anruf erledigt + naechsten planen, Zahlungsdialog mit Differenz, Sperrdatum, Nummernvorschlag mit Datum, Hinweis beim Bestellen, Liste als Excel).
 - Vorschlag Belegausgabe (`docs/vorschlag-belegausgabe-2026-10-11.md`): Belege ohne Dateien speichern, PDF per Knopf bzw. Automatik je Belegart, Rechnungs-PDF festschreiben, Excel nur noch auf Wunsch. Wartet auf Thomas' Freigabe.
 - Echten Windows-Kundenordner fuer den naechsten Anwender-Smoke vorbereiten.

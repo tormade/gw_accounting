@@ -1,4 +1,5 @@
 from PySide6.QtWidgets import (
+    QComboBox,
     QCheckBox,
     QDialog,
     QTabBar,
@@ -109,6 +110,10 @@ class ProductPanel(QWidget):
         self.price_eur = QLineEdit()
         self.price_eur.setPlaceholderText("z. B. 12,99")
         self.deposit_eur = QLineEdit()
+        # Steuersatz: H-Milch 7 %, alles andere 19 % (Import leitet ihn aus der Liste ab).
+        self.vat_rate = QComboBox()
+        self.vat_rate.addItem("19 %", 19.0)
+        self.vat_rate.addItem("7 %", 7.0)
         self.deposit_eur.setPlaceholderText("z. B. 3,30")
         self.is_active = QCheckBox("Aktiv")
         self.is_active.setChecked(True)
@@ -211,6 +216,7 @@ class ProductPanel(QWidget):
         form.addRow("Artikelnummer", self.article_number)
         form.addRow("Preis €", self.price_eur)
         form.addRow("Pfand €", self.deposit_eur)
+        form.addRow("MwSt.", self.vat_rate)
         # Aktiv/archiviert wird nur ueber "Deaktivieren"/"Wiederherstellen" geaendert.
         self.is_active.setVisible(False)
         edit_box.layout.addLayout(form)
@@ -306,6 +312,7 @@ class ProductPanel(QWidget):
             unit="Menge",
             article_number=self.article_number.text().strip() or None,
             is_active=self.is_active.isChecked(),
+            vat_rate_percent=self.vat_rate.currentData(),
             **amounts,
         )
         session = self.session_factory()
@@ -405,6 +412,7 @@ class ProductPanel(QWidget):
             self.article_number.setText(product.article_number or "")
             self.price_eur.setText(f"{product.standard_price_cents / 100:.2f}".replace(".", ","))
             self.deposit_eur.setText(f"{product.default_deposit_cents / 100:.2f}".replace(".", ","))
+            self._set_vat_rate(product.vat_rate_percent)
             self.is_active.setChecked(product.is_active)
             self.loaded_form_snapshot = self._snapshot_from_product(product)
             self.status_label.setText(f"Artikel geladen: {product.name}")
@@ -712,6 +720,7 @@ class ProductPanel(QWidget):
         self.article_number.clear()
         self.price_eur.clear()
         self.deposit_eur.clear()
+        self._set_vat_rate(19.0)
         self.is_active.setChecked(True)
         self.loaded_form_snapshot = self._form_snapshot()
         self.status_label.setText("Neuer Artikel. Erst Speichern übernimmt die Angaben.")
@@ -775,6 +784,7 @@ class ProductPanel(QWidget):
             "article_number": self.article_number.text(),
             "price_eur": self.price_eur.text(),
             "deposit_eur": self.deposit_eur.text(),
+            "vat_rate": self.vat_rate.currentData(),
             "is_active": self.is_active.isChecked(),
         }
 
@@ -785,6 +795,7 @@ class ProductPanel(QWidget):
             "article_number": product.article_number or "",
             "price_eur": f"{product.standard_price_cents / 100:.2f}".replace(".", ","),
             "deposit_eur": f"{product.default_deposit_cents / 100:.2f}".replace(".", ","),
+            "vat_rate": product.vat_rate_percent or 19.0,
             "is_active": product.is_active,
         }
 
@@ -795,7 +806,12 @@ class ProductPanel(QWidget):
         self.article_number.setText(snapshot["article_number"])
         self.price_eur.setText(snapshot["price_eur"])
         self.deposit_eur.setText(snapshot["deposit_eur"])
+        self._set_vat_rate(snapshot["vat_rate"])
         self.is_active.setChecked(snapshot["is_active"])
+
+    def _set_vat_rate(self, rate: float | None) -> None:
+        index = self.vat_rate.findData(float(rate or 19.0))
+        self.vat_rate.setCurrentIndex(index if index >= 0 else 0)
 
     def _parse_euro_cents(self, value: str) -> int:
         return parse_euro_cents(value)
@@ -868,6 +884,7 @@ class ProductCard(ObjectCard):
                 ("Preis", euro(product.standard_price_cents)),
                 ("Pfand", euro(product.default_deposit_cents)),
                 ("Einheit", product.unit),
+                ("MwSt.", f"{product.vat_rate_percent or 19:g} %"),
                 ("Artikelnummer", product.article_number or ""),
             ]
         )

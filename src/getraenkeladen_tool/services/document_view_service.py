@@ -66,6 +66,8 @@ class DocumentCardData:
     status_key: str  # offen, ueberfaellig, teilbezahlt, bezahlt, storniert, lieferschein_offen, abgerechnet, ...
     # (Steuersatz in Prozent, MwSt. in Cent) je Satz - wie auf PDF und E-Rechnung.
     vat_groups: list[tuple[float, int]] = field(default_factory=list)
+    # Rechnungs-/Belegdatum (Ausstellung), getrennt vom Lieferdatum.
+    document_date: str | None = None
     open_item_id: int | None = None
     due_date: str | None = None
     paid_cents: int = 0
@@ -131,6 +133,7 @@ def document_card_data(session: Session, document_id: int, today: str | None = N
         customer_address=customer.address,
         payment_method=customer.payment_method,
         delivery_date=document.delivery_date,
+        document_date=document.document_date or document.delivery_date,
         delivery_slot=document.delivery_slot,
         order_id=document.order_id,
         order_number=order.order_number if order is not None else None,

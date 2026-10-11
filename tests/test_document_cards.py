@@ -41,7 +41,10 @@ def test_invoice_card_shows_amounts_payments_and_actions(session, tmp_path, monk
     assert card.banner.title_label.text() == "Rechnung RE-K1"
     assert card.banner.status_pill.text() == "Offen"
     assert card.left_fields.value("Lieferdatum") == "02.07.2030"
-    assert card.left_fields.value("Zahlbar bis") == "09.07.2030"
+    # Faelligkeit zaehlt ab dem Rechnungsdatum (heute), nicht ab dem Lieferdatum.
+    from datetime import date, timedelta
+
+    assert card.left_fields.value("Zahlbar bis") == (date.today() + timedelta(days=7)).strftime("%d.%m.%Y")
     assert card.right_fields.value("Gesamt") == "29,90 €"  # 2 x (10,00 + 3,00) + 3,90
     assert card.right_fields.value("Restbetrag") == "29,90 €"
     assert card.lines_table.rowCount() == 2  # Position + Lieferpauschale

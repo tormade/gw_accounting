@@ -1,10 +1,11 @@
+from datetime import date
 from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from ..models import Customer, Document, DocumentLine, Order, OrderDepositReturn, OrderLine, Product
+from ..models import DEFAULT_VAT_RATE_PERCENT, Customer, Document, DocumentLine, Order, OrderDepositReturn, OrderLine, Product
 from ..schemas import DepositReturnCreate, DocumentCreate, DocumentLineItem, OrderCreate
 from ..kern.regeln.beleg import BelegParameter, PfandRueckgabe, Position, berechne_beleg
 from ..kern.regeln.status import BEARBEITEN, LIEFERSCHEIN_ERSTELLEN, RECHNUNG_ERSTELLEN, ist_erlaubt, sperrgrund
@@ -44,6 +45,7 @@ def create_order(session: Session, payload: OrderCreate) -> Order:
                 ),
                 deposit_cents=line.deposit_cents,
                 price_is_override=line.price_is_override,
+                vat_rate_percent=product.vat_rate_percent,
             )
         )
     _append_deposit_returns(order, payload.deposit_returns)
@@ -315,7 +317,9 @@ def create_order_invoice(
     footer_text: str | None = None,
     datev_upload_dir: Path | None = None,
     assets: set[str] | None = None,
+    document_date: str | None = None,
 ) -> Document:
+    """Rechnung zur Bestellung. Rechnungsdatum = heute, wenn nichts anderes angegeben."""
     order = get_order(session, order_id)
     _ensure_document_allowed(session, order, RECHNUNG_ERSTELLEN, "Rechnung", invoice_number)
     invoice = beleg_erzeugen(
@@ -325,6 +329,7 @@ def create_order_invoice(
             order_id=order.id,
             document_type="Rechnung",
             document_number=invoice_number,
+            document_date=document_date or date.today().isoformat(),
             delivery_date=order.delivery_date,
             delivery_slot=order.delivery_slot,
             line_items=line_items if line_items is not None else _document_line_items(order),
@@ -498,9 +503,18 @@ def _document_line_items(order: Order) -> list[DocumentLineItem]:
             quantity=line.quantity,
             unit_price_cents=resolve_line_unit_price(line),
             deposit_cents=line.deposit_cents,
+            vat_rate_percent=line_vat_rate(line),
         )
         for line in order.lines
     ]
+
+
+def line_vat_rate(line: OrderLine) -> float:
+    """Steuersatz wie der Preis aus dem Artikelstamm zum Zeitpunkt des Belegs."""
+    product = getattr(line, "product", None)
+    if product is not None and getattr(product, "vat_rate_percent", None):
+        return product.vat_rate_percent
+    return getattr(line, "vat_rate_percent", None) or DEFAULT_VAT_RATE_PERCENT
 
 
 def _document_deposit_returns(order: Order) -> list[DepositReturnCreate]:
