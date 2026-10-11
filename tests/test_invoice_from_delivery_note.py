@@ -171,7 +171,12 @@ def test_invoice_copies_to_configured_datev_folder_not_working_directory(session
     panel.document_number.setText("RE-DATEV-1")
 
     request = panel._document_creation_request({"pdf", "excel"})
-    document = InvoicePanel._create_document_for_order(session, request)
+    from getraenkeladen_tool.models import Document
+    from getraenkeladen_tool.ui.document_workflow_panel import _create_document_in_background
+
+    # Belegausgabe: erst speichern, dann die Dateien (die erste Rechnungs-PDF geht an DATEV).
+    result = _create_document_in_background(lambda: session, InvoicePanel._create_document_for_order, request)
+    document = session.get(Document, result.document_id)
 
     assert request.datev_upload_dir == datev_dir
     assert document.datev_export_path is not None

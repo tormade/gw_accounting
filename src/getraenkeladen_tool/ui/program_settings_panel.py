@@ -9,6 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QFormLayout,
@@ -22,10 +23,12 @@ from PySide6.QtWidgets import (
 
 from ..services.settings_service import (
     WINDOW_SIZE_OPTIONS,
+    get_auto_outputs,
     get_default_rhythm_weeks,
     get_payment_term_days,
     get_storage_root,
     get_window_size_option,
+    set_auto_outputs,
     set_default_rhythm_weeks,
     set_payment_term_days,
     set_storage_root,
@@ -33,6 +36,9 @@ from ..services.settings_service import (
 )
 from .components.message_bar import report
 from .layouts import ContentSurface, PageHeader, configure_form_layout, set_button_role
+
+
+AUTO_OUTPUT_TYPES = ("Lieferschein", "Rechnung", "Gutschrift")
 
 
 class ProgramSettingsPanel(QWidget):
@@ -80,6 +86,17 @@ class ProgramSettingsPanel(QWidget):
         form.addRow("Rhythmus, wenn beim Kunden keiner steht", self.default_rhythm)
         form.addRow("Zahlungsziel bei Überweisung", self.payment_term)
         form.addRow("Ablageordner (enthält „Kunden“)", root_row)
+        # Belegausgabe: was beim Erstellen automatisch entsteht; alles andere per Knopf
+        # "PDF" / "Als Excel" auf der Belegkarte.
+        self.auto_output_boxes: dict[tuple[str, str], QCheckBox] = {}
+        for document_type in AUTO_OUTPUT_TYPES:
+            row = QHBoxLayout()
+            for asset, label in (("pdf", "PDF"), ("excel", "Excel")):
+                box = QCheckBox(label)
+                self.auto_output_boxes[(document_type, asset)] = box
+                row.addWidget(box)
+            row.addStretch()
+            form.addRow(f"{document_type}: automatisch erzeugen", row)
         layout.addLayout(form)
 
         hint = QLabel(
@@ -111,6 +128,10 @@ class ProgramSettingsPanel(QWidget):
             self.default_rhythm.setValue(get_default_rhythm_weeks(session))
             self.payment_term.setValue(get_payment_term_days(session))
             self._storage_root = get_storage_root(session)
+            for document_type in AUTO_OUTPUT_TYPES:
+                assets = get_auto_outputs(session, document_type)
+                for asset in ("pdf", "excel"):
+                    self.auto_output_boxes[(document_type, asset)].setChecked(asset in assets)
         finally:
             session.close()
         self.storage_root_label.setText(str(self._storage_root) if self._storage_root else "–")
@@ -132,6 +153,12 @@ class ProgramSettingsPanel(QWidget):
             set_payment_term_days(session, self.payment_term.value())
             if self._storage_root is not None:
                 set_storage_root(session, self._storage_root)
+            for document_type in AUTO_OUTPUT_TYPES:
+                set_auto_outputs(
+                    session,
+                    document_type,
+                    {asset for asset in ("pdf", "excel") if self.auto_output_boxes[(document_type, asset)].isChecked()},
+                )
         finally:
             session.close()
         self.window_size_changed.emit(self.window_size.currentData())

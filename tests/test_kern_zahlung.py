@@ -62,4 +62,7 @@ def test_invoice_panel_suggests_exactly_the_core_footer_text():
     panel = InvoicePanel(session_factory=None)
     for zahlart in ("Überweisung", "SEPA", None):
         order = SimpleNamespace(customer=SimpleNamespace(payment_method=zahlart), delivery_date="2026-07-01")
-        assert panel._default_note_for_order(order) == (fusstext("Rechnung", zahlart, "2026-07-01") or "")
+        # Das Feld bleibt leer (= automatisch); der Text ist eine Vorschau aus der Kernregel,
+        # berechnet ab dem Rechnungsdatum.
+        assert panel._default_note_for_order(order) == ""
+        assert panel._automatic_payment_hint(zahlart, "2026-07-01", 7) == (fusstext("Rechnung", zahlart, "2026-07-01") or "")

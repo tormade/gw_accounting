@@ -161,6 +161,16 @@ class Document(Base):
     number_released: Mapped[bool] = mapped_column(Boolean(), default=False)
     # Gutschrift -> die stornierte Rechnung (Verknuepfung wie in Dolibarr).
     reference_document_id: Mapped[int | None] = mapped_column(ForeignKey("documents.id"), nullable=True)
+    # Belegausgabe: Der Beleg ist der Datensatz, PDF/Excel sind Ausgaben davon.
+    # Leer = (noch) nicht erzeugt. Eine einmal erzeugte Datei wird nicht ueberschrieben.
+    pdf_created_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    excel_created_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    # Kopfdaten vom Tag der Erstellung: Jede spaetere Ausgabe zeigt dieselbe Anschrift,
+    # auch wenn sich die Kundendaten inzwischen geaendert haben.
+    customer_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    customer_address: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    payment_method: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    due_date: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
     customer: Mapped[Customer] = relationship()
     order: Mapped["Order | None"] = relationship()

@@ -68,6 +68,9 @@ class DocumentCardData:
     vat_groups: list[tuple[float, int]] = field(default_factory=list)
     # Rechnungs-/Belegdatum (Ausstellung), getrennt vom Lieferdatum.
     document_date: str | None = None
+    # Belegausgabe: schon erzeugt, aber verschwunden (nicht: nie erzeugt).
+    pdf_missing: bool = False
+    excel_missing: bool = False
     open_item_id: int | None = None
     due_date: str | None = None
     paid_cents: int = 0
@@ -146,6 +149,8 @@ def document_card_data(session: Session, document_id: int, today: str | None = N
         pdf_path=document.pdf_path,
         excel_exists=Path(document.excel_path).is_file(),
         pdf_exists=Path(document.pdf_path).is_file(),
+        pdf_missing=document.pdf_created_at is not None and not Path(document.pdf_path).is_file(),
+        excel_missing=document.excel_created_at is not None and not Path(document.excel_path).is_file(),
         status_key="lieferschein",
         reference_document_id=document.reference_document_id,
     )

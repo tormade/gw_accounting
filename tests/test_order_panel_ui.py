@@ -476,10 +476,10 @@ def test_document_workflow_panels_make_excel_pdf_generation_flow_visible():
     assert "class InvoicePanel" in source
     assert "Nur Excel-Lieferschein" in source
     assert "Nur PDF-Lieferschein" in source
-    assert "Lieferschein als Excel + PDF erstellen" in source
+    assert 'create_both_button_text = "Lieferschein erstellen"' in source
     assert "Nur Excel-Rechnung" in source
     assert "Nur PDF-Rechnung" in source
-    assert "Rechnung als Excel + PDF erstellen" in source
+    assert 'create_both_button_text = "Rechnung erstellen"' in source
     assert "self.create_both_button.clicked.connect(self.create_complete_document)" in source
     assert "self.create_excel_button.clicked.connect(self.create_excel_document)" in source
     assert "self.create_pdf_button.clicked.connect(self.create_pdf_document)" in source
@@ -677,13 +677,14 @@ def test_document_workflow_prioritizes_complete_excel_pdf_generation():
     source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
 
     assert "def create_complete_document" in source
-    assert 'self.create_document({"excel", "pdf"})' in source
+    # Belegausgabe: Der Hauptknopf erzeugt, was in den Einstellungen steht.
+    assert "self.create_document(self.auto_assets())" in source
     assert "self.create_both_button" in source
     assert "finish_layout.addWidget(self.create_both_button)" in source
     assert "secondary_action_row.addWidget(self.create_excel_button)" in source
     assert "secondary_action_row.addWidget(self.create_pdf_button)" in source
     assert "Excel + PDF erstellt" in source
-    assert "Normalerweise reicht der Hauptbutton: Excel und PDF zusammen erstellen." in source
+    assert "Normalerweise reicht der Hauptknopf." in source
 
 
 def test_order_panel_supports_editing_existing_orders():
@@ -968,9 +969,10 @@ def test_document_workflow_runs_asset_verification_after_export():
     source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
 
     assert "from ..services.automation_service import verify_document_assets" in source
-    assert "verification = verify_document_assets(session, document.id, expected_assets=set(request.assets))" in source
+    assert "verification = verify_document_assets(session, document.id, expected_assets=produced)" in source
     assert "DocumentCreationResult" in source
-    assert "Belegprüfung: OK." in source
+    # Belegausgabe: Erfolg meldet "gespeichert", eine nicht erzeugbare Datei eine Warnung.
+    assert "if result.output_warnings:" in source
 
 
 def test_order_context_archive_does_not_open_edit_dialog():

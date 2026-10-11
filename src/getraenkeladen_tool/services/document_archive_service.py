@@ -45,16 +45,24 @@ def document_totals(session: Session, document_ids: list[int]) -> dict[int, int]
     return {document_id: total for document_id, total in rows}
 
 
-def regenerate_document_asset(session: Session, document_id: int, asset: str) -> Document:
+def regenerate_document_asset(session: Session, document_id: int, asset: str, event: str = "neu_erzeugt") -> Document:
     """Erzeugt Excel oder PDF eines Belegs neu; eine gesperrte Datei ergibt eine klare Meldung."""
     try:
-        return _regenerate_document_asset(session, document_id, asset)
+        return _regenerate_document_asset(session, document_id, asset, event=event)
     except PermissionError as error:
         session.rollback()
         raise ValueError(locked_file_message(error.filename)) from error
 
 
-def _regenerate_document_asset(session: Session, document_id: int, asset: str) -> Document:
+def _snapshot_customer(document: Document) -> tuple[str, str | None, str | None]:
+    """Kundenname, Anschrift und Zahlart vom Tag der Erstellung (Altbelege: Kundenstamm)."""
+    if document.customer_name:
+        return document.customer_name, document.customer_address, document.payment_method
+    customer = document.customer
+    return customer.name, customer.address, customer.payment_method
+
+
+def _regenerate_document_asset(session: Session, document_id: int, asset: str, event: str = "neu_erzeugt") -> Document:
     """Erzeugt Excel oder PDF eines Belegs neu.
 
     Quelle sind die beim Erzeugen gespeicherten Beleg-Snapshotzeilen. Damit ist ein
@@ -74,6 +82,11 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str) -
     if content is None:
         content = _content_from_workbook(document)
     line_items, deposit_returns = content
+    customer_name, customer_address, payment_method = _snapshot_customer(document)
+    document_date = document.document_date or document.delivery_date
+    due_date = document.due_date or faelligkeitsdatum(
+        belegart=document.document_type, zahlart=payment_method, belegdatum=document_date or "ohne-datum"
+    )
 
     bezug = None
     if document.document_type == "Gutschrift" and document.reference_document_id is not None:
@@ -86,13 +99,13 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str) -
         build_document_pdf(
             Path(document.pdf_path),
             document.document_type,
-            document.customer.name,
+            customer_name,
             document.document_number,
             line_items,
             deposit_returns=deposit_returns,
-            document_date=document.document_date or document.delivery_date,
+            document_date=document_date,
             delivery_date=document.delivery_date,
-            customer_address=document.customer.address,
+            customer_address=customer_address,
             delivery_fee_enabled=bool(document.delivery_fee_enabled),
             delivery_fee_cents=document.delivery_fee_cents,
             note_text=document.delivery_comment,
@@ -103,15 +116,10 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str) -
             e_invoice_service.build_and_embed_invoice(
                 Path(document.pdf_path),
                 belegnummer=document.document_number,
-                belegdatum=document.document_date or document.delivery_date or "ohne-datum",
-                faelligkeitsdatum=faelligkeitsdatum(
-                    belegart=document.document_type,
-                    zahlart=document.customer.payment_method,
-                lieferdatum=document.delivery_date,
-                    belegdatum=document.document_date or document.delivery_date or "ohne-datum",
-                ),
-                kundenname=document.customer.name,
-                kundenadresse=document.customer.address,
+                belegdatum=document_date or "ohne-datum",
+                faelligkeitsdatum=due_date,
+                kundenname=customer_name,
+                kundenadresse=customer_address,
                 positionen=line_items,
                 pfand_rueckgaben=deposit_returns,
                 lieferpauschale_aktiv=bool(document.delivery_fee_enabled),
@@ -123,9 +131,10 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str) -
                     else e_invoice_service.INVOICE_TYPE_CODE
                 ),
                 bezug=bezug,
-                zahlart=document.customer.payment_method,
+                zahlart=payment_method,
+                lieferdatum=document.delivery_date,
             )
-        log_document_event(session, document.id, "neu_erzeugt", "PDF")
+        log_document_event(session, document.id, event, "PDF")
         session.commit()
         return document
 
@@ -137,10 +146,10 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str) -
     if document.document_type in {"Rechnung", "Gutschrift"}:
         build_invoice_workbook(
             excel_path,
-            document.customer.name,
+            customer_name,
             document.document_number,
             line_items,
-            document_date=document.delivery_date,
+            document_date=document_date,
             deposit_returns=deposit_returns,
             delivery_fee_enabled=bool(document.delivery_fee_enabled),
             delivery_fee_cents=document.delivery_fee_cents,
@@ -151,7 +160,7 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str) -
     else:
         build_delivery_note_workbook(
             excel_path,
-            document.customer.name,
+            customer_name,
             document.document_number,
             line_items,
             document_date=document.delivery_date,
@@ -162,7 +171,7 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str) -
             footer_text=document.footer_text,
             source_workbook_path=source_workbook_path,
         )
-    log_document_event(session, document.id, "neu_erzeugt", "Excel")
+    log_document_event(session, document.id, event, "Excel")
     session.commit()
     return document
 

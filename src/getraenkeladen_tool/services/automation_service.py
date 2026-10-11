@@ -227,7 +227,8 @@ def verify_document_assets(
     document = session.get(Document, document_id)
     if document is None:
         raise ValueError("Beleg wurde nicht gefunden.")
-    assets = expected_assets or {"excel", "pdf"}
+    # None = beide Dateien; eine leere Menge = Beleg ohne Dateien gespeichert (Belegausgabe).
+    assets = {"excel", "pdf"} if expected_assets is None else expected_assets
     checks = []
     if "excel" in assets:
         checks.append(_path_check("missing_excel", "Excel-Datei vorhanden.", document.excel_path))

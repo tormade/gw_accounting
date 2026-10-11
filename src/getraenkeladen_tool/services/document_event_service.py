@@ -14,6 +14,7 @@ from ..models import DocumentEvent
 EVENT_LABELS = {
     "erstellt": "Erstellt",
     "neu_erzeugt": "Datei neu erzeugt",
+    "datei_erzeugt": "Datei erzeugt",
     "zahlung_erfasst": "Zahlung erfasst",
     "zahlung_geloescht": "Zahlung gelöscht",
     "storniert": "Storniert",

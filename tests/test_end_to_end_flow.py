@@ -70,8 +70,16 @@ def test_complete_main_path(session, tmp_path):
     assert panel._delivery_fee_enabled() is True
     panel.lines_table.item(0, 1).setText("4")
     panel.document_number.setText("RE-E2E-1")
-    request = panel._document_creation_request({"excel", "pdf"})
-    invoice = ReturnInvoicePanel._create_document_for_order(session, request)
+    # Belegausgabe: gespeichert wird der Beleg, die Dateien kommen laut Einstellung
+    # (Voreinstellung Rechnung: nur PDF).
+    from datetime import date, timedelta
+
+    from getraenkeladen_tool.models import Document
+    from getraenkeladen_tool.ui.document_workflow_panel import _create_document_in_background
+
+    request = panel._document_creation_request(panel.auto_assets())
+    result = _create_document_in_background(lambda: session, ReturnInvoicePanel._create_document_for_order, request)
+    invoice = session.get(Document, result.document_id)
     invoice_id = invoice.id
 
     expected = berechne_beleg(
@@ -80,8 +88,9 @@ def test_complete_main_path(session, tmp_path):
         BelegParameter(lieferpauschale_aktiv=True, lieferpauschale_cents=390),
     )
     assert _summary(session, invoice_id) == expected.brutto_cents == 4 * (1048 + 310) + 390
-    assert Path(invoice.excel_path).exists() and Path(invoice.pdf_path).exists()
-    assert "09.07.2026" in invoice.footer_text  # Lieferung 02.07. + 7 Tage Zahlungsziel, deutsches Datum
+    assert Path(invoice.pdf_path).exists() and not Path(invoice.excel_path).exists()
+    # Zahlungsziel 7 Tage ab Rechnungsdatum (heute), deutsches Datum.
+    assert (date.today() + timedelta(days=7)).strftime("%d.%m.%Y") in invoice.footer_text
     assert get_order(session, order_id).status == "fakturiert"
 
     # 3. Teilzahlung, dann Rest -> bezahlt

@@ -102,6 +102,23 @@ def ensure_storage_root(session: Session, current_dir: Path) -> Path:
     return root
 
 
+# Belegausgabe: was beim Erstellen automatisch entsteht (Vorschlag Belegausgabe).
+# Rechnung/Gutschrift bekommen ihre PDF sofort (geht an Kunde und DATEV, enthaelt die
+# E-Rechnung); Lieferschein und Excel nur per Knopf.
+AUTO_OUTPUT_DEFAULTS = {"Rechnung": {"pdf"}, "Gutschrift": {"pdf"}, "Lieferschein": set()}
+
+
+def get_auto_outputs(session: Session, document_type: str) -> set[str]:
+    value = get_setting(session, f"ausgabe.automatisch.{document_type}")
+    if value is None:
+        return set(AUTO_OUTPUT_DEFAULTS.get(document_type, set()))
+    return {part for part in value.split(",") if part in {"pdf", "excel"}}
+
+
+def set_auto_outputs(session: Session, document_type: str, assets: set[str]) -> None:
+    set_setting(session, f"ausgabe.automatisch.{document_type}", ",".join(sorted(assets & {"pdf", "excel"})))
+
+
 def _positive_int_setting(session: Session, key: str, default: int) -> int:
     value = get_setting(session, key)
     try:

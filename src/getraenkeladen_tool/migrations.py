@@ -245,6 +245,47 @@ def migration_7_rechnungsdatum(connection) -> None:
             connection.execute(text("UPDATE documents SET document_date = delivery_date WHERE document_date IS NULL"))
 
 
+def migration_8_belegausgabe(connection) -> None:
+    """Erzeugungszeitpunkte fuer PDF/Excel und Kopfdaten-Snapshot am Beleg.
+
+    Altbelege: Kopfdaten aus dem heutigen Kundenstamm bzw. offenen Posten. Ob ihre
+    Dateien existieren, wird beim Anzeigen geprueft (relative Pfade haengen vom
+    Ablageordner ab, der erst nach der Migration aktiv wird)."""
+    _add_columns(
+        connection,
+        "documents",
+        {
+            "pdf_created_at": "VARCHAR(30)",
+            "excel_created_at": "VARCHAR(30)",
+            "customer_name": "VARCHAR(200)",
+            "customer_address": "TEXT",
+            "payment_method": "VARCHAR(50)",
+            "due_date": "VARCHAR(20)",
+        },
+    )
+    tables = set(inspect(connection).get_table_names())
+    if {"documents", "customers"} <= tables:
+        customer_columns = {column["name"] for column in inspect(connection).get_columns("customers")}
+        assignments = [
+            f"{target} = (SELECT {source} FROM customers WHERE customers.id = documents.customer_id)"
+            for target, source in (("customer_name", "name"), ("customer_address", "address"), ("payment_method", "payment_method"))
+            if source in customer_columns
+        ]
+        if assignments:
+            connection.execute(text(f"UPDATE documents SET {', '.join(assignments)} WHERE customer_name IS NULL"))
+    open_item_columns = (
+        {column["name"] for column in inspect(connection).get_columns("open_items")} if "open_items" in tables else set()
+    )
+    if "documents" in tables and "due_date" in open_item_columns:
+        connection.execute(
+            text(
+                "UPDATE documents SET due_date = "
+                "(SELECT due_date FROM open_items WHERE open_items.document_id = documents.id) "
+                "WHERE due_date IS NULL"
+            )
+        )
+
+
 def _add_columns(connection, table: str, columns: dict[str, str]) -> None:
     if table not in set(inspect(connection).get_table_names()):
         return
@@ -262,6 +303,7 @@ MIGRATIONS = (
     migration_5_kundenplanung,
     migration_6_steuersatz_je_artikel,
     migration_7_rechnungsdatum,
+    migration_8_belegausgabe,
 )
 
 

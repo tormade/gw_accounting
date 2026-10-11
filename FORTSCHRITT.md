@@ -243,6 +243,16 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
   - Vorabpruefung der E-Rechnung (Odoo-Muster): Testdaten, Pflichtangaben, Pruefziffern von USt-IdNr. und IBAN, Kundenanschrift; Hinweise in der Rechnungs-Zusammenfassung und in den Firmendaten (blockiert nichts).
   - PDF und E-Rechnung mit echten Umlauten.
   - Nachweis: 633 Tests gruen.
+- Punkt 3 "Belegausgabe" erledigt (2026-10-11, Freigabe Thomas):
+  - Belege lassen sich ohne Dateien speichern; PDF/Excel sind Ausgaben des gespeicherten Belegs (`services/belegausgabe_service.py`, `beleg_ausgeben`): vorhandene Datei wird geoeffnet und nicht ueberschrieben, fehlende aus Snapshot und Kopfdaten erzeugt; erste Rechnungs-PDF geht an DATEV.
+  - Kopfdaten-Snapshot am Beleg (Kundenname, Anschrift, Zahlart, Faelligkeit) und Erzeugungszeitpunkte fuer PDF/Excel (Migration 8).
+  - Einstellungen "automatisch erzeugen" je Belegart; Voreinstellung: Rechnung und Gutschrift PDF, Lieferschein und Excel nur per Knopf.
+  - Erstellen speichert zuerst den Beleg, danach die Dateien; scheitert eine Datei, bleibt der Beleg gespeichert und es gibt einen Hinweis.
+  - Belegkarte: Knoepfe "PDF" und "Als Excel" (erzeugen bei Bedarf); "Datei neu erzeugen" entfaellt. Belegarchiv: Spalte "Dateien" zeigt, was es gibt, Filter "Ohne PDF", Knoepfe erzeugen fehlende Dateien.
+  - Zahlungshinweis im Rechnungsdialog nur noch als Vorschau (folgt Rechnungsdatum und Zahlungsziel); berechnet wird er im Dienst.
+  - Behoben: "PDF neu erzeugen" mit aktiver E-Rechnung (falsch platzierter Parameter), Pruefung "leere Dateiauswahl".
+  - Bedienhilfe: Abschnitt "Belege und Dateien", Rechnungsdatum, Steuersatz, Einstellungen.
+  - Nachweis: 648 Tests gruen.
 - Odoo-Abgleich 2026-10-11 (`docs/odoo-abgleich-2026-10-11.md`): bestaetigt die Gesamtpruefung, neue Ideen O1–O15 (u. a. Anruf erledigt + naechsten planen, Zahlungsdialog mit Differenz, Sperrdatum, Nummernvorschlag mit Datum, Hinweis beim Bestellen, Liste als Excel).
 - Vorschlag Belegausgabe (`docs/vorschlag-belegausgabe-2026-10-11.md`): Belege ohne Dateien speichern, PDF per Knopf bzw. Automatik je Belegart, Rechnungs-PDF festschreiben, Excel nur noch auf Wunsch. Wartet auf Thomas' Freigabe.
 - Echten Windows-Kundenordner fuer den naechsten Anwender-Smoke vorbereiten.

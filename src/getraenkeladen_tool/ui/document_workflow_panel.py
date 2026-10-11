@@ -42,9 +42,10 @@ from ..services.order_service import (
     line_vat_rate,
     resolve_line_unit_price,
 )
+from ..services.belegausgabe_service import beleg_ausgeben
 from ..services.company_profile_service import get_company_profile
 from ..services.e_invoice_service import e_invoice_hints
-from ..services.settings_service import is_e_invoice_enabled
+from ..services.settings_service import get_auto_outputs, get_payment_term_days, is_e_invoice_enabled
 from .background_task import BackgroundTask
 from .components.message_bar import report
 from .date_input import DateInput, to_display_date
@@ -99,14 +100,28 @@ class DocumentCreationResult:
     pdf_path: str
     excel_exists: bool
     pdf_exists: bool
+    output_warnings: tuple[str, ...] = ()
 
 
 def _create_document_in_background(session_factory, document_creator, request: DocumentCreationRequest) -> DocumentCreationResult:
-    """Create and verify a document without touching Qt widgets or returning ORM objects."""
+    """Beleg speichern, danach die gewuenschten Dateien erzeugen (Belegausgabe).
+
+    Der Beleg ist der Datensatz: Er bleibt gespeichert, auch wenn eine Datei nicht
+    erzeugt werden kann (z. B. in Excel geoeffnet) - dann gibt es einen Hinweis und
+    die Datei laesst sich spaeter auf der Karte erzeugen."""
     session = session_factory()
     try:
         document = document_creator(session, request)
-        verification = verify_document_assets(session, document.id, expected_assets=set(request.assets))
+        produced: set[str] = set()
+        warnings: list[str] = []
+        for asset in sorted(request.assets, key=lambda name: name != "pdf"):
+            try:
+                beleg_ausgeben(session, document.id, asset, datev_upload_dir=request.datev_upload_dir)
+                produced.add(asset)
+            except Exception as error:  # noqa: BLE001 - der Beleg selbst ist gespeichert
+                session.rollback()
+                warnings.append(f"{'PDF' if asset == 'pdf' else 'Excel'} konnte nicht erzeugt werden: {error}")
+        verification = verify_document_assets(session, document.id, expected_assets=produced)
         if not verification.ok:
             failed_checks = "; ".join(check.message for check in verification.checks if not check.ok)
             raise RuntimeError(f"Belegprüfung fehlgeschlagen: {failed_checks or 'Erwartete Datei fehlt.'}")
@@ -117,6 +132,7 @@ def _create_document_in_background(session_factory, document_creator, request: D
             pdf_path=document.pdf_path,
             excel_exists=Path(document.excel_path).is_file(),
             pdf_exists=Path(document.pdf_path).is_file(),
+            output_warnings=tuple(warnings),
         )
     finally:
         session.close()
@@ -136,7 +152,7 @@ class DocumentWorkflowPanel(QWidget):
     create_both_button_text = ""
     show_work_overview_button = False
     creation_action = status_regeln.LIEFERSCHEIN_ERSTELLEN
-    page_subtitle = "Mengen, Preise und Pfand aus der Bestellung prüfen, dann Excel und PDF erstellen."
+    page_subtitle = "Mengen, Preise und Pfand aus der Bestellung prüfen, dann den Beleg erstellen."
 
     def __init__(self, session_factory=None, datev_upload_dir: Path | None = None) -> None:
         super().__init__()
@@ -323,7 +339,7 @@ class DocumentWorkflowPanel(QWidget):
         set_button_role(self.open_pdf_button, "quiet")
         self.open_excel_button.setEnabled(False)
         self.open_pdf_button.setEnabled(False)
-        normal_hint = QLabel("Normalerweise reicht der Hauptbutton: Excel und PDF zusammen erstellen.")
+        normal_hint = QLabel("Normalerweise reicht der Hauptknopf. Welche Dateien entstehen, steht unter Verwaltung → Einstellungen.")
         normal_hint.setObjectName("sectionSubtitle")
         normal_hint.setWordWrap(True)
         output_layout.addWidget(normal_hint)
@@ -363,6 +379,8 @@ class DocumentWorkflowPanel(QWidget):
         finish_form.addRow("Rechnungsdatum", self.document_date)
         is_invoice = self.document_singular == "Rechnung"
         self.document_date.setVisible(is_invoice)
+        if is_invoice:
+            self.document_date.dateChanged.connect(self._refresh_payment_hint_preview)
         label = finish_form.labelForField(self.document_date)
         if label is not None:
             label.setVisible(is_invoice)
@@ -535,7 +553,18 @@ class DocumentWorkflowPanel(QWidget):
         self.create_document({"pdf"})
 
     def create_complete_document(self) -> None:
-        self.create_document({"excel", "pdf"})
+        # Hauptknopf: Beleg speichern und die Dateien laut Einstellungen erzeugen.
+        self.create_document(self.auto_assets())
+
+    def auto_assets(self) -> set[str]:
+        """Dateien, die beim Erstellen automatisch entstehen (Verwaltung -> Einstellungen)."""
+        if self.session_factory is None:
+            return set()
+        session = self.session_factory()
+        try:
+            return get_auto_outputs(session, self.document_singular or "Lieferschein")
+        finally:
+            session.close()
 
     def create_document(self, assets: set[str]) -> None:
         asset_label = self._created_asset_label(assets)
@@ -565,6 +594,13 @@ class DocumentWorkflowPanel(QWidget):
 
     def _confirm_before_creation(self, request: DocumentCreationRequest) -> bool:
         """Zusammenfassung wie in Dolibarr vor allem, was sich nicht zuruecknehmen laesst."""
+        labels = {"pdf": "PDF", "excel": "Excel"}
+        produced = " und ".join(labels[asset] for asset in sorted(request.assets, key=lambda name: name != "pdf"))
+        self._output_hint = (
+            f"Der Beleg wird gespeichert, {produced} wird im Kundenordner abgelegt."
+            if produced
+            else "Der Beleg wird gespeichert. PDF oder Excel jederzeit über die Belegkarte."
+        )
         session = self.session_factory()
         try:
             customer = get_order(session, request.order_id).customer
@@ -615,7 +651,7 @@ class DocumentWorkflowPanel(QWidget):
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle(f"{self.document_singular} erstellen?")
         box.setText(summary)
-        box.setInformativeText("Excel und PDF werden im Kundenordner abgelegt.")
+        box.setInformativeText(getattr(self, "_output_hint", "Der Beleg wird gespeichert."))
         create_button = box.addButton("Erstellen", QMessageBox.ButtonRole.AcceptRole)
         box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(create_button)
@@ -695,8 +731,17 @@ class DocumentWorkflowPanel(QWidget):
         self.open_excel_button.setEnabled(result.excel_exists)
         self.open_pdf_button.setEnabled(result.pdf_exists)
         self.result_label.setText(self._created_asset_result(asset_label))
-        check_text = "Belegprüfung: OK."
-        report(self, f"{self._document_name()} {result.document_number} erstellt ({asset_label}). {check_text}")
+        if result.output_warnings:
+            # Beleg ist gespeichert; nur die Datei fehlt - auf der Karte erneut versuchen.
+            report(
+                self,
+                f"{self._document_name()} {result.document_number} gespeichert. "
+                + " ".join(result.output_warnings)
+                + " Die Datei lässt sich auf der Belegkarte erneut erzeugen.",
+                "warning",
+            )
+        else:
+            report(self, f"{self._document_name()} {result.document_number} gespeichert ({asset_label}).")
         self.document_created.emit(result.document_id)
 
     def _show_document_creation_error(self, asset_label: str, error: Exception | str) -> None:
@@ -711,11 +756,15 @@ class DocumentWorkflowPanel(QWidget):
         return self.document_singular or self.document_type
 
     def _created_asset_label(self, assets: set[str]) -> str:
+        if not assets:
+            return "ohne Dateien"
         if assets == {"excel", "pdf"}:
             return "Excel + PDF"
         return "Excel" if assets == {"excel"} else "PDF"
 
     def _created_asset_result(self, asset_label: str) -> str:
+        if asset_label == "ohne Dateien":
+            return "Gespeichert. PDF oder Excel jederzeit über die Belegkarte."
         if asset_label == "Excel + PDF":
             return f"Excel + PDF erstellt:\nExcel: {self.last_excel_path}\nPDF: {self.last_pdf_path}"
         if asset_label == "Excel":
@@ -1008,7 +1057,7 @@ class DeliveryNotePanel(DocumentWorkflowPanel):
     default_note_text = ""
     create_excel_button_text = "Nur Excel-Lieferschein"
     create_pdf_button_text = "Nur PDF-Lieferschein"
-    create_both_button_text = "Lieferschein als Excel + PDF erstellen"
+    create_both_button_text = "Lieferschein erstellen"
 
     @staticmethod
     def _create_document_for_order(session, request: DocumentCreationRequest):
@@ -1022,7 +1071,8 @@ class DeliveryNotePanel(DocumentWorkflowPanel):
             delivery_fee_cents=request.delivery_fee_cents,
             delivery_comment=request.note,
             footer_text=None,
-            assets=set(request.assets),
+            # Nur den Beleg speichern; die Dateien erzeugt danach die Belegausgabe.
+            assets=set(),
         )
 
 
@@ -1036,7 +1086,7 @@ class InvoicePanel(DocumentWorkflowPanel):
     default_note_text = "Rechnungsbetrag wird per Sepa Basis Lastschrift Mandat eingezogen."
     create_excel_button_text = "Nur Excel-Rechnung"
     create_pdf_button_text = "Nur PDF-Rechnung"
-    create_both_button_text = "Rechnung als Excel + PDF erstellen"
+    create_both_button_text = "Rechnung erstellen"
 
     def _confirm_before_creation(self, request: DocumentCreationRequest) -> bool:
         session = self.session_factory()
@@ -1064,8 +1114,33 @@ class InvoicePanel(DocumentWorkflowPanel):
         return answer == QMessageBox.StandardButton.Yes
 
     def _default_note_for_order(self, order) -> str:
-        # Gleicher Text wie auf dem Beleg: eine Regel im Kern statt einer UI-Kopie.
-        return fusstext("Rechnung", order.customer.payment_method, order.delivery_date or "ohne-datum") or ""
+        # Leer = automatischer Zahlungshinweis. Er wird beim Erstellen im Dienst aus
+        # Zahlart, Rechnungsdatum und Zahlungsziel berechnet (eine Regel, kein UI-Text,
+        # der beim Aendern des Rechnungsdatums veraltet). Hier nur als Vorschau.
+        self._current_payment_method = order.customer.payment_method
+        self._refresh_payment_hint_preview()
+        return ""
+
+    def _refresh_payment_hint_preview(self, *_args) -> None:
+        text = self._automatic_payment_hint(
+            getattr(self, "_current_payment_method", None),
+            self.document_date.iso_date() or date.today().isoformat(),
+            self._payment_term_days(),
+        )
+        self.document_note.setPlaceholderText(f"Automatisch: {text}" if text else "Kein Zahlungshinweis (Zahlart fehlt)")
+
+    @staticmethod
+    def _automatic_payment_hint(payment_method: str | None, invoice_date: str, payment_term_days: int) -> str:
+        return fusstext("Rechnung", payment_method, invoice_date, zahlungsziel_tage=payment_term_days) or ""
+
+    def _payment_term_days(self) -> int:
+        if self.session_factory is None:
+            return 7
+        session = self.session_factory()
+        try:
+            return get_payment_term_days(session)
+        finally:
+            session.close()
 
     def _fill_from_delivery_note(self, session, order) -> str | None:
         """Die Rechnung uebernimmt den Stand des Lieferscheins.
@@ -1123,7 +1198,8 @@ class InvoicePanel(DocumentWorkflowPanel):
             delivery_fee_cents=request.delivery_fee_cents,
             footer_text=request.note,
             datev_upload_dir=request.datev_upload_dir,
-            assets=set(request.assets),
+            # Nur den Beleg speichern; die Dateien erzeugt danach die Belegausgabe.
+            assets=set(),
             document_date=request.document_date,
         )
 
@@ -1131,5 +1207,5 @@ class InvoicePanel(DocumentWorkflowPanel):
 class ReturnInvoicePanel(InvoicePanel):
     page_title = "Rücklauf bearbeiten und Rechnung erstellen"
     page_subtitle = "Mengen vom zurückgebrachten Lieferschein prüfen und die Rechnung erstellen."
-    create_both_button_text = "Rechnung aus Rücklauf als Excel + PDF erstellen"
+    create_both_button_text = "Rechnung aus Rücklauf erstellen"
     show_work_overview_button = True

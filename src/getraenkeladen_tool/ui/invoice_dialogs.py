@@ -86,7 +86,7 @@ def ask_credit_note_number(parent: QWidget, invoice_number: str, amount: str, cu
     layout = QVBoxLayout(dialog)
     text = QLabel(
         f"Rechnung {invoice_number} über {amount} an {customer_name} stornieren?\n\n"
-        "Es entsteht eine Gutschrift mit denselben Positionen (Excel + PDF im Kundenordner). "
+        "Es entsteht eine Gutschrift mit denselben Positionen (PDF laut Einstellungen im Kundenordner). "
         "Der offene Posten wird als storniert markiert, die Bestellung kann danach mit einer "
         "neuen Rechnungsnummer abgerechnet werden."
     )

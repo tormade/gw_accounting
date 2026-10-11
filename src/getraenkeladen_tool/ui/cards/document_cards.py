@@ -13,7 +13,8 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QLabel, QMessageBox
 
 from ...kern.regeln import status as status_regeln
-from ...services.document_archive_service import regenerate_document_asset
+from ...services.belegausgabe_service import beleg_ausgeben
+from ...services.settings_service import get_auto_outputs
 from ...services.document_service import cancel_invoice
 from ...services.document_view_service import STATUS_LABELS, document_card_data
 from ...services.number_suggestion_service import suggest_document_number
@@ -88,12 +89,17 @@ class DocumentCard(ObjectCard):
         label, tone = STATUS_LABELS.get(data.status_key, ("", "neutral"))
         self.banner.set_object(f"{data.document_type} {data.document_number}", self._subtitle(), label, tone)
         self.fill_lines(_line_rows(data))
-        self.set_files(
-            [
-                (Path(data.pdf_path).name, data.pdf_path, data.pdf_exists),
-                (Path(data.excel_path).name, data.excel_path, data.excel_exists),
-            ]
-        )
+        files = [
+            (Path(path).name, path, exists)
+            for path, exists, missing in (
+                (data.pdf_path, data.pdf_exists, data.pdf_missing),
+                (data.excel_path, data.excel_exists, data.excel_missing),
+            )
+            if exists or missing
+        ]
+        self.set_files(files)
+        if not files:
+            self.files_label.setText("Noch keine Datei – „PDF“ oder „Als Excel“ erzeugt sie.")
         self.set_links([(link.label, link.key) for link in data.links])
         self.set_history(data.history)
 
@@ -114,33 +120,34 @@ class DocumentCard(ObjectCard):
             self.customer_requested.emit(int(value))
 
     def open_pdf(self) -> None:
-        if self.data is not None:
-            self._open_file(self.data.pdf_path)
+        self._output_and_open("pdf")
 
     def open_excel(self) -> None:
-        if self.data is not None:
-            self._open_file(self.data.excel_path)
+        self._output_and_open("excel")
+
+    def _output_and_open(self, asset: str) -> None:
+        """Belegausgabe: vorhandene Datei oeffnen, sonst aus dem Beleg erzeugen und oeffnen."""
+        if self.data is None or self.session_factory is None:
+            return
+        session = self.session_factory()
+        try:
+            path = beleg_ausgeben(
+                session, self.data.document_id, asset, datev_upload_dir=getattr(self, "datev_upload_dir", None)
+            )
+        except Exception as error:  # noqa: BLE001 - Meldung statt Absturz
+            report(self, f"{'PDF' if asset == 'pdf' else 'Excel'} konnte nicht erzeugt werden: {error}", "error")
+            return
+        finally:
+            session.close()
+        created = not (self.data.pdf_exists if asset == "pdf" else self.data.excel_exists)
+        self._open_file(str(path))
+        if created:
+            report(self, f"{'PDF' if asset == 'pdf' else 'Excel'} erzeugt.")
+            self.reload()
 
     def open_order(self) -> None:
         if self.data is not None and self.data.order_id is not None:
             self.order_requested.emit(self.data.order_id)
-
-    def regenerate_missing(self) -> None:
-        """Fehlende Datei aus dem gespeicherten Belegstand neu erzeugen."""
-        if self.data is None or self.session_factory is None:
-            return
-        missing = [asset for asset, exists in (("pdf", self.data.pdf_exists), ("excel", self.data.excel_exists)) if not exists]
-        session = self.session_factory()
-        try:
-            for asset in missing:
-                regenerate_document_asset(session, self.data.document_id, asset)
-        except Exception as error:
-            report(self, f"Datei konnte nicht neu erzeugt werden: {error}", "error")
-            return
-        finally:
-            session.close()
-        report(self, f"{', '.join(a.upper() if a == 'pdf' else 'Excel' for a in missing)} neu erzeugt.")
-        self.reload()
 
 
 class InvoiceCard(DocumentCard):
@@ -150,10 +157,9 @@ class InvoiceCard(DocumentCard):
         bar = self.action_bar
         bar.add_action("payment", "Zahlung erfassen", self.record_payment, role="primary", icon_name="zahlung")
         bar.add_action("paid", "Als bezahlt markieren", self.mark_paid, icon_name="ok")
-        bar.add_action("pdf", "PDF öffnen", self.open_pdf, icon_name="pdf")
-        bar.add_action("excel", "Excel öffnen", self.open_excel, icon_name="excel")
+        bar.add_action("pdf", "PDF", self.open_pdf, icon_name="pdf")
+        bar.add_action("excel", "Als Excel", self.open_excel, icon_name="excel")
         bar.add_action("order", "Zur Bestellung", self.open_order, icon_name="bestellung")
-        bar.add_action("regenerate", "Datei neu erzeugen", self.regenerate_missing, icon_name="wiederherstellen")
         bar.add_action("delete_payment", "Letzte Zahlung löschen", self.delete_last_payment, role="danger", icon_name="loeschen")
         bar.add_action("cancel", "Stornieren", self.cancel_invoice, role="danger", icon_name="storno")
         self.payments_label = QLabel("")
@@ -226,11 +232,10 @@ class InvoiceCard(DocumentCard):
             bar.set_allowed("cancel", False, "Erst die erfassten Zahlungen löschen.")
         else:
             bar.set_allowed("cancel", True)
-        bar.set_allowed("pdf", data.pdf_exists, "Die PDF-Datei fehlt – „Datei neu erzeugen“.")
-        bar.set_allowed("excel", data.excel_exists, "Die Excel-Datei fehlt – „Datei neu erzeugen“.")
+        # PDF/Excel gibt es immer: vorhanden = oeffnen, sonst aus dem Beleg erzeugen.
+        bar.set_allowed("pdf", True)
+        bar.set_allowed("excel", True)
         bar.set_allowed("order", data.order_id is not None, "Zu diesem Beleg gibt es keine Bestellung.")
-        missing = not (data.pdf_exists and data.excel_exists)
-        bar.button("regenerate").setVisible(missing)
 
     # --- Aktionen ---------------------------------------------------------------------
 
@@ -328,7 +333,14 @@ class InvoiceCard(DocumentCard):
             return
         session = self.session_factory()
         try:
-            credit_note = cancel_invoice(session, data.document_id, number, datev_upload_dir=self.datev_upload_dir)
+            credit_note = cancel_invoice(session, data.document_id, number, datev_upload_dir=self.datev_upload_dir, assets=set())
+            # Belegausgabe: Dateien der Gutschrift laut Einstellungen (Voreinstellung: PDF).
+            for asset in sorted(get_auto_outputs(session, "Gutschrift"), key=lambda name: name != "pdf"):
+                try:
+                    beleg_ausgeben(session, credit_note.id, asset, datev_upload_dir=self.datev_upload_dir)
+                except Exception as error:  # noqa: BLE001 - die Gutschrift selbst ist gespeichert
+                    session.rollback()
+                    report(self, f"Gutschrift gespeichert, {asset.upper()} konnte nicht erzeugt werden: {error}", "warning")
             credit_number = credit_note.document_number
         except Exception as error:
             session.rollback()
@@ -347,10 +359,9 @@ class DeliveryNoteCard(DocumentCard):
         super().__init__("lieferschein", "Lieferscheine", session_factory)
         bar = self.action_bar
         bar.add_action("return", "Rücklauf abrechnen", self.request_return, role="primary", icon_name="rechnung")
-        bar.add_action("pdf", "PDF öffnen", self.open_pdf, icon_name="pdf")
-        bar.add_action("excel", "Excel öffnen", self.open_excel, icon_name="excel")
+        bar.add_action("pdf", "PDF", self.open_pdf, icon_name="pdf")
+        bar.add_action("excel", "Als Excel", self.open_excel, icon_name="excel")
         bar.add_action("order", "Zur Bestellung", self.open_order, icon_name="bestellung")
-        bar.add_action("regenerate", "Datei neu erzeugen", self.regenerate_missing, icon_name="wiederherstellen")
 
     def _render(self) -> None:
         data = self.data
@@ -373,10 +384,10 @@ class DeliveryNoteCard(DocumentCard):
             bar.set_allowed("return", False, "Für diesen Lieferschein ist kein Rücklauf offen.")
         else:
             bar.set_allowed("return", True)
-        bar.set_allowed("pdf", data.pdf_exists, "Die PDF-Datei fehlt – „Datei neu erzeugen“.")
-        bar.set_allowed("excel", data.excel_exists, "Die Excel-Datei fehlt – „Datei neu erzeugen“.")
+        # PDF/Excel gibt es immer: vorhanden = oeffnen, sonst aus dem Beleg erzeugen.
+        bar.set_allowed("pdf", True)
+        bar.set_allowed("excel", True)
         bar.set_allowed("order", data.order_id is not None, "Zu diesem Beleg gibt es keine Bestellung.")
-        bar.button("regenerate").setVisible(not (data.pdf_exists and data.excel_exists))
 
     def request_return(self) -> None:
         if self.data is not None and self.data.order_id is not None:

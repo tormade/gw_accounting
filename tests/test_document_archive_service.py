@@ -331,3 +331,39 @@ def test_regenerating_keeps_the_individual_delivery_fee(session, tmp_path, monke
 
     assert captured["pdf"]["delivery_fee_cents"] == 500
     assert captured["excel"]["delivery_fee_cents"] == 500
+
+
+def test_regenerate_pdf_with_active_e_invoice(session, tmp_path: Path):
+    # Der Weg "PDF neu erzeugen" mit aktiver E-Rechnung war ungetestet (falsch platzierter
+    # Parameter lieferdatum). Jetzt: PDF entsteht, XML traegt Rechnungs- und Lieferdatum.
+    from facturx import get_xml_from_pdf
+
+    from getraenkeladen_tool.schemas import CompanyProfileUpdate
+    from getraenkeladen_tool.services.company_profile_service import ensure_company_profile_seeded, update_company_profile
+    from getraenkeladen_tool.services.settings_service import set_e_invoice_enabled
+
+    ensure_company_profile_seeded(session)
+    update_company_profile(
+        session,
+        CompanyProfileUpdate(
+            legal_name="Getraenke Winklmeier GmbH", street="Hauptstr. 1", postal_code="85368", city="Moosburg",
+            ust_id_nr="DE136695976", iban="DE89370400440532013000", bic="COBADEFFXXX",
+        ),
+    )
+    set_e_invoice_enabled(session, True)
+    customer = create_customer(session, CustomerCreate(name="Cafe Nord", folder_path=str(tmp_path / "Kunden" / "Cafe Nord"),
+                                                       address="Marktplatz 4, 85354 Freising", payment_method="SEPA"))
+    document = create_document(
+        session,
+        DocumentCreate(
+            customer_id=customer.id, document_type="Rechnung", document_number="RG-EINV",
+            document_date="2026-10-11", delivery_date="2026-10-09",
+            line_items=[DocumentLineItem(name="Wasser", quantity=1, unit_price_cents=1000)],
+        ),
+        assets={"excel"},
+    )
+    regenerate_document_asset(session, document.id, "pdf")
+    _name, xml_bytes = get_xml_from_pdf(Path(document.pdf_path).read_bytes(), check_xsd=True)
+    xml_text = xml_bytes.decode("utf-8")
+    assert ">20261011<" in xml_text and ">20261009<" in xml_text
+    assert "<ram:TypeCode>59</ram:TypeCode>" in xml_text

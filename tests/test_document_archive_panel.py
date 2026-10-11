@@ -111,9 +111,10 @@ def test_document_archive_lists_sum_and_file_state_in_compact_columns(session, t
     assert DOCUMENT_ARCHIVE_COLUMNS == ("Art", "Datum", "Belegnummer", "Kunde", "Summe", "Dateien")
     assert table.verticalHeader().isVisible() is False
     rows = {table.item(row, 2).text(): (table.item(row, 4).text(), table.item(row, 5).text()) for row in range(table.rowCount())}
-    # Nur Excel erzeugt -> PDF fehlt; der Hinweis steht in einer Spalte statt dreier "vorhanden"-Spalten.
-    assert rows["RE-1"] == ("26,00 €", "⚠ PDF fehlt")
-    assert rows["LS-1"][1] == "⚠ PDF fehlt"
+    # Nur Excel erzeugt: Seit der Belegausgabe ist eine nie erzeugte PDF kein Fehler,
+    # die Spalte zeigt, was es gibt ("fehlt" nur fuer erzeugte, verschwundene Dateien).
+    assert rows["RE-1"] == ("26,00 €", "Excel")
+    assert rows["LS-1"][1] == "Excel"
     app = _app()
     app.processEvents()
     assert panel.list_footer.text() == "2 Belege"

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from .components.format import euro
 from .components.data_table import DataTable, configure_columns, connect_search_enter
+from ..services.belegausgabe_service import beleg_ausgeben, file_state
 from ..services.document_archive_service import document_totals, list_documents_by_type, regenerate_document_asset
 from ..services.document_event_service import describe_event, list_document_events
 from ..services.order_service import latest_order_document_number
@@ -51,6 +52,15 @@ LIEFERSCHEINE_HELP_TEXT = (
     "Zurückgebrachten Lieferschein anklicken und \"Rücklauf abrechnen\" wählen: Die "
     "Mengen vom Lieferschein werden übernommen, Korrekturen eintragen, Rechnung erstellen."
 )
+
+
+def _files_text(state: dict[str, bool]) -> str:
+    """Belegausgabe: zeigt, was es gibt; "fehlt" nur fuer erzeugte, verschwundene Dateien."""
+    missing = [label for label, key in (("PDF", "pdf_missing"), ("Excel", "excel_missing")) if state[key]]
+    if missing:
+        return "⚠ " + " und ".join(missing) + " fehlt"
+    present = [label for label, key in (("PDF", "pdf"), ("Excel", "excel")) if state[key]]
+    return " + ".join(present) if present else "–"
 
 
 class DocumentArchivePanel(QWidget):
@@ -120,6 +130,7 @@ class DocumentArchivePanel(QWidget):
         else:
             self.document_filter.addItem("Alle Lieferscheine", "all")
             self.document_filter.addItem("Rücklauf offen", "return_open")
+        self.document_filter.addItem("Ohne PDF", "no_pdf")
         self.document_filter.addItem("Fehlende Dateien", "missing")
         self.search_field.setClearButtonEnabled(True)
         filter_row = QHBoxLayout()
@@ -309,9 +320,13 @@ class DocumentArchivePanel(QWidget):
                 and info.get("invoice_number") is None
                 and info.get("order_status") == "lieferauftrag_erstellt"
             )
+            state = file_state(document)
+            files_text = _files_text(state)
             self.row_flags[row] = {
                 "type": document.document_type,
-                "missing": not (excel_path.exists() and pdf_path.exists()),
+                # "Fehlend" heisst seit der Belegausgabe: schon erzeugt, aber verschwunden.
+                "missing": state["pdf_missing"] or state["excel_missing"],
+                "no_pdf": not state["pdf"],
                 "return_open": return_open,
             }
             if self.is_delivery_note_list:
@@ -322,7 +337,6 @@ class DocumentArchivePanel(QWidget):
                     return_text = "offen"
                 else:
                     return_text = "–"
-                files_ok = excel_path.exists() and pdf_path.exists()
                 self._set_row(
                     table,
                     row,
@@ -332,7 +346,7 @@ class DocumentArchivePanel(QWidget):
                         document.customer.name,
                         euro(total) if total is not None else "",
                         return_text,
-                        "ok" if files_ok else "⚠ " + self._status_text(excel_path, pdf_path, folder_path),
+                        files_text,
                     ),
                 )
                 continue
@@ -343,7 +357,7 @@ class DocumentArchivePanel(QWidget):
                 document.document_number,
                 document.customer.name,
                 euro(total) if total is not None else "",
-                "ok" if excel_path.exists() and pdf_path.exists() else "⚠ " + self._status_text(excel_path, pdf_path, folder_path),
+                files_text,
             )
             self._set_row(table, row, values)
 
@@ -390,6 +404,8 @@ class DocumentArchivePanel(QWidget):
             return bool(flags.get("missing"))
         if filter_value == "return_open":
             return bool(flags.get("return_open"))
+        if filter_value == "no_pdf":
+            return bool(flags.get("no_pdf"))
         return flags.get("type") == filter_value
 
     def _row_matches_query(self, table: QTableWidget, row: int, query: str) -> bool:
@@ -498,14 +514,21 @@ class DocumentArchivePanel(QWidget):
         self.document_open_requested.emit(document["document_type"], order_id)
 
     def _open_selected_path(self, table: QTableWidget, row_map: dict[int, int], path_key: str, error_message: str) -> None:
-        document = self._selected_document(table, row_map)
-        if document is None:
+        """Belegausgabe: vorhandene Datei oeffnen, sonst aus dem gespeicherten Beleg erzeugen."""
+        document_id = self._selected_document_id(table, row_map)
+        if document_id is None:
             return
-        path = document[path_key]
-        if not path.exists():
-            self._show_missing_file(error_message)
+        asset = "pdf" if path_key == "pdf_path" else "excel"
+        session = self.session_factory()
+        try:
+            path = beleg_ausgeben(session, document_id, asset, datev_upload_dir=getattr(self, "datev_upload_dir", None))
+        except Exception as error:  # noqa: BLE001 - Meldung statt Absturz
+            self._show_missing_file(f"{error_message} {error}")
             return
+        finally:
+            session.close()
         self._open_url(path, path.name)
+        self.refresh_archive()
 
     def _selected_document_id(self, table: QTableWidget, row_map: dict[int, int], warn: bool = True) -> int | None:
         row = table.currentRow()

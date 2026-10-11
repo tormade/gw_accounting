@@ -86,7 +86,7 @@ def test_return_invoice_panel_uses_return_language():
     assert "show_work_overview_button = True" in source
     assert "Zurück zur Übersicht" in source
     assert 'page_title = "Rücklauf bearbeiten und Rechnung erstellen"' in source
-    assert 'create_both_button_text = "Rechnung aus Rücklauf als Excel + PDF erstellen"' in source
+    assert 'create_both_button_text = "Rechnung aus Rücklauf erstellen"' in source
 
 
 def test_overview_shows_today_and_tiles_lead_to_filtered_lists(tmp_path):

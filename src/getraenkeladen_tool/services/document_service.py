@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timezone
 import logging
 import os
 from pathlib import Path
@@ -31,7 +31,9 @@ def create_document(
     ausgabe: BelegAusgabe | None = None,
 ) -> Document:
     is_partial_generation = assets is not None
-    requested_assets = assets or {"excel", "pdf"}
+    # None = beides (bisheriges Verhalten); eine leere Menge = nur den Beleg speichern
+    # (Belegausgabe: PDF/Excel entstehen spaeter per Knopf, siehe belegausgabe_service).
+    requested_assets = {"excel", "pdf"} if assets is None else set(assets)
     if not requested_assets <= {"excel", "pdf"}:
         raise ValueError("assets darf nur excel und pdf enthalten.")
 
@@ -133,10 +135,15 @@ def create_document(
             due_date,
         )
 
+        created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         for asset, temp_path in temp_paths.items():
             final_path = paths.excel_path if asset == "excel" else paths.pdf_path
             if temp_path.exists():
                 os.replace(temp_path, final_path)
+                if asset == "pdf":
+                    document.pdf_created_at = created_at
+                else:
+                    document.excel_created_at = created_at
 
         if document_type in {"Rechnung", "Gutschrift"} and datev_upload_dir is not None and "pdf" in requested_assets:
             datev_export_path = _copy_invoice_pdf_to_datev(paths.pdf_path, datev_upload_dir, document_date)
@@ -193,6 +200,10 @@ def _store_document(
             delivery_comment=payload.delivery_comment,
             footer_text=footer_text,
             reference_document_id=payload.reference_document_id,
+            customer_name=customer.name,
+            customer_address=customer.address,
+            payment_method=customer.payment_method,
+            due_date=due_date,
         )
         session.add(document)
         session.flush()
@@ -268,12 +279,14 @@ def cancel_invoice(
     credit_note_number: str,
     datev_upload_dir: Path | None = None,
     ausgabe: BelegAusgabe | None = None,
+    assets: set[str] | None = None,
 ) -> Document:
     """Rechnung stornieren: Gutschrift mit denselben Positionen, Posten "storniert".
 
     Leitlinie wie Dolibarr: Eine erstellte Rechnung wird nicht geaendert, sondern
     per Gutschrift aufgehoben. Danach ist die Bestellung wieder abrechenbar - mit
-    einer neuen Rechnungsnummer.
+    einer neuen Rechnungsnummer. ``assets=set()`` speichert nur die Gutschrift
+    (die Belegausgabe erzeugt die Dateien danach).
     """
     invoice = session.get(Document, invoice_id)
     if invoice is None or invoice.document_type != "Rechnung":
@@ -326,7 +339,7 @@ def cancel_invoice(
         ),
         reference_document_id=invoice.id,
     )
-    credit_note = create_document(session, payload, datev_upload_dir=datev_upload_dir, ausgabe=ausgabe)
+    credit_note = create_document(session, payload, datev_upload_dir=datev_upload_dir, ausgabe=ausgabe, assets=assets)
 
     if open_item is not None:
         open_item.status = "storniert"

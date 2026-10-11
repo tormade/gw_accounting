@@ -78,6 +78,8 @@ def test_document_background_operation_returns_a_primitive_result(monkeypatch):
 
     session = SimpleNamespace(closed=False)
     session.close = lambda: setattr(session, "closed", True)
+    # Die Dateien erzeugt seit der Belegausgabe ein eigener Schritt nach dem Speichern.
+    monkeypatch.setattr("getraenkeladen_tool.ui.document_workflow_panel.beleg_ausgeben", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         "getraenkeladen_tool.ui.document_workflow_panel.verify_document_assets",
         lambda _session, _document_id, expected_assets: SimpleNamespace(ok=expected_assets == {"excel", "pdf"}),
@@ -118,6 +120,8 @@ def test_document_background_operation_fails_when_expected_assets_are_missing(mo
 
     session = SimpleNamespace(closed=False)
     session.close = lambda: setattr(session, "closed", True)
+    # Die Dateien erzeugt seit der Belegausgabe ein eigener Schritt nach dem Speichern.
+    monkeypatch.setattr("getraenkeladen_tool.ui.document_workflow_panel.beleg_ausgeben", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         "getraenkeladen_tool.ui.document_workflow_panel.verify_document_assets",
         lambda _session, _document_id, expected_assets: SimpleNamespace(

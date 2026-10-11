@@ -25,8 +25,11 @@ die ausfuehrlichere Version.
   Teilzahlungen), PDF oeffnen, zur Bestellung springen, Rechnung stornieren.
 - **Verwaltung**: seltener genutzte Pflegeaufgaben (Kunden-/Artikel-
   Stammdaten, Pruefpunkte, Excel-Import, Belegarchiv, Firmendaten &
-  E-Rechnung, Datenbank & Zuruecksetzen). Jede Unterseite hat oben rechts
-  einen Button "Zurueck zur Verwaltung".
+  E-Rechnung, Einstellungen, Datenbank & Zuruecksetzen). Jede Unterseite hat
+  oben rechts einen Button "Zurueck zur Verwaltung". Unter "Einstellungen":
+  Fenstergroesse beim Start, Standard-Rhythmus (Wochen) fuer Kunden ohne
+  eigenen Rhythmus, Zahlungsziel bei Ueberweisung, Ablageordner der
+  Kundenordner und welche Dateien beim Erstellen automatisch entstehen.
 
 ## Listen und Karten
 
@@ -69,12 +72,16 @@ Sekunden, Fehler bleiben stehen, bis man sie schliesst.
    tatsaechlich geliefert wird, bekommt eine Menge groesser 0.
 5. Bestellung speichern.
 6. Lieferschein erstellen. Vor dem Erstellen zeigt das Programm eine
-   Zusammenfassung (Kunde, Positionen, Lieferpauschale, Gesamtsumme).
+   Zusammenfassung (Kunde, Positionen, Lieferpauschale, Gesamtsumme). Zum
+   Ausdrucken auf der Lieferscheinkarte "PDF" klicken (siehe "Belege und
+   Dateien").
 7. Wenn der Lieferschein zurueckkommt: unter "Lieferscheine" (oder auf der
    Übersicht) "Rücklauf abrechnen". Die Mengen vom Lieferschein sind
-   vorbelegt; Korrekturen eintragen und die Rechnung erstellen. Wurde die
-   Bestellung nach dem Lieferschein noch geaendert, fragt das Programm, welcher
-   Stand gelten soll.
+   vorbelegt; Korrekturen eintragen und die Rechnung erstellen. Das
+   Rechnungsdatum ist mit heute vorbelegt und laesst sich aendern; das
+   Lieferdatum bleibt das der Bestellung, beide stehen auf der Rechnung. Wurde
+   die Bestellung nach dem Lieferschein noch geaendert, fragt das Programm,
+   welcher Stand gelten soll.
 8. Zahlungseingang unter "Rechnungen" mit "Zahlung erfassen" eintragen.
 
 Bestell-, Lieferschein- und Rechnungsnummern werden automatisch vorgeschlagen
@@ -83,7 +90,31 @@ Feld steht. Weicht die Nummer vom Vorschlag ab, erscheint nur ein Hinweis.
 
 Preise und Pfand lassen sich mit Komma oder Punkt eingeben (12,99 oder
 12.99). Belege nehmen immer den aktuellen Preis aus der Artikelliste, ausser
-eine Position ist ausdruecklich als Sonderpreis gekennzeichnet.
+eine Position ist ausdruecklich als Sonderpreis gekennzeichnet. Genauso der
+Steuersatz: Jeder Artikel hat 19 % oder 7 % (z. B. H-Milch); der Import
+uebernimmt ihn aus der Artikelliste, aendern laesst er sich im Artikel. Die
+Rechnung schluesselt die Mehrwertsteuer dann je Satz auf.
+
+## Belege und Dateien
+
+Ein Lieferschein, eine Rechnung oder eine Gutschrift ist der gespeicherte
+Beleg im Programm - die PDF- oder Excel-Datei ist nur eine Ausgabe davon.
+
+- Auf jeder Belegkarte gibt es "PDF" und "Als Excel". Gibt es die Datei schon,
+  wird sie geoeffnet; sonst wird sie aus dem gespeicherten Beleg erzeugt und
+  danach geoeffnet. Eine einmal erzeugte Datei wird nicht mehr ueberschrieben.
+- Was beim Erstellen automatisch entsteht, steht unter Verwaltung ->
+  Einstellungen ("automatisch erzeugen"). Voreingestellt: Rechnung und
+  Gutschrift bekommen sofort ihre PDF (geht an den Kunden und an DATEV),
+  Lieferschein und Excel nur per Knopf.
+- Kann eine Datei nicht erzeugt werden (z. B. weil sie in Excel offen ist),
+  bleibt der Beleg trotzdem gespeichert; die Meldung sagt, was zu tun ist.
+- Im Belegarchiv zeigt die Spalte "Dateien", was es gibt ("–", "PDF",
+  "PDF + Excel"). "fehlt" erscheint nur, wenn eine schon erzeugte Datei
+  verschwunden ist. Der Filter "Ohne PDF" zeigt Belege ohne PDF.
+- Der Lieferschein hat keine Mehrwertsteuer-Zeilen, dafuer unten ein Feld
+  "Leergut zurück / Bemerkungen" und "Ware erhalten - Datum, Unterschrift"
+  fuer den Fahrer.
 
 ## Berechnete Bestellungen und Korrekturen
 
@@ -93,7 +124,8 @@ Hinweis oben) und der Lieferschein gesperrt. Fuer eine weitere Lieferung
 
 Ist auf einer Rechnung etwas falsch: unter "Rechnungen" die Rechnung anklicken
 und "Rechnung stornieren" waehlen. Es entsteht eine Gutschrift (Nummer GS-...,
-Excel und PDF im Kundenordner, bei aktiver E-Rechnung auch als E-Rechnung). Der
+PDF laut Einstellungen im Kundenordner, bei aktiver E-Rechnung auch als
+E-Rechnung). Der
 offene Posten wird storniert, die Bestellung kann danach mit einer neuen
 Rechnungsnummer abgerechnet werden. Sind schon Zahlungen erfasst, muessen sie
 vorher geloescht werden. Datumsfelder lassen sich per Kalender oder direkt im Format
