@@ -1,3 +1,5 @@
+import re
+
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
@@ -6,8 +8,33 @@ from ..schemas import CustomerCreate
 from .audit_service import list_master_data_changes, log_master_data_change
 
 
+CUSTOMER_NUMBER_PREFIX = "K-"
+_NUMBER_TAIL = re.compile(r"(\d+)$")
+
+
+def suggest_customer_number(session: Session) -> str:
+    """Naechste Nummer nach der hoechsten vorhandenen (K-00001, K-00002 ...)."""
+    highest = 0
+    for (number,) in session.execute(select(Customer.customer_number).where(Customer.customer_number.is_not(None))):
+        match = _NUMBER_TAIL.search(number or "")
+        if match and (number or "").startswith(CUSTOMER_NUMBER_PREFIX):
+            highest = max(highest, int(match.group(1)))
+    return f"{CUSTOMER_NUMBER_PREFIX}{highest + 1:05d}"
+
+
+def _check_customer_number(session: Session, number: str, own_id: int | None = None) -> None:
+    holder = session.scalar(select(Customer).where(Customer.customer_number == number))
+    if holder is not None and holder.id != own_id:
+        raise ValueError(f"Kundennummer {number} ist schon vergeben ({holder.name}).")
+
+
 def create_customer(session: Session, payload: CustomerCreate) -> Customer:
-    customer = Customer(**payload.model_dump())
+    data = payload.model_dump()
+    number = (data.get("customer_number") or "").strip()
+    if number:
+        _check_customer_number(session, number)
+    data["customer_number"] = number or suggest_customer_number(session)
+    customer = Customer(**data)
     session.add(customer)
     session.commit()
     session.refresh(customer)
@@ -36,7 +63,11 @@ def update_customer(session: Session, customer_id: int, payload: CustomerCreate)
     # Nur ausdruecklich uebergebene Felder aendern: Das Formular kennt z. B. keine
     # Herkunft (source_file) und der Import keine Zahlart - beide duerfen nicht
     # still geloescht werden.
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    if "customer_number" in changes:
+        changes["customer_number"] = (changes["customer_number"] or "").strip() or customer.customer_number
+        _check_customer_number(session, changes["customer_number"], own_id=customer.id)
+    for field, value in changes.items():
         old_value = getattr(customer, field)
         log_master_data_change(
             session,

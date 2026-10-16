@@ -10,6 +10,7 @@ from typing import Protocol, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ..models import CompanyProfile
+    from .regeln.girocode import GiroKonto
 
 
 class BelegAusgabe(Protocol):
@@ -59,5 +60,7 @@ class BelegAusgabe(Protocol):
         zahlart: str | None = None,
         # Lieferdatum, wenn es vom Belegdatum (Rechnungsdatum) abweicht.
         lieferdatum: str | None = None,
+        # Nur gesetzt, wenn die Rechnung einen GiroCode bekommen darf (girocode_service).
+        girocode_konto: "GiroKonto | None" = None,
     ) -> None:
         ...

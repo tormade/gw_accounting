@@ -18,6 +18,7 @@ from .excel_service import (
 )
 from .pdf_service import build_document_pdf
 from .document_event_service import log_document_event
+from .girocode_service import girocode_konto
 from .settings_service import is_e_invoice_enabled
 
 
@@ -111,6 +112,7 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str, e
             note_text=document.delivery_comment,
             footer_text=document.footer_text,
             embed_fonts=e_rechnung_folgt,
+            girocode_konto=girocode_konto(session, document.document_type, payment_method),
         )
         if e_rechnung_folgt:
             e_invoice_service.build_and_embed_invoice(

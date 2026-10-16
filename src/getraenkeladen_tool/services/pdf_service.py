@@ -4,6 +4,8 @@ from functools import partial
 from pathlib import Path
 
 import reportlab
+from reportlab.graphics.barcode.qr import QrCodeWidget
+from reportlab.graphics.shapes import Drawing
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -19,6 +21,7 @@ from reportlab.platypus import (
 )
 
 from ..kern.regeln.beleg import BelegParameter, BelegSummen, PfandRueckgabe, Position, berechne_beleg
+from ..kern.regeln.girocode import GiroKonto, epc_text
 from ..models import DEFAULT_VAT_RATE_PERCENT
 from .file_service import ensure_parent_folder
 
@@ -95,6 +98,7 @@ def build_document_pdf(
     footer_text: str | None = None,
     embed_fonts: bool = False,
     delivery_date: str | None = None,
+    girocode_konto: GiroKonto | None = None,
 ) -> None:
     """``embed_fonts=True`` zeichnet mit einer eingebetteten TrueType-Schrift statt der
     Standard-PDF-Schrift Helvetica - Voraussetzung fuer PDF/A-3 (E-Rechnung). Das
@@ -123,6 +127,7 @@ def build_document_pdf(
         footer_text=footer_text,
         font_regular=font_regular,
         font_bold=font_bold,
+        girocode_konto=girocode_konto,
     )
     document = SimpleDocTemplate(
         str(output_path),
@@ -155,6 +160,7 @@ def _build_story(
     font_regular: str = "Helvetica",
     font_bold: str = "Helvetica-Bold",
     delivery_date: str | None = None,
+    girocode_konto: GiroKonto | None = None,
 ) -> list:
     styles = getSampleStyleSheet()
     normal = ParagraphStyle(
@@ -289,12 +295,36 @@ def _build_story(
         )
     )
     story.extend([totals, Spacer(1, 7 * mm)])
+    payment_code = (
+        epc_text(girocode_konto, beleg_summen.brutto_cents, f"Rechnung {document_number}")
+        if girocode_konto is not None and not is_delivery_note
+        else None
+    )
+    if payment_code is not None:
+        story.extend([_girocode_block(payment_code, muted), Spacer(1, 4 * mm)])
     if footer_text:
         story.extend([Paragraph(footer_text, muted), Spacer(1, 3 * mm)])
     if is_delivery_note:
         story.extend([_delivery_receipt_box(normal), Spacer(1, 4 * mm)])
     story.append(Paragraph("Vielen Dank für Ihren Einkauf", muted))
     return story
+
+
+def _girocode_block(payload: str, style: ParagraphStyle) -> Table:
+    """QR-Code rechts neben einem kurzen Hinweis (Banking-App scannen)."""
+    widget = QrCodeWidget(payload, barLevel="M")
+    left, bottom, right, top = widget.getBounds()
+    size = 26 * mm
+    drawing = Drawing(size, size, transform=[size / (right - left), 0, 0, size / (top - bottom), 0, 0])
+    drawing.add(widget)
+    hint = Paragraph(
+        "GiroCode: Mit der Banking-App scannen – Empfänger, IBAN, Betrag und "
+        "Rechnungsnummer sind dann ausgefüllt.",
+        style,
+    )
+    block = Table([[hint, drawing]], colWidths=[60 * mm, 28 * mm], hAlign="RIGHT")
+    block.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("PADDING", (0, 0), (-1, -1), 2)]))
+    return block
 
 
 def _line_rows(

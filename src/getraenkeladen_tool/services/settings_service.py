@@ -141,6 +141,18 @@ def _positive_int_setting(session: Session, key: str, default: int) -> int:
     return number if number > 0 else default
 
 
+GIROCODE_SETTING_KEY = "rechnung.girocode"
+
+
+def is_girocode_enabled(session: Session) -> bool:
+    """GiroCode auf Ueberweisungs-Rechnungen; Standard aus."""
+    return get_setting(session, GIROCODE_SETTING_KEY) == "true"
+
+
+def set_girocode_enabled(session: Session, enabled: bool) -> None:
+    set_setting(session, GIROCODE_SETTING_KEY, "true" if enabled else "false")
+
+
 def is_e_invoice_enabled(session: Session) -> bool:
     return get_setting(session, E_INVOICE_ENABLED_SETTING_KEY) == "true"
 

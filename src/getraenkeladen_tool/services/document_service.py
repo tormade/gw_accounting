@@ -18,6 +18,7 @@ from .company_profile_service import get_company_profile
 from .file_naming_service import build_document_paths
 from .file_service import ensure_parent_folder, locked_file_message
 from .document_event_service import log_document_event
+from .girocode_service import girocode_konto
 from .settings_service import get_payment_term_days, is_e_invoice_enabled
 
 _logger = logging.getLogger("getraenkeladen_tool.belege")
@@ -121,6 +122,7 @@ def create_document(
                 bezug=bezug,
                 zahlart=customer.payment_method,
                 lieferdatum=payload.delivery_date,
+                girocode_konto=girocode_konto(session, document_type, customer.payment_method),
             )
 
         document = _store_document(
@@ -322,6 +324,7 @@ def cancel_invoice(
                 unit_price_cents=line.unit_price_cents,
                 deposit_cents=line.deposit_cents,
                 vat_rate_percent=line.vat_rate_percent,
+                product_id=line.product_id,
             )
             for line in snapshot
             if line.line_type == "position"
@@ -449,6 +452,7 @@ def _document_snapshot_lines(document_id: int, payload: DocumentCreate) -> list[
                 total_cents=total_cents,
                 sort_order=sort_order,
                 vat_rate_percent=item.vat_rate_percent,
+                product_id=item.product_id,
             )
         )
         sort_order += 1

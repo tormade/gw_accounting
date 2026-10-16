@@ -598,6 +598,7 @@ class CustomerFolderPanel(QWidget):
         ]
         contact_text = " · ".join(part for part in contact_parts if part) or LEER
         heading_parts = [
+            self._text(getattr(customer, "customer_number", "")),
             self._text(getattr(customer, "address", "")).replace("\n", ", "),
             self._text(getattr(customer, "phone", "")),
         ]

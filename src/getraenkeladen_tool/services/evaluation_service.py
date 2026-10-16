@@ -15,7 +15,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from ..models import Document, DocumentLine, OpenItem
+from ..models import Document, OpenItem, Product
 from .document_view_service import snapshot_totals
 from .list_export_service import Betrag, write_list_workbook
 
@@ -124,14 +124,20 @@ def top_customers(session: Session, date_from: str, date_to: str, limit: int = 2
 
 
 def quantities_by_article(session: Session, date_from: str, date_to: str) -> list[ArticleQuantity]:
-    """Berechnete Mengen je Artikel (Positionen; Gutschriften ziehen ab)."""
-    totals: dict[str, ArticleQuantity] = defaultdict(lambda: ArticleQuantity(""))
+    """Berechnete Mengen je Artikel (Positionen; Gutschriften ziehen ab).
+
+    Zeilen mit Artikelbezug zaehlen unter dem heutigen Artikelnamen zusammen,
+    Freitextzeilen unter ihrem Namen.
+    """
+    product_names = dict(session.execute(select(Product.id, Product.name)).all())
+    totals: dict[object, ArticleQuantity] = defaultdict(lambda: ArticleQuantity(""))
     for item in _documents(session, date_from, date_to):
         for line in item.document.lines:
             if line.line_type != "position":
                 continue
-            row = totals[line.name]
-            row.name = line.name
+            key = ("artikel", line.product_id) if line.product_id in product_names else ("name", line.name)
+            row = totals[key]
+            row.name = product_names.get(line.product_id, line.name)
             row.quantity += item.sign * line.quantity
             rate = (line.vat_rate_percent or 19.0) / 100
             row.netto_cents += item.sign * round(line.quantity * line.unit_price_cents / (1 + rate))

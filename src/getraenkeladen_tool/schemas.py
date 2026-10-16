@@ -5,6 +5,7 @@ from .models import DEFAULT_VAT_RATE_PERCENT
 
 class CustomerCreate(BaseModel):
     name: str = Field(min_length=1)
+    customer_number: str | None = None
     folder_path: str = Field(min_length=1)
     address: str | None = None
     phone: str | None = None
@@ -46,6 +47,7 @@ class DocumentLineItem(BaseModel):
     # Fuer die E-Rechnung. Bis Artikel einzeln einen abweichenden Satz bekommen,
     # gilt fuer jede Position der volle Satz.
     vat_rate_percent: float = Field(default=DEFAULT_VAT_RATE_PERCENT, ge=0, le=100)
+    product_id: int | None = None
 
 
 class DepositReturnCreate(BaseModel):

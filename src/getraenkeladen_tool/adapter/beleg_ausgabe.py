@@ -95,6 +95,7 @@ class DateiBelegAusgabe:
         bezug: tuple[str, str | None] | None = None,
         zahlart: str | None = None,
         lieferdatum: str | None = None,
+        girocode_konto=None,
     ) -> None:
         # Eingebettete Schriften nur, wenn die E-Rechnung tatsaechlich folgt: PDF/A-3
         # verlangt sie, alle anderen Belege bleiben bei der Standardschrift.
@@ -114,6 +115,7 @@ class DateiBelegAusgabe:
             footer_text=fusstext,
             embed_fonts=e_rechnung_folgt,
             delivery_date=lieferdatum,
+            girocode_konto=girocode_konto,
         )
         if e_rechnung_folgt:
             e_invoice_service.build_and_embed_invoice(

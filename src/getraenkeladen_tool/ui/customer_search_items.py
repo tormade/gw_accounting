@@ -45,6 +45,7 @@ def _search_extra(customer: Customer) -> str:
     return " | ".join(
         value
         for value in (
+            getattr(customer, "customer_number", None) or "",
             customer.address or "",
             customer.phone or "",
             customer.contact_name or "",

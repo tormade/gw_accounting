@@ -25,17 +25,21 @@ from ..services.settings_service import (
     WINDOW_SIZE_OPTIONS,
     get_auto_outputs,
     get_default_rhythm_weeks,
+    is_girocode_enabled,
     get_lock_date,
     get_payment_term_days,
     get_storage_root,
     get_window_size_option,
     set_auto_outputs,
     set_default_rhythm_weeks,
+    set_girocode_enabled,
     set_lock_date,
     set_payment_term_days,
     set_storage_root,
     set_window_size_option,
 )
+from ..services.company_profile_service import get_company_profile
+from ..services.girocode_service import konto_aus_firmendaten
 from .components.message_bar import report
 from .date_input import DateInput
 from .layouts import ContentSurface, PageHeader, configure_form_layout, set_button_role
@@ -101,6 +105,16 @@ class ProgramSettingsPanel(QWidget):
         lock_row.addWidget(self.lock_date)
         lock_row.addStretch()
         form.addRow("Abgeschlossener Zeitraum", lock_row)
+        # GiroCode: Standard aus; erscheint nur mit echten Firmendaten und gueltiger IBAN.
+        self.girocode_box = QCheckBox("GiroCode (QR-Code zum Bezahlen) auf Überweisungs-Rechnungen")
+        self.girocode_hint = QLabel("")
+        self.girocode_hint.setObjectName("muted")
+        self.girocode_hint.setWordWrap(True)
+        girocode_column = QVBoxLayout()
+        girocode_column.setSpacing(2)
+        girocode_column.addWidget(self.girocode_box)
+        girocode_column.addWidget(self.girocode_hint)
+        form.addRow("Rechnung", girocode_column)
         # Belegausgabe: was beim Erstellen automatisch entsteht; alles andere per Knopf
         # "PDF" / "Als Excel" auf der Belegkarte.
         self.auto_output_boxes: dict[tuple[str, str], QCheckBox] = {}
@@ -145,6 +159,8 @@ class ProgramSettingsPanel(QWidget):
             self.default_rhythm.setValue(get_default_rhythm_weeks(session))
             self.payment_term.setValue(get_payment_term_days(session))
             self._storage_root = get_storage_root(session)
+            self.girocode_box.setChecked(is_girocode_enabled(session))
+            konto = konto_aus_firmendaten(get_company_profile(session))
             lock_date = get_lock_date(session)
             self.lock_enabled_box.setChecked(lock_date is not None)
             self.lock_date.setEnabled(lock_date is not None)
@@ -157,6 +173,12 @@ class ProgramSettingsPanel(QWidget):
         finally:
             session.close()
         self.storage_root_label.setText(str(self._storage_root) if self._storage_root else "–")
+        self.girocode_hint.setText(
+            "Erscheint erst, wenn unter Verwaltung → Firmendaten echte Angaben und eine IBAN mit gültiger "
+            "Prüfziffer stehen."
+            if konto is None
+            else f"Konto im Code: {konto.name}, IBAN {konto.iban} – muss zur Bankverbindung auf dem Briefbogen passen."
+        )
 
     def _lock_toggled(self, checked: bool) -> None:
         self.lock_date.setEnabled(checked)
@@ -183,6 +205,7 @@ class ProgramSettingsPanel(QWidget):
             if self._storage_root is not None:
                 set_storage_root(session, self._storage_root)
             set_lock_date(session, self.lock_date.iso_date() if self.lock_enabled_box.isChecked() else None)
+            set_girocode_enabled(session, self.girocode_box.isChecked())
             for document_type in AUTO_OUTPUT_TYPES:
                 set_auto_outputs(
                     session,

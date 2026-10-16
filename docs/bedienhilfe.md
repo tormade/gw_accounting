@@ -205,6 +205,14 @@ bearbeiten" fuehrt ins Formular und wieder zurueck. Neue Eintraege legen
 "Neu" bzw. "Neuer Artikel" (oder Strg+N) an. Die Reiter "Aktiv / Archiviert /
 Alle" grenzen die Liste ein.
 
+Jeder Kunde hat eine Kundennummer (K-00001, K-00002 ...). Fuer einen neuen
+Kunden ist die naechste freie Nummer vorgeschlagen; sie laesst sich
+ueberschreiben, darf aber nicht doppelt vergeben sein. Die Kundenkarte zeigt
+sie oben, und die Kundensuche findet Kunden auch ueber die Nummer. Die Zahlart
+waehlt man aus "SEPA-Lastschrift", "Überweisung" oder "Bar" - genau diese
+Schreibweisen steuern Zahlungshinweis und Faelligkeit auf der Rechnung; eine
+eigene Schreibweise bleibt moeglich.
+
 Ungespeicherte Aenderungen gehen nicht verloren: Beim Wechsel fragt das
 Programm "Speichern / Verwerfen / Abbrechen". Bei einer Preisaenderung zeigt
 es, wie viele offene Bestellungen und Kundensortimente betroffen sind;
@@ -233,6 +241,14 @@ Factur-X) versendbar sein. Unter Verwaltung -> Firmendaten muessen dafuer
 USt-IdNr, Steuernummer und IBAN echte Werte enthalten - erst dann laesst
 sich der Schalter "E-Rechnung fuer neue Rechnungen aktivieren" einschalten.
 Solange er aus ist, aendert sich am gewohnten Rechnungs-PDF nichts.
+
+GiroCode: Unter Verwaltung -> Einstellungen laesst sich ein QR-Code zum
+Bezahlen auf Rechnungen mit Zahlart Ueberweisung einschalten (Standard: aus).
+Der Kunde scannt ihn mit der Banking-App; Empfaenger, IBAN, Betrag und
+Rechnungsnummer sind dann ausgefuellt. Er erscheint nur mit echten
+Firmendaten und einer IBAN mit gueltiger Pruefziffer; die Einstellung zeigt,
+welches Konto im Code steht - bitte mit der Bankverbindung auf dem Briefbogen
+vergleichen.
 
 ## Windows
 

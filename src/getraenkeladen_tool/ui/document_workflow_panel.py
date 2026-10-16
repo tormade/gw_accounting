@@ -72,6 +72,8 @@ DOCUMENT_RETURN_COLUMNS = ("Pfandart", "Menge", "Pfand €", "Gutschrift €")
 # Vorbelegung des Betragsfelds; ueber die Haekchen-Checkbox bleibt die Pauschale
 # an/aus, der Betrag selbst ist danach frei aenderbar (z. B. 4,50 EUR).
 DEFAULT_DELIVERY_FEE_CENTS = 390
+# Artikelbezug unsichtbar an der Zeile, wie der Steuersatz (UserRole).
+PRODUCT_ID_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
 def _format_euro_amount(cents: int) -> str:
@@ -518,6 +520,7 @@ class DocumentWorkflowPanel(QWidget):
                         resolve_line_unit_price(line),
                         line.deposit_cents,
                         line_vat_rate(line),
+                        getattr(line, "product_id", None),
                     )
                 for deposit_return in order.deposit_returns:
                     self._append_return(deposit_return.name, deposit_return.quantity, deposit_return.deposit_cents)
@@ -804,6 +807,7 @@ class DocumentWorkflowPanel(QWidget):
                     unit_price_cents=self._parse_euro_cents(price_item.text() if price_item is not None else "0"),
                     deposit_cents=self._parse_euro_cents(deposit_item.text() if deposit_item is not None else "0"),
                     vat_rate_percent=self._row_vat_rate(row),
+                    product_id=name_item.data(PRODUCT_ID_ROLE),
                 )
             )
         return items
@@ -889,6 +893,7 @@ class DocumentWorkflowPanel(QWidget):
         unit_price_cents: int,
         deposit_cents: int,
         vat_rate_percent: float = 19.0,
+        product_id: int | None = None,
     ) -> None:
         row = self.lines_table.rowCount()
         self.lines_table.blockSignals(True)
@@ -905,6 +910,7 @@ class DocumentWorkflowPanel(QWidget):
             if column == 0:
                 # Steuersatz unsichtbar an der Zeile, damit er bis zum Beleg erhalten bleibt.
                 item.setData(Qt.ItemDataRole.UserRole, float(vat_rate_percent))
+                item.setData(PRODUCT_ID_ROLE, product_id)
             if column == 4:
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.lines_table.setItem(row, column, item)
@@ -1156,7 +1162,9 @@ class InvoicePanel(DocumentWorkflowPanel):
         ):
             return None
         for item in content.line_items:
-            self._append_line(item.name, item.quantity, item.unit_price_cents, item.deposit_cents, item.vat_rate_percent)
+            self._append_line(
+                item.name, item.quantity, item.unit_price_cents, item.deposit_cents, item.vat_rate_percent, item.product_id
+            )
         for item in content.deposit_returns:
             self._append_return(item.name, item.quantity, item.deposit_cents)
         self._set_delivery_fee_enabled(content.delivery_fee_enabled)

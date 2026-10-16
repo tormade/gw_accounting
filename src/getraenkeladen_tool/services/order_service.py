@@ -454,6 +454,7 @@ def delivery_note_content(session: Session, order_id: int) -> DeliveryNoteConten
                 unit_price_cents=line.unit_price_cents,
                 deposit_cents=line.deposit_cents,
                 vat_rate_percent=line.vat_rate_percent,
+                product_id=line.product_id,
             )
             for line in snapshot
             if line.line_type == "position"
@@ -508,6 +509,7 @@ def _document_line_items(order: Order) -> list[DocumentLineItem]:
             unit_price_cents=resolve_line_unit_price(line),
             deposit_cents=line.deposit_cents,
             vat_rate_percent=line_vat_rate(line),
+            product_id=line.product_id,
         )
         for line in order.lines
     ]

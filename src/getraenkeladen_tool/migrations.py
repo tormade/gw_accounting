@@ -301,6 +301,40 @@ def migration_10_zahlungsart_und_ausbuchung(connection) -> None:
     )
 
 
+def migration_11_kundennummer(connection) -> None:
+    """Kundennummer; bestehende Kunden bekommen K-00001 ... in der Reihenfolge ihrer Anlage."""
+    if "customers" not in set(inspect(connection).get_table_names()):
+        return
+    _add_columns(connection, "customers", {"customer_number": "VARCHAR(30)"})
+    connection.execute(
+        text("UPDATE customers SET customer_number = 'K-' || printf('%05d', id) WHERE customer_number IS NULL OR customer_number = ''")
+    )
+    connection.execute(
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_customers_customer_number "
+            "ON customers (customer_number) WHERE customer_number IS NOT NULL"
+        )
+    )
+
+
+def migration_12_artikelbezug_belegzeilen(connection) -> None:
+    """Belegzeilen bekommen den Artikel; Altzeilen nur bei eindeutigem Namen."""
+    if "document_lines" not in set(inspect(connection).get_table_names()):
+        return
+    _add_columns(connection, "document_lines", {"product_id": "INTEGER REFERENCES products(id)"})
+    if "products" not in set(inspect(connection).get_table_names()):
+        return
+    connection.execute(
+        text(
+            "UPDATE document_lines SET product_id = ("
+            "  SELECT MIN(products.id) FROM products WHERE products.name = document_lines.name"
+            ") WHERE product_id IS NULL AND line_type = 'position' AND ("
+            "  SELECT COUNT(*) FROM products WHERE products.name = document_lines.name"
+            ") = 1"
+        )
+    )
+
+
 def _add_columns(connection, table: str, columns: dict[str, str]) -> None:
     if table not in set(inspect(connection).get_table_names()):
         return
@@ -321,6 +355,8 @@ MIGRATIONS = (
     migration_8_belegausgabe,
     migration_9_hinweis_bei_bestellung,
     migration_10_zahlungsart_und_ausbuchung,
+    migration_11_kundennummer,
+    migration_12_artikelbezug_belegzeilen,
 )
 
 

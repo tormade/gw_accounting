@@ -21,6 +21,7 @@ from .components.message_bar import report
 from ..models import Customer
 from ..schemas import CustomerCreate
 from ..services.customer_service import (
+    suggest_customer_number,
     archive_customer,
     create_customer,
     list_customer_changes,
@@ -31,6 +32,7 @@ from ..services.customer_service import (
 )
 from .date_input import DateInput, to_display_date
 from .components.data_table import DataTable, configure_columns, connect_search_enter
+from .components.choice_field import ChoiceField
 from .components.list_export import export_list_button
 from .components.object_card import CardSection
 from .layouts import AdaptiveStack, ask_unsaved_changes, bind_table_height, ContentSurface, PageHeader, WorkspaceCard, configure_form_layout, set_button_role, set_equal_button_widths
@@ -48,6 +50,8 @@ CUSTOMER_PANEL_ACTIONS = {
     "chooseCustomerFolderButton": "Ordner wählen",
 }
 CUSTOMER_COLUMNS = ("Name", "Adresse", "Nächster Kontakt", "Status")
+# Diese Schreibweisen erkennen Fusstext und Faelligkeit sicher (kern/regeln/zahlung.py).
+PAYMENT_METHOD_CHOICES = ("SEPA-Lastschrift", "Überweisung", "Bar")
 CUSTOMER_LIST_FILTERS = (("aktiv", "Aktiv"), ("archiviert", "Archiviert"), ("alle", "Alle"))
 CUSTOMER_PANEL_SECTIONS = ("1. Kunden erfassen", "2. Bestehende Kunden prüfen")
 CUSTOMER_PANEL_HELP_TEXT = (
@@ -96,6 +100,8 @@ class CustomerPanel(QWidget):
 
         self.customer_name = QLineEdit()
         self.customer_name.setPlaceholderText("z. B. Cafe Nord")
+        self.customer_number = QLineEdit()
+        self.customer_number.setPlaceholderText("wird vorgeschlagen, z. B. K-00012")
         self.folder_path = QLineEdit()
         self.folder_path.setPlaceholderText("Kundenordner")
         self.folder_path.setMinimumWidth(0)
@@ -110,8 +116,9 @@ class CustomerPanel(QWidget):
         self.contact_email.setPlaceholderText("kontakt@kunde.de")
         self.invoice_email = QLineEdit()
         self.invoice_email.setPlaceholderText("rechnung@kunde.de (falls abweichend)")
-        self.payment_method = QLineEdit()
-        self.payment_method.setPlaceholderText("z. B. SEPA oder Überweisung")
+        # Feste Auswahl, damit Fusstext und Faelligkeit sicher erkannt werden;
+        # eine eigene Schreibweise (z. B. aus dem Import) bleibt erhalten.
+        self.payment_method = ChoiceField(PAYMENT_METHOD_CHOICES, "Zahlart wählen")
         self.opening_hours = QLineEdit()
         self.opening_hours.setPlaceholderText("z. B. Mo-Fr 08:00-16:00")
         self.internal_notes = QLineEdit()
@@ -171,6 +178,7 @@ class CustomerPanel(QWidget):
         form = QFormLayout()
         configure_form_layout(form)
         form.addRow("Kunde", self.customer_name)
+        form.addRow("Kundennummer", self.customer_number)
         form.addRow("Kundenordner", self._folder_row())
         form.addRow("Adresse", self.address)
         form.addRow("Nächster Kontakt", self.next_contact_date)
@@ -431,6 +439,7 @@ class CustomerPanel(QWidget):
                 return
             self.current_customer_id = customer.id
             self.customer_name.setText(customer.name)
+            self.customer_number.setText(customer.customer_number or "")
             self.folder_path.setText(customer.folder_path)
             self.address.setText(customer.address or "")
             self.phone.setText(customer.phone or "")
@@ -520,6 +529,7 @@ class CustomerPanel(QWidget):
     def _payload_from_form(self) -> CustomerCreate:
         return CustomerCreate(
             name=self.customer_name.text().strip(),
+            customer_number=self.customer_number.text().strip() or None,
             folder_path=self.folder_path.text().strip(),
             address=self.address.text().strip() or None,
             phone=self.phone.text().strip() or None,
@@ -537,18 +547,28 @@ class CustomerPanel(QWidget):
             order_hint=self.order_hint.text().strip() or None,
         )
 
+    def _suggested_customer_number(self) -> str:
+        if self.session_factory is None:
+            return ""
+        session = self.session_factory()
+        try:
+            return suggest_customer_number(session)
+        finally:
+            session.close()
+
     def new_customer(self) -> None:
         if not self.confirm_leave_form():
             return
         self.current_customer_id = None
         self.customer_name.clear()
+        self.customer_number.setText(self._suggested_customer_number())
         self.folder_path.clear()
         self.address.clear()
         self.phone.clear()
         self.contact_name.clear()
         self.contact_email.clear()
         self.invoice_email.clear()
-        self.payment_method.clear()
+        self.payment_method.setText("")
         self.next_contact_date.set_iso_date(None)
         self.delivery_notes.clear()
         self.opening_hours.clear()
@@ -629,6 +649,7 @@ class CustomerPanel(QWidget):
         return {
             "id": self.current_customer_id,
             "name": self.customer_name.text(),
+            "customer_number": self.customer_number.text(),
             "folder_path": self.folder_path.text(),
             "address": self.address.text(),
             "phone": self.phone.text(),
@@ -651,6 +672,7 @@ class CustomerPanel(QWidget):
         return {
             "id": customer.id,
             "name": customer.name,
+            "customer_number": customer.customer_number or "",
             "folder_path": customer.folder_path,
             "address": customer.address or "",
             "phone": customer.phone or "",
@@ -672,6 +694,7 @@ class CustomerPanel(QWidget):
     def _apply_snapshot(self, snapshot: dict) -> None:
         self.current_customer_id = snapshot["id"]
         self.customer_name.setText(snapshot["name"])
+        self.customer_number.setText(snapshot.get("customer_number", ""))
         self.folder_path.setText(snapshot["folder_path"])
         self.address.setText(snapshot["address"])
         self.phone.setText(snapshot["phone"])

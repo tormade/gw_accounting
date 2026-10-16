@@ -16,6 +16,8 @@ class Customer(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
+    # Vorgeschlagen (K-00001 ...), frei ueberschreibbar, eindeutig (Migration 11).
+    customer_number: Mapped[str | None] = mapped_column(String(30), nullable=True)
     folder_path: Mapped[str] = mapped_column(String(500))
     address: Mapped[str | None] = mapped_column(Text(), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(100), nullable=True)
@@ -210,6 +212,9 @@ class DocumentLine(Base):
     total_cents: Mapped[int] = mapped_column(Integer())
     sort_order: Mapped[int] = mapped_column(Integer(), default=0)
     vat_rate_percent: Mapped[float] = mapped_column(Float(), default=DEFAULT_VAT_RATE_PERCENT)
+    # Artikelbezug (Dolibarr fk_product): Name/Preis bleiben Snapshot, der Bezug
+    # haelt Auswertungen auch nach einer Umbenennung zusammen. Leer bei Freitext.
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), nullable=True)
 
     document: Mapped[Document] = relationship(back_populates="lines")
 
