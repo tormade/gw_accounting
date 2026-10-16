@@ -280,6 +280,11 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
   - Artikelbezug an Belegzeilen (Migration 12, Dolibarr fk_product): Rechnung, Lieferschein, Gutschrift und Ruecklauf tragen den Artikel mit; Altzeilen werden nur bei eindeutigem Namen verknuepft. Mengen je Artikel zaehlen dadurch auch nach einer Umbenennung zusammen.
   - GiroCode (EPC-QR) auf Ueberweisungs-Rechnungen: Standard aus; erscheint nur mit echten Firmendaten (nicht TESTDATEN) und IBAN mit gueltiger Pruefziffer. Die Einstellung zeigt das Konto im Code zum Abgleich mit dem Briefbogen (dessen IBAN steht nur im Bild).
   - Nachweis: 700 Tests gruen.
+- Echte Datenbank umgestellt (2026-10-16, `~/.getraenkeladen_tool/data/getraenkeladen.db`):
+  - Vorher eigene Sicherung `~/.getraenkeladen_tool/sicherungen/Sicherung_Getraenke_2026-10-16_1437.zip` (plus automatische Startsicherung). Schema 7 -> 12, Integritaetspruefung ok.
+  - Stammdaten-Import aus den verknuepften Listen: 861 Kunden aktualisiert (jetzt 789 mit Telefon, 83 mit Rechnungs-Mail, 858 mit Rhythmus und Prioritaet, 7 mit Abo, alle mit Kundennummer), 698 Artikel aktualisiert (4 mit 7 %), 3503 Aenderungen im Protokoll. Keine neuen Kunden/Artikel.
+  - Auffaellig: 3 Kundenzeilen und 5 Artikelzeilen in den Listen tragen einen Namen, den es dort schon gibt; bei jedem Import gewinnt die spaetere Zeile. Bitte in den Listen bereinigen oder Namen unterscheiden.
+  - Firmenprofil weiter TESTDATEN, E-Rechnung bleibt fuer die Demo an (Entscheidung Thomas); GiroCode aus.
 - Odoo-Abgleich 2026-10-11 (`docs/odoo-abgleich-2026-10-11.md`): bestaetigt die Gesamtpruefung, neue Ideen O1–O15 (u. a. Anruf erledigt + naechsten planen, Zahlungsdialog mit Differenz, Sperrdatum, Nummernvorschlag mit Datum, Hinweis beim Bestellen, Liste als Excel).
 - Vorschlag Belegausgabe (`docs/vorschlag-belegausgabe-2026-10-11.md`): Belege ohne Dateien speichern, PDF per Knopf bzw. Automatik je Belegart, Rechnungs-PDF festschreiben, Excel nur noch auf Wunsch. Wartet auf Thomas' Freigabe.
 - Echten Windows-Kundenordner fuer den naechsten Anwender-Smoke vorbereiten.
