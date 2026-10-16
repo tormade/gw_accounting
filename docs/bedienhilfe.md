@@ -29,7 +29,9 @@ die ausfuehrlichere Version.
   oben rechts einen Button "Zurueck zur Verwaltung". Unter "Einstellungen":
   Fenstergroesse beim Start, Standard-Rhythmus (Wochen) fuer Kunden ohne
   eigenen Rhythmus, Zahlungsziel bei Ueberweisung, Ablageordner der
-  Kundenordner und welche Dateien beim Erstellen automatisch entstehen.
+  Kundenordner, welche Dateien beim Erstellen automatisch entstehen und bis
+  zu welchem Datum Rechnungen festgeschrieben sind. Unter "Datenbank":
+  Sicherung auf USB-Stick und Zurueckholen.
 
 ## Listen und Karten
 
@@ -160,7 +162,13 @@ PDF laut Einstellungen im Kundenordner, bei aktiver E-Rechnung auch als
 E-Rechnung). Der
 offene Posten wird storniert, die Bestellung kann danach mit einer neuen
 Rechnungsnummer abgerechnet werden. Sind schon Zahlungen erfasst, muessen sie
-vorher geloescht werden. Datumsfelder lassen sich per Kalender oder direkt im Format
+vorher geloescht werden.
+
+Unter Verwaltung -> Einstellungen laesst sich ein Zeitraum abschliessen
+("Rechnungen festschreiben bis", z. B. nach der Umsatzsteuer-Voranmeldung
+das Monatsende). Rechnungen und Gutschriften bis zu diesem Datum lassen sich
+dann nicht mehr loeschen - das Programm bietet nur noch "Stornieren" an. Ohne
+Haekchen bleibt es wie bisher: Loeschen ist mit Hinweis moeglich. Datumsfelder lassen sich per Kalender oder direkt im Format
 TT.MM.JJJJ ausfuellen, zum Beispiel 21.06.2026.
 
 ## Kunden und Produkte pflegen
@@ -213,5 +221,19 @@ gemeinsam genutzter Ordner ist erst danach sinnvoll auszuprobieren.
 ## Datensicherung
 
 Bei jedem Programmstart legt die App automatisch eine Kopie der Datenbank im
-Ordner `data/backups` neben der Datenbank an. Die neuesten 30 Kopien bleiben
-erhalten.
+Ordner `data/backups` neben der Datenbank an. Aufbewahrt werden die Kopien
+von heute, je Tag die letzte fuer 30 Tage und je Monat die letzte fuer 12
+Monate.
+
+Diese Kopien liegen auf demselben Rechner. Fuer den Ernstfall (Festplatte
+defekt, Diebstahl) unter Verwaltung -> Datenbank "Jetzt sichern ..." nutzen
+und einen USB-Stick oder ein anderes Laufwerk waehlen. Es entsteht eine
+ZIP-Datei `Sicherung_Getraenke_<Datum>_<Uhrzeit>.zip` mit der geprueften
+Datenbank und - wenn das Haekchen gesetzt ist - den Kundenordnern mit allen
+Excel- und PDF-Dateien. Der Zielordner wird fuer das naechste Mal gemerkt;
+die Seite zeigt, wann zuletzt von Hand gesichert wurde.
+
+"Sicherung zurueckholen ..." spielt eine solche ZIP-Datei (oder eine Kopie aus
+`data/backups`) wieder ein. Vorher sichert das Programm den aktuellen Stand;
+danach muss es neu gestartet werden. Die Kundenordner werden dabei nicht
+veraendert - wer Dateien aus der ZIP braucht, kopiert sie von Hand heraus.

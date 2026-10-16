@@ -48,6 +48,10 @@ DEFAULT_RHYTHM_SETTING_KEY = "kunden.standard_rhythmus_wochen"
 DEFAULT_RHYTHM_WEEKS = 4
 PAYMENT_TERM_SETTING_KEY = "rechnung.zahlungsziel_tage"
 STORAGE_ROOT_SETTING_KEY = "ablage.arbeitsordner"
+LOCK_DATE_SETTING_KEY = "belege.festgeschrieben_bis"
+# Sicherung von Hand: zuletzt gewaehlter Zielordner (z. B. USB-Stick) und Zeitpunkt.
+BACKUP_TARGET_SETTING_KEY = "sicherung.zielordner"
+LAST_BACKUP_SETTING_KEY = "sicherung.letzte"
 
 
 def get_window_size_option(session: Session) -> str:
@@ -100,6 +104,15 @@ def ensure_storage_root(session: Session, current_dir: Path) -> Path:
         root = current_dir
         set_storage_root(session, root)
     return root
+
+
+def get_lock_date(session: Session) -> str | None:
+    """Rechnungen/Gutschriften bis zu diesem Datum (ISO) sind festgeschrieben; None = aus."""
+    return get_setting(session, LOCK_DATE_SETTING_KEY) or None
+
+
+def set_lock_date(session: Session, iso_date: str | None) -> None:
+    set_setting(session, LOCK_DATE_SETTING_KEY, iso_date or None)
 
 
 # Belegausgabe: was beim Erstellen automatisch entsteht (Vorschlag Belegausgabe).

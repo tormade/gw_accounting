@@ -133,3 +133,61 @@ def test_full_reset_buttons_use_the_stronger_critical_role():
     assert panel.reset_all_button.property("role") == "critical"
     assert panel.delete_order_button.property("role") == "danger"
     assert panel.delete_document_button.property("role") == "danger"
+
+
+def test_backup_now_writes_zip_with_customer_folders_and_remembers_target(tmp_path, monkeypatch):
+    # Plan R5: Sicherung auf Knopfdruck, z. B. auf einen USB-Stick.
+    _app()
+    import zipfile
+
+    from getraenkeladen_tool.services.settings_service import set_storage_root
+    from getraenkeladen_tool.ui.data_admin_panel import DataAdminPanel
+
+    session_factory, config, _ = _factory_with_data(tmp_path)
+    session = session_factory()
+    set_storage_root(session, tmp_path)
+    session.close()
+    (tmp_path / "Kunden" / "Cafe Nord").mkdir(parents=True)
+    (tmp_path / "Kunden" / "Cafe Nord" / "RG-1.pdf").write_bytes(b"%PDF")
+    panel = DataAdminPanel(session_factory=session_factory, config=config)
+    panel.refresh()
+    monkeypatch.setattr(panel, "ask_backup_target", lambda start: tmp_path / "Stick")
+    panel.include_customer_folders_box.setChecked(True)
+
+    panel.backup_now()
+
+    archives = list((tmp_path / "Stick").glob("Sicherung_Getraenke_*.zip"))
+    assert len(archives) == 1
+    with zipfile.ZipFile(archives[0]) as bundle:
+        assert "Kunden/Cafe Nord/RG-1.pdf" in bundle.namelist()
+    assert "Letzte Sicherung" in panel.backup_status_label.text()
+    seen = []
+    monkeypatch.setattr(panel, "ask_backup_target", lambda start: seen.append(start))
+    panel.backup_now()
+    assert seen == [tmp_path / "Stick"]
+
+
+def test_restore_asks_twice_then_restores_and_requests_restart(tmp_path, monkeypatch):
+    _app()
+    from getraenkeladen_tool.services.backup_service import create_manual_backup
+    from getraenkeladen_tool.ui.data_admin_panel import DataAdminPanel
+
+    session_factory, config, _ = _factory_with_data(tmp_path)
+    archive = create_manual_backup(config.database_path, tmp_path / "Stick")
+    session = session_factory()
+    session.add(Customer(name="Später angelegt", folder_path=str(tmp_path / "x")))
+    session.commit()
+    session.close()
+    panel = DataAdminPanel(session_factory=session_factory, config=config)
+    restarts = []
+    monkeypatch.setattr(panel, "ask_backup_source", lambda: archive)
+    monkeypatch.setattr(panel, "_confirm", lambda title, message: True)
+    monkeypatch.setattr(panel, "request_restart", lambda safety_copy: restarts.append(safety_copy.exists()))
+
+    panel.restore_from_backup()
+
+    session = session_factory()
+    names = [customer.name for customer in session.query(Customer).all()]
+    session.close()
+    assert names == ["Cafe Nord"]
+    assert restarts == [True]

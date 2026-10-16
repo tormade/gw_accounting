@@ -7,7 +7,7 @@ Konfiguration (AppSetting), kein Code.
 
 from pathlib import Path
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QDate, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -25,16 +25,19 @@ from ..services.settings_service import (
     WINDOW_SIZE_OPTIONS,
     get_auto_outputs,
     get_default_rhythm_weeks,
+    get_lock_date,
     get_payment_term_days,
     get_storage_root,
     get_window_size_option,
     set_auto_outputs,
     set_default_rhythm_weeks,
+    set_lock_date,
     set_payment_term_days,
     set_storage_root,
     set_window_size_option,
 )
 from .components.message_bar import report
+from .date_input import DateInput
 from .layouts import ContentSurface, PageHeader, configure_form_layout, set_button_role
 
 
@@ -86,6 +89,18 @@ class ProgramSettingsPanel(QWidget):
         form.addRow("Rhythmus, wenn beim Kunden keiner steht", self.default_rhythm)
         form.addRow("Zahlungsziel bei Überweisung", self.payment_term)
         form.addRow("Ablageordner (enthält „Kunden“)", root_row)
+        # Festschreibung (Odoo-Sperrdatum): Rechnungen/Gutschriften bis zu diesem Datum
+        # lassen sich nicht mehr loeschen, nur stornieren. Ohne Haekchen: wie bisher.
+        self.lock_enabled_box = QCheckBox("Rechnungen festschreiben bis")
+        self.lock_date = DateInput()
+        self.lock_date.setMaximumDate(QDate.currentDate())
+        self.lock_date.setEnabled(False)
+        self.lock_enabled_box.toggled.connect(self._lock_toggled)
+        lock_row = QHBoxLayout()
+        lock_row.addWidget(self.lock_enabled_box)
+        lock_row.addWidget(self.lock_date)
+        lock_row.addStretch()
+        form.addRow("Abgeschlossener Zeitraum", lock_row)
         # Belegausgabe: was beim Erstellen automatisch entsteht; alles andere per Knopf
         # "PDF" / "Als Excel" auf der Belegkarte.
         self.auto_output_boxes: dict[tuple[str, str], QCheckBox] = {}
@@ -100,7 +115,9 @@ class ProgramSettingsPanel(QWidget):
         layout.addLayout(form)
 
         hint = QLabel(
-            "Der Ablageordner gilt nach dem nächsten Programmstart. Die Fenstergröße wird sofort übernommen."
+            "Der Ablageordner gilt nach dem nächsten Programmstart. Die Fenstergröße wird sofort übernommen. "
+            "Festgeschriebene Rechnungen und Gutschriften lassen sich nicht mehr löschen, nur stornieren "
+            "(z. B. nach Abgabe der Umsatzsteuer-Voranmeldung)."
         )
         hint.setObjectName("muted")
         hint.setWordWrap(True)
@@ -128,6 +145,11 @@ class ProgramSettingsPanel(QWidget):
             self.default_rhythm.setValue(get_default_rhythm_weeks(session))
             self.payment_term.setValue(get_payment_term_days(session))
             self._storage_root = get_storage_root(session)
+            lock_date = get_lock_date(session)
+            self.lock_enabled_box.setChecked(lock_date is not None)
+            self.lock_date.setEnabled(lock_date is not None)
+            if lock_date is not None:
+                self.lock_date.set_iso_date(lock_date)
             for document_type in AUTO_OUTPUT_TYPES:
                 assets = get_auto_outputs(session, document_type)
                 for asset in ("pdf", "excel"):
@@ -135,6 +157,13 @@ class ProgramSettingsPanel(QWidget):
         finally:
             session.close()
         self.storage_root_label.setText(str(self._storage_root) if self._storage_root else "–")
+
+    def _lock_toggled(self, checked: bool) -> None:
+        self.lock_date.setEnabled(checked)
+        if checked and not self.lock_date.iso_date():
+            # Vorschlag: Ende des Vormonats (typisch nach der Voranmeldung).
+            today = QDate.currentDate()
+            self.lock_date.setDate(QDate(today.year(), today.month(), 1).addDays(-1))
 
     def choose_storage_root(self) -> None:
         start = str(self._storage_root or Path.home())
@@ -153,6 +182,7 @@ class ProgramSettingsPanel(QWidget):
             set_payment_term_days(session, self.payment_term.value())
             if self._storage_root is not None:
                 set_storage_root(session, self._storage_root)
+            set_lock_date(session, self.lock_date.iso_date() if self.lock_enabled_box.isChecked() else None)
             for document_type in AUTO_OUTPUT_TYPES:
                 set_auto_outputs(
                     session,

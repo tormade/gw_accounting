@@ -11,6 +11,7 @@ import logging
 
 from sqlalchemy.orm import Session
 
+from ..kern.regeln.festschreibung import ist_festgeschrieben
 from ..models import (
     Customer,
     CustomerAssortmentItem,
@@ -27,9 +28,43 @@ from ..models import (
     Product,
     ProductAlias,
 )
+from .settings_service import get_lock_date
 
 
 _logger = logging.getLogger("getraenkeladen_tool.loeschen")
+
+
+class LockedDocumentError(ValueError):
+    """Ein Beleg liegt im festgeschriebenen Zeitraum (Verwaltung -> Einstellungen)."""
+
+
+def locked_document_numbers(
+    session: Session, *, order_id: int | None = None, document_id: int | None = None
+) -> list[str]:
+    """Belegnummern im festgeschriebenen Zeitraum; ohne Filter alle."""
+    lock_date = get_lock_date(session)
+    if lock_date is None:
+        return []
+    query = session.query(Document)
+    if order_id is not None:
+        query = query.filter(Document.order_id == order_id)
+    if document_id is not None:
+        query = query.filter(Document.id == document_id)
+    return [
+        document.document_number
+        for document in query.order_by(Document.document_number)
+        if ist_festgeschrieben(document.document_type, document.document_date or document.delivery_date, lock_date)
+    ]
+
+
+def _refuse_locked(session: Session, **filters) -> None:
+    numbers = locked_document_numbers(session, **filters)
+    if numbers:
+        shown = ", ".join(numbers[:5]) + (" …" if len(numbers) > 5 else "")
+        raise LockedDocumentError(
+            f"{shown} {'ist' if len(numbers) == 1 else 'sind'} festgeschrieben (Verwaltung → Einstellungen) "
+            "und kann nicht gelöscht werden – bitte stornieren."
+        )
 
 
 def _log_document_deletion(session: Session, document_ids: list[int], reason: str) -> None:
@@ -159,6 +194,7 @@ def delete_document(session: Session, document_id: int) -> bool:
     exists = session.query(Document).filter(Document.id == document_id).count() > 0
     if not exists:
         return False
+    _refuse_locked(session, document_id=document_id)
     _log_document_deletion(session, [document_id], "Verwaltung")
     _delete_document_dependents(session, [document_id])
     session.query(Document).filter(Document.id == document_id).delete(
@@ -185,6 +221,7 @@ def delete_order(session: Session, order_id: int) -> bool:
     exists = session.query(Order).filter(Order.id == order_id).count() > 0
     if not exists:
         return False
+    _refuse_locked(session, order_id=order_id)
     document_ids = [
         row[0]
         for row in session.query(Document.id).filter(Document.order_id == order_id).all()
@@ -207,6 +244,7 @@ def delete_order(session: Session, order_id: int) -> bool:
 
 
 def _delete_transactional_tables(session: Session) -> ResetSummary:
+    _refuse_locked(session)
     summary = ResetSummary(
         orders=session.query(Order).count(),
         documents=session.query(Document).count(),

@@ -1,6 +1,12 @@
+from datetime import datetime
+from pathlib import Path
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
+    QCheckBox,
+    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -17,6 +23,15 @@ from .components.data_table import DataTable, configure_columns
 from ..kern.regeln import status as status_regeln
 from ..config import AppConfig
 from ..services import data_admin_service
+from ..services.backup_service import BackupError, create_manual_backup, restore_backup
+from ..services.settings_service import (
+    BACKUP_TARGET_SETTING_KEY,
+    LAST_BACKUP_SETTING_KEY,
+    get_setting,
+    get_storage_root,
+    set_setting,
+)
+from .file_open import open_in_file_manager
 from .date_input import to_display_date
 from .components.message_bar import report
 from .layouts import bind_table_height, ContentSurface, PageHeader, WorkspaceCard, set_button_role
@@ -33,7 +48,13 @@ DATA_ADMIN_HELP_TEXT = (
     "stehen; \"Komplette Datenbank zurücksetzen\" löscht wirklich alles.\n\n"
     "Beide sind extra abgesichert: erst eine Rückfrage, dann muss \"LÖSCHEN\" eingetippt "
     "werden. Excel-/PDF-Dateien im Kundenordner bleiben in jedem Fall erhalten - nur die "
-    "Datenbank wird geändert."
+    "Datenbank wird geändert.\n\n"
+    "Sicherung: Bei jedem Start legt das Programm selbst eine Kopie an. \"Jetzt sichern …\" "
+    "schreibt zusätzlich eine ZIP-Datei an einen Ort Ihrer Wahl, am besten auf einen "
+    "USB-Stick oder ein anderes Laufwerk. \"Sicherung zurückholen …\" ersetzt die Datenbank "
+    "durch eine solche Sicherung; der aktuelle Stand wird vorher gesichert.\n\n"
+    "Ist unter Verwaltung → Einstellungen ein Zeitraum festgeschrieben, lassen sich "
+    "Rechnungen und Gutschriften daraus nicht mehr löschen, nur stornieren."
 )
 
 
@@ -80,6 +101,7 @@ class DataAdminPanel(QWidget):
         )
 
         layout.addWidget(self._info_card())
+        layout.addWidget(self._backup_card())
 
         refresh_button = QPushButton("Aktualisieren")
         refresh_button.setObjectName("refreshDataAdminButton")
@@ -182,6 +204,35 @@ class DataAdminPanel(QWidget):
         card.layout.addWidget(tables_label)
         return card
 
+    def _backup_card(self) -> WorkspaceCard:
+        card = WorkspaceCard(
+            "Sicherung",
+            "Bei jedem Start sichert das Programm die Datenbank selbst (heute alle Starts, "
+            "je Tag eine für 30 Tage, je Monat eine für 12 Monate). Für den Ernstfall "
+            "zusätzlich regelmäßig auf einen USB-Stick oder ein anderes Laufwerk sichern.",
+        )
+        self.include_customer_folders_box = QCheckBox("Kundenordner (Excel/PDF) mitsichern")
+        self.include_customer_folders_box.setChecked(True)
+        card.layout.addWidget(self.include_customer_folders_box)
+        self.backup_now_button = QPushButton("Jetzt sichern …")
+        set_button_role(self.backup_now_button, "primary")
+        self.backup_now_button.clicked.connect(self.backup_now)
+        self.restore_button = QPushButton("Sicherung zurückholen …")
+        set_button_role(self.restore_button, "secondary")
+        self.restore_button.clicked.connect(self.restore_from_backup)
+        self.open_backups_button = QPushButton("Automatische Sicherungen zeigen")
+        set_button_role(self.open_backups_button, "quiet")
+        self.open_backups_button.clicked.connect(self.open_automatic_backups)
+        actions = QHBoxLayout()
+        actions.addWidget(self.backup_now_button)
+        actions.addWidget(self.restore_button)
+        actions.addWidget(self.open_backups_button)
+        actions.addStretch()
+        card.layout.addLayout(actions)
+        self.backup_status_label = self._hint("Noch keine Sicherung von Hand.")
+        card.layout.addWidget(self.backup_status_label)
+        return card
+
     def _table(self, columns: tuple[str, ...]) -> QTableWidget:
         table = DataTable(0, len(columns))
         table.setHorizontalHeaderLabels(columns)
@@ -229,6 +280,7 @@ class DataAdminPanel(QWidget):
         self._fill_orders(orders)
         self._fill_documents(documents)
         self._update_buttons()
+        self._show_backup_status()
         self.status_label.setText(
             f"{len(orders)} Bestellungen und {len(documents)} Belege in der Datenbank."
         )
@@ -342,8 +394,14 @@ class DataAdminPanel(QWidget):
         session = self.session_factory()
         try:
             invoice_ids = data_admin_service.active_invoice_ids(session, order_id=order_id, document_id=document_id)
+            locked = data_admin_service.locked_document_numbers(session, order_id=order_id, document_id=document_id)
         finally:
             session.close()
+        if locked:
+            # Festgeschrieben: Loeschen wird gar nicht erst angeboten, nur Stornieren.
+            if self.ask_cancel_locked(locked) and invoice_ids:
+                self.cancel_invoice_requested.emit(invoice_ids[0])
+            return False
         if not invoice_ids:
             return True
         choice = self.ask_cancel_instead()
@@ -372,10 +430,43 @@ class DataAdminPanel(QWidget):
             return "delete"
         return "abort"
 
+    def ask_cancel_locked(self, numbers: list[str]) -> bool:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setWindowTitle("Festgeschrieben")
+        box.setText(f"{', '.join(numbers)}: festgeschrieben – kann nicht gelöscht werden.")
+        box.setInformativeText(
+            "Rechnungen bis zum Datum unter Verwaltung → Einstellungen sind abgeschlossen. "
+            "Eine falsche Rechnung wird storniert (Gutschrift)."
+        )
+        cancel_button = box.addButton("Stattdessen stornieren", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        return box.clickedButton() == cancel_button
+
+    def _refuse_reset_if_locked(self) -> bool:
+        if self.session_factory is None:
+            return False
+        session = self.session_factory()
+        try:
+            locked = data_admin_service.locked_document_numbers(session)
+        finally:
+            session.close()
+        if locked:
+            QMessageBox.information(
+                self,
+                "Festgeschrieben",
+                f"Es gibt festgeschriebene Rechnungen ({len(locked)}), deshalb wird nichts gelöscht. "
+                "Die Festschreibung lässt sich unter Verwaltung → Einstellungen aufheben.",
+            )
+        return bool(locked)
+
     def show_help(self) -> None:
         QMessageBox.information(self, "Hilfe: Datenbank & Zurücksetzen", DATA_ADMIN_HELP_TEXT)
 
     def reset_transactional_data(self) -> None:
+        if self._refuse_reset_if_locked():
+            return
         message = (
             "Wirklich ALLE Bestellungen, Rechnungen, Lieferscheine und offenen Posten löschen?\n\n"
             "Kunden und Artikel bleiben erhalten. Bereits erzeugte Dateien im Kundenordner "
@@ -392,6 +483,8 @@ class DataAdminPanel(QWidget):
         )
 
     def reset_all_data(self) -> None:
+        if self._refuse_reset_if_locked():
+            return
         message = (
             "Wirklich die KOMPLETTE Datenbank zurücksetzen?\n\n"
             "Alle Bestellungen, Belege, offenen Posten, Kunden, Artikel und Prüfpunkte werden "
@@ -437,6 +530,105 @@ class DataAdminPanel(QWidget):
                 f"Artikel: {result.products}."
             )
         report(self, " ".join(line for line in success_message.splitlines() if line))
+
+    # -- Sicherung ---------------------------------------------------------
+    def _setting(self, key: str) -> str | None:
+        if self.session_factory is None:
+            return None
+        session = self.session_factory()
+        try:
+            return get_setting(session, key)
+        finally:
+            session.close()
+
+    def _show_backup_status(self) -> None:
+        last = self._setting(LAST_BACKUP_SETTING_KEY)
+        if last:
+            stamp, _sep, target = last.partition("|")
+            self.backup_status_label.setText(f"Letzte Sicherung von Hand: {stamp} → {target}")
+        else:
+            self.backup_status_label.setText("Noch keine Sicherung von Hand.")
+
+    def backup_now(self) -> None:
+        if self.session_factory is None or self.config is None:
+            return
+        remembered = self._setting(BACKUP_TARGET_SETTING_KEY)
+        target = self.ask_backup_target(Path(remembered) if remembered else Path.home())
+        if target is None:
+            return
+        session = self.session_factory()
+        try:
+            root = get_storage_root(session)
+        finally:
+            session.close()
+        customer_root = (root or Path.cwd()) / "Kunden" if self.include_customer_folders_box.isChecked() else None
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            archive = create_manual_backup(self.config.database_path, Path(target), customer_root=customer_root)
+        except (BackupError, OSError) as error:
+            QMessageBox.critical(self, "Sicherung fehlgeschlagen", f"Die Sicherung konnte nicht geschrieben werden.\n\nGrund: {error}")
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        session = self.session_factory()
+        try:
+            set_setting(session, BACKUP_TARGET_SETTING_KEY, str(target))
+            set_setting(session, LAST_BACKUP_SETTING_KEY, f"{datetime.now():%d.%m.%Y %H:%M}|{archive}")
+        finally:
+            session.close()
+        self._show_backup_status()
+        report(self, f"Sicherung gespeichert: {archive}")
+
+    def ask_backup_target(self, start: Path) -> Path | None:
+        folder = QFileDialog.getExistingDirectory(self, "Wohin soll gesichert werden?", str(start))
+        return Path(folder) if folder else None
+
+    def restore_from_backup(self) -> None:
+        if self.config is None:
+            return
+        source = self.ask_backup_source()
+        if source is None:
+            return
+        message = (
+            f"Die Datenbank durch diese Sicherung ersetzen?\n\n{source}\n\n"
+            "Alles, was seit dieser Sicherung erfasst wurde, ist danach nicht mehr in der Datenbank. "
+            "Der aktuelle Stand wird vorher automatisch gesichert. Die Dateien in den Kundenordnern "
+            "werden nicht verändert.\n\nDanach muss das Programm neu gestartet werden."
+        )
+        if not self._confirm("Sicherung zurückholen", message):
+            return
+        try:
+            safety_copy = restore_backup(self.config.database_path, Path(source))
+        except (BackupError, OSError) as error:
+            QMessageBox.critical(
+                self, "Zurückholen nicht möglich", f"Die Datenbank wurde nicht verändert.\n\nGrund: {error}"
+            )
+            return
+        self.request_restart(safety_copy)
+
+    def ask_backup_source(self) -> Path | None:
+        path, _filter = QFileDialog.getOpenFileName(
+            self, "Sicherung auswählen", str(Path.home()), "Sicherungen (*.zip *.db)"
+        )
+        return Path(path) if path else None
+
+    def request_restart(self, safety_copy: Path) -> None:
+        QMessageBox.information(
+            self,
+            "Sicherung zurückgeholt",
+            "Die Sicherung ist eingespielt. Der vorherige Stand liegt hier:\n"
+            f"{safety_copy}\n\nDas Programm wird jetzt beendet - bitte neu starten.",
+        )
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
+    def open_automatic_backups(self) -> None:
+        if self.config is None:
+            return
+        folder = self.config.database_path.parent / "backups"
+        folder.mkdir(parents=True, exist_ok=True)
+        open_in_file_manager(folder)
 
     # -- Bestaetigung ------------------------------------------------------
     def _confirm(self, title: str, message: str) -> bool:

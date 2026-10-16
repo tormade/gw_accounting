@@ -263,6 +263,12 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
   - Jede Zahlung hat eine Zahlungsart (Ueberweisung, Lastschrift, Bar, Sonstiges; vorbelegt aus der Zahlart des Belegs).
   - Ist die Zahlung kleiner als der Rest, kann der Rest mit Grund ausgebucht werden (Skonto, Bankgebuehr, Forderungsausfall, Sonstiges); die Rechnung ist dann bezahlt, Grund und Betrag stehen bei den Zahlungen. Loeschen der Zahlung nimmt die Ausbuchung zurueck (Migration 10).
   - Nachweis: 664 Tests gruen.
+- Punkt 5.2 "Sicherung" erledigt (2026-10-16):
+  - Automatische Sicherung beim Start nach Alter statt Anzahl: alle von heute (hoechstens 10), je Tag die letzte fuer 30 Tage, je Monat die letzte fuer 12 Monate (vorher nur die letzten 30 Starts).
+  - Verwaltung -> Datenbank: "Jetzt sichern ..." schreibt eine ZIP-Datei (gepruefte Datenbank ueber die SQLite-Backup-API, auf Wunsch die Kundenordner) an einen frei waehlbaren Ort, merkt sich den Zielordner und zeigt die letzte Sicherung. "Sicherung zurueckholen ..." prueft die Datei (lesbar, unbeschaedigt, Datenbank dieses Programms), sichert vorher den aktuellen Stand und beendet danach das Programm zum Neustart; Kundenordner werden nicht ueberschrieben.
+- Punkt 5.3 "Festgeschrieben bis" erledigt (2026-10-16, Odoo-Sperrdatum):
+  - Einstellung "Rechnungen festschreiben bis" (Haekchen + Datum, Vorschlag Ende Vormonat). Rechnungen und Gutschriften bis zu diesem Datum lassen sich nicht loeschen - weder einzeln noch mit der Bestellung noch ueber "Zuruecksetzen"; angeboten wird nur Stornieren. Ohne Haekchen gilt weiter E1. Kernregel `kern/regeln/festschreibung.py`.
+  - Nachweis: 676 Tests gruen.
 - Odoo-Abgleich 2026-10-11 (`docs/odoo-abgleich-2026-10-11.md`): bestaetigt die Gesamtpruefung, neue Ideen O1–O15 (u. a. Anruf erledigt + naechsten planen, Zahlungsdialog mit Differenz, Sperrdatum, Nummernvorschlag mit Datum, Hinweis beim Bestellen, Liste als Excel).
 - Vorschlag Belegausgabe (`docs/vorschlag-belegausgabe-2026-10-11.md`): Belege ohne Dateien speichern, PDF per Knopf bzw. Automatik je Belegart, Rechnungs-PDF festschreiben, Excel nur noch auf Wunsch. Wartet auf Thomas' Freigabe.
 - Echten Windows-Kundenordner fuer den naechsten Anwender-Smoke vorbereiten.
