@@ -253,6 +253,12 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
   - Behoben: "PDF neu erzeugen" mit aktiver E-Rechnung (falsch platzierter Parameter), Pruefung "leere Dateiauswahl".
   - Bedienhilfe: Abschnitt "Belege und Dateien", Rechnungsdatum, Steuersatz, Einstellungen.
   - Nachweis: 648 Tests gruen.
+- Punkt 4 "Tagesarbeit" erledigt (2026-10-16):
+  - "Anruf erledigt" auf Uebersicht und Kundenkarte: Ergebnis (bestellt / kein Bedarf / nicht erreicht / Rueckruf), Notiz, naechster Kontakt vorgeschlagen (Kernregel `kern/regeln/wiedervorlage.py`: heute + Rhythmus Wochen, bei "nicht erreicht" naechster Buerotag, Samstag zaehlt). Kontaktverlauf (Tabelle `customer_contacts`) im Reiter "Kontakte", Zeile "Wiedervorlage" auf der Kundenkarte.
+  - Neue oder geaenderte Bestellung setzt den naechsten Kontakt auf Lieferdatum + Rhythmus (wie die Excel-Liste) und merkt die letzte Lieferung; Aenderungen werden protokolliert.
+  - "Hinweis bei Bestellung" am Kunden (Migration 9), gelbes Band im Bestell-Editor.
+  - Tagesdruck: Ladeliste (Summe je Artikel, Stopps in Tour-Reihenfolge) + alle Lieferscheine des Tages in einem PDF; "Tagesdruck" in der Lieferscheinliste, "Heute drucken" auf der Uebersicht; Ablage im Ablageordner unter "Tagesdruck".
+  - Nachweis: 660 Tests gruen.
 - Odoo-Abgleich 2026-10-11 (`docs/odoo-abgleich-2026-10-11.md`): bestaetigt die Gesamtpruefung, neue Ideen O1–O15 (u. a. Anruf erledigt + naechsten planen, Zahlungsdialog mit Differenz, Sperrdatum, Nummernvorschlag mit Datum, Hinweis beim Bestellen, Liste als Excel).
 - Vorschlag Belegausgabe (`docs/vorschlag-belegausgabe-2026-10-11.md`): Belege ohne Dateien speichern, PDF per Knopf bzw. Automatik je Belegart, Rechnungs-PDF festschreiben, Excel nur noch auf Wunsch. Wartet auf Thomas' Freigabe.
 - Echten Windows-Kundenordner fuer den naechsten Anwender-Smoke vorbereiten.

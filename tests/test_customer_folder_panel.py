@@ -97,7 +97,7 @@ def test_customer_folder_panel_enables_actions_from_snapshot_state(tmp_path: Pat
     assert panel.customer_invoice_warning_label.text() == "–"
     # Feldraster wie auf den anderen Karten: Beschriftung links, Wert rechts.
     assert [label.text() for label in panel.customer_field_titles] == [
-        "Adresse", "Kontakt", "Zahlart", "Lieferhinweise", "Ablage", "Belege", "Offene Rechnungen",
+        "Adresse", "Kontakt", "Zahlart", "Lieferhinweise", "Ablage", "Belege", "Offene Rechnungen", "Wiedervorlage",
     ]
     assert panel.customer_address_label.objectName() == "fieldValue"
     assert panel.delivery_note_button.isEnabled() is False

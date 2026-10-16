@@ -20,6 +20,7 @@ class CustomerCreate(BaseModel):
     priority: int | None = None
     last_delivery_date: str | None = None
     abo_note: str | None = None
+    order_hint: str | None = None
     is_active: bool = True
     source_file: str | None = None
     source_row: int | None = None

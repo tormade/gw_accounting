@@ -20,6 +20,8 @@ from PySide6.QtWidgets import (
 from .components.format import euro
 from .components.data_table import DataTable, configure_columns, connect_search_enter
 from ..services.belegausgabe_service import beleg_ausgeben, file_state
+from ..services.daily_print_service import build_daily_print
+from .date_input import ask_date
 from ..services.document_archive_service import document_totals, list_documents_by_type, regenerate_document_asset
 from ..services.document_event_service import describe_event, list_document_events
 from ..services.order_service import latest_order_document_number
@@ -115,7 +117,19 @@ class DocumentArchivePanel(QWidget):
             header_actions_layout.addWidget(self.help_button)
             header_action = header_actions
         else:
-            header_action = self.help_button
+            # Lieferscheine: Tagesdruck (Ladeliste + alle Lieferscheine eines Tages).
+            self.print_day_button = QPushButton("Tagesdruck")
+            set_button_role(self.print_day_button, "secondary")
+            self.print_day_button.clicked.connect(lambda _checked=False: self.print_day())
+            header_actions = QWidget()
+            header_actions_layout = QHBoxLayout(header_actions)
+            header_actions_layout.setContentsMargins(0, 0, 0, 0)
+            header_actions_layout.setSpacing(8)
+            header_actions_layout.addWidget(self.print_day_button)
+            header_actions_layout.addWidget(self.help_button)
+            header_action = header_actions
+        # Ablage fuer den Tagesdruck, relativ zum Ablageordner (Einstellungen).
+        self.daily_print_dir = Path("Tagesdruck")
         layout.addWidget(PageHeader(page_title, "", header_action))
 
         self.search_field = QLineEdit()
@@ -175,6 +189,28 @@ class DocumentArchivePanel(QWidget):
         self.document_table.itemDoubleClicked.connect(lambda _item: self.request_card_for_selected())
         connect_search_enter(self.search_field, self.document_table, self.request_card_for_selected)
         self.refresh_archive()
+
+    def print_day(self) -> None:
+        """Ladeliste + alle Lieferscheine eines Tages als ein PDF erzeugen und oeffnen."""
+        target_date = self.ask_print_date()
+        if not target_date or self.session_factory is None:
+            return
+        session = self.session_factory()
+        try:
+            path = build_daily_print(session, target_date, self.daily_print_dir)
+        except ValueError as error:
+            report(self, str(error), "info")
+            return
+        except Exception as error:  # noqa: BLE001 - Meldung statt Absturz
+            report(self, f"Tagesdruck nicht möglich: {error}", "error")
+            return
+        finally:
+            session.close()
+        self._open_url(path, path.name)
+        self.refresh_archive()
+
+    def ask_print_date(self) -> str | None:
+        return ask_date(self, "Tagesdruck", "Lieferscheine vom")
 
     def request_card_for_selected(self) -> None:
         document_id = self._selected_document_id(self.document_table, self.document_ids_by_row, warn=False)

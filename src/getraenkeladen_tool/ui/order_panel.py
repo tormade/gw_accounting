@@ -175,6 +175,11 @@ class OrderPanel(QWidget):
             show_subtitle=True, group_alphabetically=True, list_height=340)
         self.customer_select.setMinimumWidth(320)
         self.customer_summary = QLabel("Noch kein Kunde ausgewählt.")
+        # Hinweis bei Bestellung (am Kunden gepflegt), gelb wie der Sperrhinweis.
+        self.order_hint_band = QLabel("")
+        self.order_hint_band.setObjectName("lockBanner")
+        self.order_hint_band.setWordWrap(True)
+        self.order_hint_band.setVisible(False)
         self.customer_summary.setObjectName("sectionSubtitle")
         self.customer_summary.setWordWrap(True)
         self.product_select = SearchableSelect("Artikel suchen, z. B. Spezi oder Wasser")
@@ -329,6 +334,7 @@ class OrderPanel(QWidget):
         customer_form.addRow("Lieferdatum", self.delivery_date)
         customer_form.addRow("Zeitfenster", self.delivery_slot)
         customer_layout.addLayout(customer_form)
+        customer_layout.addWidget(self.order_hint_band)
         customer_layout.addWidget(self.customer_summary)
         customer_actions = QHBoxLayout()
         customer_actions.addWidget(self.refresh_data_button)
@@ -681,8 +687,12 @@ class OrderPanel(QWidget):
         customer = self.customers_by_id.get(customer_id)
         if customer is None:
             self.customer_summary.setText("Noch kein Kunde ausgewählt.")
+            self.order_hint_band.setVisible(False)
             self.show_customer_assortment([])
             return
+        hint = (getattr(customer, "order_hint", None) or "").strip()
+        self.order_hint_band.setText(f"Hinweis: {hint}")
+        self.order_hint_band.setVisible(bool(hint))
         details = [
             f"Adresse: {customer.address or 'nicht gepflegt'}",
             f"Hinweis: {customer.delivery_notes or 'kein Lieferhinweis'}",

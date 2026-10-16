@@ -35,9 +35,25 @@ class Customer(Base):
     priority: Mapped[int | None] = mapped_column(Integer(), nullable=True)
     last_delivery_date: Mapped[str | None] = mapped_column(String(20), nullable=True)
     abo_note: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    # Hinweis, der bei jeder neuen Bestellung erscheint (wie Odoo sale_warn_msg).
+    order_hint: Mapped[str | None] = mapped_column(Text(), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean(), default=True)
     source_file: Mapped[str | None] = mapped_column(String(500), nullable=True)
     source_row: Mapped[int | None] = mapped_column(Integer(), nullable=True)
+
+
+class CustomerContact(Base):
+    """Kontaktverlauf: ein Anruf mit Ergebnis (wie Odoo-Aktivitaet / Dolibarr AC_TEL)."""
+
+    __tablename__ = "customer_contacts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"))
+    contact_date: Mapped[str] = mapped_column(String(20))
+    result: Mapped[str] = mapped_column(String(30))
+    note: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    next_contact_date: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(30))
 
 
 class Product(Base):

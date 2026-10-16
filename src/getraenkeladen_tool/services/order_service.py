@@ -10,6 +10,7 @@ from ..schemas import DepositReturnCreate, DocumentCreate, DocumentLineItem, Ord
 from ..kern.regeln.beleg import BelegParameter, PfandRueckgabe, Position, berechne_beleg
 from ..kern.regeln.status import BEARBEITEN, LIEFERSCHEIN_ERSTELLEN, RECHNUNG_ERSTELLEN, ist_erlaubt, sperrgrund
 from ..vorgaenge.beleg_erzeugen import beleg_erzeugen
+from .contact_service import apply_delivery_to_planning
 
 
 def create_order(session: Session, payload: OrderCreate) -> Order:
@@ -51,6 +52,8 @@ def create_order(session: Session, payload: OrderCreate) -> Order:
     _append_deposit_returns(order, payload.deposit_returns)
 
     session.add(order)
+    # Wiedervorlage wie in der Excel-Liste: Lieferung + Rhythmus.
+    apply_delivery_to_planning(session, customer, order.delivery_date)
     session.commit()
     return get_order(session, order.id)
 
@@ -97,6 +100,7 @@ def update_order(session: Session, order_id: int, payload: OrderCreate) -> Order
         )
     _append_deposit_returns(order, payload.deposit_returns)
 
+    apply_delivery_to_planning(session, customer, order.delivery_date)
     session.commit()
     return get_order(session, order.id)
 

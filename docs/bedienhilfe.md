@@ -60,6 +60,31 @@ Sekunden, Fehler bleiben stehen, bis man sie schliesst.
 - **Enter** in der Suche oder Liste: Treffer bzw. markierte Zeile oeffnen
 - **Esc**: zurueck (von der Karte zur Liste)
 
+## Anrufliste und Wiedervorlage
+
+- Auf der Übersicht steht unter "Heute anrufen", wer heute (oder in den
+  letzten 14 Tagen) angerufen werden sollte. Nach dem Telefonat die Zeile
+  markieren und "Anruf erledigt" klicken: Ergebnis waehlen (bestellt, kein
+  Bedarf, nicht erreicht, Rückruf vereinbart), Notiz eintragen. Der naechste
+  Kontakt ist vorgeschlagen - aus dem Rhythmus des Kunden in Wochen, bei
+  "nicht erreicht" der naechste Buerotag - und laesst sich aendern.
+- Dasselbe geht auf der Kundenkarte ("Anruf erledigt"). Der Reiter "Kontakte"
+  zeigt den Verlauf, die Zeile "Wiedervorlage" das naechste Datum und den
+  Rhythmus.
+- Eine neue Bestellung schiebt die Wiedervorlage automatisch auf
+  Lieferdatum + Rhythmus, genau wie bisher in der Lieferkunden-Liste.
+- Rhythmus (Wochen), Prioritaet, Abo und "Hinweis bei Bestellung" stehen im
+  Kundenformular. Der Hinweis bei Bestellung (z. B. "nur vormittags liefern")
+  erscheint gelb, sobald fuer diesen Kunden eine Bestellung erfasst wird.
+
+## Tagesdruck und Ladeliste
+
+"Tagesdruck" in der Lieferscheinliste (mit Datumswahl) bzw. "Heute drucken"
+auf der Übersicht erzeugt ein PDF: vorne die Ladeliste (Summe je Artikel und
+alle Stopps in Tour-Reihenfolge, vormittags zuerst), danach alle Lieferscheine
+des Tages. Fehlende Lieferschein-PDFs werden dabei erzeugt. Die Datei liegt im
+Ablageordner unter "Tagesdruck".
+
 ## Bestellung aufnehmen (normaler Ablauf)
 
 1. Auf "Übersicht" oder "Kunden" den Kunden suchen und anklicken.

@@ -123,6 +123,8 @@ class CustomerPanel(QWidget):
         self.priority = QSpinBox()
         self.priority.setRange(0, 9)
         self.priority.setSpecialValueText("–")
+        self.order_hint = QLineEdit()
+        self.order_hint.setPlaceholderText("erscheint bei jeder neuen Bestellung, z. B. Nur vormittags liefern")
         self.abo_note = QLineEdit()
         self.abo_note.setPlaceholderText("z. B. alle 2 Wochen 4 Kisten Adelholzener")
         self.status_label = QLabel("Noch kein Kunde gespeichert.")
@@ -172,6 +174,7 @@ class CustomerPanel(QWidget):
         form.addRow("Adresse", self.address)
         form.addRow("Nächster Kontakt", self.next_contact_date)
         form.addRow("Rhythmus", self.rhythm_weeks)
+        form.addRow("Hinweis bei Bestellung", self.order_hint)
         form.addRow("Lieferhinweise", self.delivery_notes)
         edit_layout.addLayout(form)
 
@@ -439,6 +442,7 @@ class CustomerPanel(QWidget):
             self.rhythm_weeks.setValue(customer.rhythm_weeks or 0)
             self.priority.setValue(customer.priority or 0)
             self.abo_note.setText(customer.abo_note or "")
+            self.order_hint.setText(customer.order_hint or "")
             self._set_additional_details_expanded(self._has_additional_details(customer))
             self.loaded_form_snapshot = self._snapshot_from_customer(customer)
             self.status_label.setText(f"Kunde geladen: {customer.name}")
@@ -527,6 +531,7 @@ class CustomerPanel(QWidget):
             rhythm_weeks=self.rhythm_weeks.value() or None,
             priority=self.priority.value() or None,
             abo_note=self.abo_note.text().strip() or None,
+            order_hint=self.order_hint.text().strip() or None,
         )
 
     def new_customer(self) -> None:
@@ -548,6 +553,7 @@ class CustomerPanel(QWidget):
         self.rhythm_weeks.setValue(0)
         self.priority.setValue(0)
         self.abo_note.clear()
+        self.order_hint.clear()
         self._set_additional_details_expanded(False)
         self.loaded_form_snapshot = self._form_snapshot()
         self.status_label.setText("Neuer Kunde. Erst Speichern übernimmt die Angaben.")
@@ -634,6 +640,7 @@ class CustomerPanel(QWidget):
             "rhythm_weeks": self.rhythm_weeks.value(),
             "priority": self.priority.value(),
             "abo_note": self.abo_note.text(),
+            "order_hint": self.order_hint.text(),
             "additional_details_expanded": self.additional_details_button.isChecked(),
         }
 
@@ -655,6 +662,7 @@ class CustomerPanel(QWidget):
             "rhythm_weeks": customer.rhythm_weeks or 0,
             "priority": customer.priority or 0,
             "abo_note": customer.abo_note or "",
+            "order_hint": customer.order_hint or "",
             "additional_details_expanded": self._has_additional_details(customer),
         }
 
@@ -675,6 +683,7 @@ class CustomerPanel(QWidget):
         self.rhythm_weeks.setValue(snapshot["rhythm_weeks"])
         self.priority.setValue(snapshot["priority"])
         self.abo_note.setText(snapshot["abo_note"])
+        self.order_hint.setText(snapshot["order_hint"])
         self._set_additional_details_expanded(snapshot["additional_details_expanded"])
 
     def _set_additional_details_expanded(self, expanded: bool) -> None:

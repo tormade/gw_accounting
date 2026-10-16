@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -25,6 +26,11 @@ from ..services.report_service import (
     list_orders_for_delivery_date,
 )
 from ..services.workload_service import get_workload_summary
+from ..services.contact_service import record_contact, suggest_next_contact
+from .components.message_bar import report
+from .contact_dialog import ask_contact_result
+from .file_open import open_in_file_manager
+from ..services.daily_print_service import build_daily_print
 from .customer_search_items import customer_search_items
 from .date_input import to_display_date
 from .layouts import bind_table_height, ContentSurface, MetricTile, PageHeader, set_button_role
@@ -50,6 +56,7 @@ class WorkStartPanel(QWidget):
     def __init__(self, session_factory=None) -> None:
         super().__init__()
         self.session_factory = session_factory
+        self.daily_print_dir = Path("Tagesdruck")  # relativ zum Ablageordner
         self.return_items: list[DeliveryReturnWorkItem] = []
         self._is_refreshing = False
         self.customer_select = SearchableSelect("Kundenname eingeben, z. B. Metzgerei oder Cafe",
@@ -141,9 +148,31 @@ class WorkStartPanel(QWidget):
             column.addWidget(heading)
             column.addWidget(table)
             column.addWidget(empty)
+            if table is self.today_deliveries_table:
+                # Tagesdruck: Ladeliste + alle Lieferscheine von heute in einem PDF.
+                self.print_today_button = QPushButton("Heute drucken")
+                set_button_role(self.print_today_button, "secondary")
+                self.print_today_button.clicked.connect(lambda _checked=False: self.print_today())
+                print_row = QHBoxLayout()
+                print_row.addStretch()
+                print_row.addWidget(self.print_today_button)
+                column.addLayout(print_row)
+            if table is self.today_contacts_table:
+                # Odoo "Erledigt und naechste planen": Ergebnis eintragen, Wiedervorlage folgt.
+                self.call_done_button = QPushButton("Anruf erledigt")
+                set_button_role(self.call_done_button, "secondary")
+                self.call_done_button.setEnabled(False)
+                self.call_done_button.clicked.connect(self.call_done)
+                call_row = QHBoxLayout()
+                call_row.addStretch()
+                call_row.addWidget(self.call_done_button)
+                column.addLayout(call_row)
             column.addStretch()
             lists.addLayout(column, 1)
         panel_layout.addLayout(lists)
+        self.today_contacts_table.itemSelectionChanged.connect(
+            lambda: self.call_done_button.setEnabled(bool(self.today_contacts_table.selectedItems()))
+        )
         self.today_deliveries_table.doubleClicked.connect(
             lambda index: self._emit_row_id(self.today_deliveries_table, index.row(), self.order_selected)
         )
@@ -287,6 +316,55 @@ class WorkStartPanel(QWidget):
             if session is not None:
                 session.close()
             self._is_refreshing = False
+
+    def print_today(self) -> None:
+        if self.session_factory is None:
+            return
+        session = self.session_factory()
+        try:
+            path = build_daily_print(session, date.today().isoformat(), self.daily_print_dir)
+        except ValueError as error:
+            report(self, str(error), "info")
+            return
+        except Exception as error:  # noqa: BLE001 - Meldung statt Absturz
+            report(self, f"Tagesdruck nicht möglich: {error}", "error")
+            return
+        finally:
+            session.close()
+        if not open_in_file_manager(path):
+            report(self, f"Tagesdruck gespeichert: {path}", "info")
+
+    def call_done(self) -> None:
+        """Anruf erledigt: Ergebnis protokollieren, naechsten Kontakt setzen, Liste neu laden."""
+        row = self.today_contacts_table.currentRow()
+        item = self.today_contacts_table.item(row, 0) if row >= 0 else None
+        customer_id = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        if customer_id is None or self.session_factory is None:
+            return
+        customer_name = item.text()
+
+        def suggest(result: str) -> str:
+            session = self.session_factory()
+            try:
+                return suggest_next_contact(session, int(customer_id), result)
+            finally:
+                session.close()
+
+        answer = self.ask_contact_result(customer_name, suggest)
+        if answer is None:
+            return
+        result, next_contact_date, note = answer
+        session = self.session_factory()
+        try:
+            contact = record_contact(session, int(customer_id), result, note=note, next_contact_date=next_contact_date)
+            next_text = to_display_date(contact.next_contact_date)
+        finally:
+            session.close()
+        report(self, f"{customer_name}: Anruf erledigt, nächster Kontakt {next_text}.")
+        self.refresh()
+
+    def ask_contact_result(self, customer_name: str, suggest):
+        return ask_contact_result(self, customer_name, suggest)
 
     def _update_metrics(self, session, returns) -> None:
         summary = get_workload_summary(session)

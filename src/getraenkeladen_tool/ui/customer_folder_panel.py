@@ -39,6 +39,10 @@ from .components.banner import ObjectBanner
 from .components.busy import BusyIndicator
 from .components.data_table import DataTable
 from .components.object_card import CardSection
+from ..kern.regeln.wiedervorlage import ERGEBNISSE
+from ..services.contact_service import effective_rhythm_weeks, list_contacts, record_contact, suggest_next_contact
+from .contact_dialog import ask_contact_result
+from .components.message_bar import report
 from .layouts import bind_table_height, ContentSurface, PageHeader, set_button_role
 from .searchable_select import SearchableSelect
 
@@ -46,6 +50,7 @@ from .searchable_select import SearchableSelect
 FOLDER_FILE_COLUMNS = ("Datei", "Art", "Aktion")
 ORDER_COLUMNS = ("Bestellung", "Lieferdatum", "Status")
 ASSORTMENT_COLUMNS = ("Artikel", "Letzte Menge", "Neuer Preis", "Pfand", "Hinweis")
+CONTACT_COLUMNS = ("Datum", "Ergebnis", "Notiz", "Nächster Kontakt")
 CUSTOMER_FOLDER_HELP_TEXT = (
     "Oben suchen oder aus der Liste wählen - auch nach Adresse, Telefon oder Ansprechpartner.\n\n"
     "Übersicht: letzte Mengen als Vorlage für die nächste Bestellung, plus Kundenlage, "
@@ -68,6 +73,16 @@ class CustomerFolderCustomerData:
     contact_email: str | None
     payment_method: str | None
     delivery_notes: str | None
+    next_contact_date: str | None = None
+    rhythm_weeks: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CustomerContactData:
+    contact_date: str
+    result: str
+    note: str | None
+    next_contact_date: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +110,7 @@ class CustomerFolderLoadData:
     quickstart: CustomerQuickstart
     excel_previews: tuple[CustomerFolderExcelPreview, ...]
     invoice_warning: CustomerInvoiceWarning
+    contacts: tuple[CustomerContactData, ...] = ()
 
 
 def _load_customer_context_in_background(session_factory, customer_id: int) -> CustomerFolderLoadData:
@@ -112,6 +128,8 @@ def _load_customer_context_in_background(session_factory, customer_id: int) -> C
                 contact_email=customer.contact_email,
                 payment_method=customer.payment_method,
                 delivery_notes=customer.delivery_notes,
+                next_contact_date=customer.next_contact_date,
+                rhythm_weeks=effective_rhythm_weeks(session, customer),
             ),
             folder_path=snapshot.folder_path,
             folder_exists=snapshot.folder_exists,
@@ -136,6 +154,12 @@ def _load_customer_context_in_background(session_factory, customer_id: int) -> C
                 session,
                 customer.id,
                 target_date=date.today().isoformat(),
+            ),
+            contacts=tuple(
+                CustomerContactData(
+                    entry.contact_date, ERGEBNISSE.get(entry.result, entry.result), entry.note, entry.next_contact_date
+                )
+                for entry in list_contacts(session, customer.id)
             ),
         )
     finally:
@@ -181,6 +205,8 @@ class CustomerFolderPanel(QWidget):
             show_subtitle=True, group_alphabetically=True, list_height=340)
         self.open_folder_button = QPushButton("Kundenordner")
         self.open_file_button = QPushButton("Datei öffnen")
+        self.call_done_button = QPushButton("Anruf erledigt")
+        set_button_role(self.call_done_button, "secondary")
         self.edit_customer_button = QPushButton("Kundendaten bearbeiten")
         set_button_role(self.edit_customer_button, "quiet")
         self.new_order_button = QPushButton("Bestellung neu")
@@ -208,6 +234,7 @@ class CustomerFolderPanel(QWidget):
         self.customer_folder_label = QLabel(LEER)
         self.customer_documents_label = QLabel(LEER)
         self.customer_invoice_warning_label = QLabel(LEER)
+        self.customer_follow_up_label = QLabel(LEER)
         self.customer_next_step_label = QLabel("Nächster Schritt: Kunde suchen.")
         self.customer_next_step_label.setObjectName("nextStepValue")
         self.customer_next_step_label.setMinimumHeight(72)
@@ -219,6 +246,7 @@ class CustomerFolderPanel(QWidget):
             self.customer_folder_label,
             self.customer_documents_label,
             self.customer_invoice_warning_label,
+            self.customer_follow_up_label,
         ):
             label.setObjectName("fieldValue")
             label.setWordWrap(True)
@@ -262,6 +290,7 @@ class CustomerFolderPanel(QWidget):
                 ("Ablage", self.customer_folder_label),
                 ("Belege", self.customer_documents_label),
                 ("Offene Rechnungen", self.customer_invoice_warning_label),
+                ("Wiedervorlage", self.customer_follow_up_label),
             )
         ):
             title_label = QLabel(title)
@@ -283,6 +312,7 @@ class CustomerFolderPanel(QWidget):
             self.invoice_button,
             self.open_file_button,
             self.open_folder_button,
+            self.call_done_button,
             self.edit_customer_button,
             self.new_order_button,
         ):
@@ -311,6 +341,14 @@ class CustomerFolderPanel(QWidget):
         files_layout.addWidget(self.files_table)
         files_layout.addStretch()
         self.customer_context_tabs.addTab(files_tab, "Dateien")
+        contacts_tab = QWidget()
+        contacts_layout = QVBoxLayout(contacts_tab)
+        contacts_layout.setContentsMargins(0, 8, 0, 0)
+        self.contacts_table = self._table(CONTACT_COLUMNS, 180)
+        self.contacts_table.empty_text = "Noch keine Anrufe protokolliert."
+        contacts_layout.addWidget(self.contacts_table)
+        contacts_layout.addStretch()
+        self.customer_context_tabs.addTab(contacts_tab, "Kontakte")
         tabs_section = CardSection()
         tabs_section.layout.addWidget(self.customer_context_tabs)
         layout.addWidget(tabs_section, 1)
@@ -327,6 +365,7 @@ class CustomerFolderPanel(QWidget):
             and self.edit_customer_requested.emit(self.current_customer_id)
         )
         self.new_order_button.clicked.connect(self.request_new_order_for_customer)
+        self.call_done_button.clicked.connect(self.call_done)
         self.open_order_button.clicked.connect(self.request_open_selected_order)
         self.orders_table.itemDoubleClicked.connect(lambda _item: self.request_open_selected_order())
         self.delivery_note_button.clicked.connect(self.request_delivery_note_for_selected_order)
@@ -405,6 +444,47 @@ class CustomerFolderPanel(QWidget):
             excel_previews=result.excel_previews,
             invoice_warning=result.invoice_warning,
         )
+        self.show_contacts(result.contacts)
+
+    def show_contacts(self, contacts) -> None:
+        self.contacts_table.setRowCount(len(contacts))
+        for row, contact in enumerate(contacts):
+            values = (
+                to_display_date(contact.contact_date),
+                contact.result,
+                contact.note or "",
+                to_display_date(contact.next_contact_date) if contact.next_contact_date else "",
+            )
+            for column, value in enumerate(values):
+                self.contacts_table.setItem(row, column, QTableWidgetItem(value))
+
+    def call_done(self) -> None:
+        """Anruf erledigt (wie auf der Uebersicht): Ergebnis, Wiedervorlage, Verlauf."""
+        customer_id = self.current_customer_id
+        if customer_id is None or self.session_factory is None:
+            return
+
+        def suggest(result: str) -> str:
+            session = self.session_factory()
+            try:
+                return suggest_next_contact(session, customer_id, result)
+            finally:
+                session.close()
+
+        answer = self.ask_contact_result(self.inspector.title_label.text(), suggest)
+        if answer is None:
+            return
+        result, next_contact_date, note = answer
+        session = self.session_factory()
+        try:
+            record_contact(session, customer_id, result, note=note, next_contact_date=next_contact_date)
+        finally:
+            session.close()
+        report(self, "Anruf erledigt.")
+        self._start_customer_loading(customer_id)
+
+    def ask_contact_result(self, customer_name: str, suggest):
+        return ask_contact_result(self, customer_name, suggest)
 
     def _show_customer_load_error(self, error: Exception | str) -> None:
         message = str(error).strip() or type(error).__name__
@@ -434,6 +514,7 @@ class CustomerFolderPanel(QWidget):
 
     def clear_customer_context(self, message: str) -> None:
         self.current_customer_id = None
+        self.contacts_table.setRowCount(0)
         self.current_folder_path = None
         self.current_folder_exists = False
         self.has_seed_quantities = False
@@ -452,6 +533,7 @@ class CustomerFolderPanel(QWidget):
             self.customer_folder_label,
             self.customer_documents_label,
             self.customer_invoice_warning_label,
+            self.customer_follow_up_label,
         ):
             label.setText(LEER)
             self._set_label_state(label, "")
@@ -525,6 +607,12 @@ class CustomerFolderPanel(QWidget):
         self._show_payment_method(self._text(getattr(customer, "payment_method", "")))
         self.customer_delivery_notes_label.setText(self._text(getattr(customer, "delivery_notes", "")) or LEER)
         self.customer_folder_label.setText(f"Kundenordner {folder_status}")
+        next_contact = getattr(customer, "next_contact_date", None)
+        rhythm = getattr(customer, "rhythm_weeks", None)
+        follow_up = [to_display_date(next_contact)] if next_contact else []
+        if rhythm:
+            follow_up.append(f"alle {rhythm} Wochen")
+        self.customer_follow_up_label.setText(" · ".join(follow_up) or LEER)
         document_count = getattr(snapshot, "documents_count", len(getattr(snapshot, "documents", [])))
         self.customer_documents_label.setText(
             f"{document_count} Dokumente, {len(snapshot.orders)} Bestellungen"
@@ -629,6 +717,7 @@ class CustomerFolderPanel(QWidget):
         self._set_action_available(self.open_folder_button, can_act and has_folder)
         self._set_action_available(self.open_file_button, can_act and has_file)
         self._set_action_available(self.edit_customer_button, can_act and has_customer)
+        self._set_action_available(self.call_done_button, can_act and has_customer)
         self._set_action_available(self.new_order_button, can_act and has_customer)
         self._set_action_available(self.open_order_button, can_act and has_order)
         if self.has_seed_quantities:

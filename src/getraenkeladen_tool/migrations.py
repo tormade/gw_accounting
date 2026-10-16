@@ -286,6 +286,11 @@ def migration_8_belegausgabe(connection) -> None:
         )
 
 
+def migration_9_hinweis_bei_bestellung(connection) -> None:
+    """Hinweis am Kunden, der bei jeder neuen Bestellung erscheint."""
+    _add_columns(connection, "customers", {"order_hint": "TEXT"})
+
+
 def _add_columns(connection, table: str, columns: dict[str, str]) -> None:
     if table not in set(inspect(connection).get_table_names()):
         return
@@ -304,6 +309,7 @@ MIGRATIONS = (
     migration_6_steuersatz_je_artikel,
     migration_7_rechnungsdatum,
     migration_8_belegausgabe,
+    migration_9_hinweis_bei_bestellung,
 )
 
 

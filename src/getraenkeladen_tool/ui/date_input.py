@@ -60,3 +60,25 @@ def _qdate_from_iso(value: str) -> QDate:
     parsed = parse_display_date(value) or date.today().isoformat()
     year, month, day = (int(part) for part in parsed.split("-"))
     return QDate(year, month, day)
+
+
+def ask_date(parent, title: str, label: str, initial: str | None = None) -> str | None:
+    """Kleiner Dialog: ein Datum waehlen (vorbelegt heute). None bei Abbruch."""
+    from datetime import date as _date
+
+    from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout
+
+    dialog = QDialog(parent)
+    dialog.setWindowTitle(title)
+    form = QFormLayout(dialog)
+    field = DateInput(initial or _date.today().isoformat())
+    form.addRow(label, field)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Drucken")
+    buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Abbrechen")
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    form.addRow(buttons)
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        return None
+    return field.iso_date() or None
