@@ -6,6 +6,8 @@ Werden von der Rechnungskarte benutzt; die Fachlogik liegt in den Services.
 from datetime import date
 
 from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
     QDialog,
     QFormLayout,
     QHBoxLayout,
@@ -18,12 +20,17 @@ from PySide6.QtWidgets import (
 )
 
 from ..kern.regeln.betrag import parse_euro_cents
+from ..kern.regeln.zahlung import ist_sepa, ist_ueberweisung
+from ..services.report_service import PAYMENT_METHODS, WRITE_OFF_REASONS
 from .components.format import euro as _euro
 from .date_input import DateInput
 from .layouts import configure_form_layout, set_button_role
 
 
-def ask_payment(parent: QWidget, document_number: str, remaining_cents: int) -> tuple[int, str, str | None] | None:
+def ask_payment(
+    parent: QWidget, document_number: str, remaining_cents: int, default_method: str | None = None
+) -> tuple[int, str, str | None, str | None, str | None] | None:
+    """(Betrag, Datum, Notiz, Zahlungsart, Grund fuer ausgebuchten Rest oder None)."""
     dialog = QDialog(parent)
     dialog.setWindowTitle(f"Zahlung zu {document_number}")
     layout = QVBoxLayout(dialog)
@@ -31,15 +38,45 @@ def ask_payment(parent: QWidget, document_number: str, remaining_cents: int) -> 
     configure_form_layout(form)
     amount = QLineEdit(f"{remaining_cents / 100:.2f}".replace(".", ","))
     payment_date = DateInput(date.today().isoformat())
+    method = QComboBox()
+    method.addItems(PAYMENT_METHODS)
+    preselect = _method_for(default_method)
+    if preselect:
+        method.setCurrentText(preselect)
     note = QLineEdit()
-    note.setPlaceholderText("z. B. Überweisung, bar, Kontoauszug 12")
+    note.setPlaceholderText("z. B. Kontoauszug 12")
     form.addRow("Betrag €", amount)
     form.addRow("Datum", payment_date)
+    form.addRow("Zahlungsart", method)
     form.addRow("Notiz", note)
     layout.addLayout(form)
     hint = QLabel(f"Noch offen: {_euro(remaining_cents)}")
     hint.setObjectName("muted")
     layout.addWidget(hint)
+    # Differenz-Behandlung wie Odoo: Rest offen lassen oder mit Grund ausbuchen.
+    difference_row = QHBoxLayout()
+    write_off = QCheckBox("Rest ausbuchen:")
+    reason = QComboBox()
+    reason.addItems(WRITE_OFF_REASONS)
+    difference_row.addWidget(write_off)
+    difference_row.addWidget(reason)
+    difference_row.addStretch()
+    difference_box = QWidget()
+    difference_box.setLayout(difference_row)
+    difference_box.setVisible(False)
+    layout.addWidget(difference_box)
+
+    def update_difference() -> None:
+        try:
+            cents = parse_euro_cents(amount.text())
+        except ValueError:
+            difference_box.setVisible(False)
+            return
+        rest = remaining_cents - cents
+        difference_box.setVisible(0 < rest < remaining_cents)
+        write_off.setText(f"Rest {_euro(max(rest, 0))} ausbuchen:")
+
+    amount.textChanged.connect(lambda _text: update_difference())
     buttons = QHBoxLayout()
     save = QPushButton("Zahlung speichern")
     set_button_role(save, "primary")
@@ -49,7 +86,7 @@ def ask_payment(parent: QWidget, document_number: str, remaining_cents: int) -> 
     buttons.addStretch()
     buttons.addWidget(cancel)
     layout.addLayout(buttons)
-    result: list[tuple[int, str, str | None]] = []
+    result: list[tuple] = []
 
     def accept() -> None:
         try:
@@ -60,7 +97,15 @@ def ask_payment(parent: QWidget, document_number: str, remaining_cents: int) -> 
         if cents <= 0:
             hint.setText("Bitte einen Betrag größer 0 eingeben.")
             return
-        result.append((cents, payment_date.iso_date() or date.today().isoformat(), note.text().strip() or None))
+        result.append(
+            (
+                cents,
+                payment_date.iso_date() or date.today().isoformat(),
+                note.text().strip() or None,
+                method.currentText(),
+                reason.currentText() if difference_box.isVisible() and write_off.isChecked() else None,
+            )
+        )
         dialog.accept()
 
     save.clicked.connect(accept)
@@ -129,3 +174,14 @@ def confirm_overpayment(parent: QWidget, overpaid_cents: int, remaining_cents: i
         QMessageBox.StandardButton.No,
     )
     return answer == QMessageBox.StandardButton.Yes
+
+
+def _method_for(payment_method: str | None) -> str | None:
+    """Zahlart des Kunden -> vorbelegte Zahlungsart im Dialog."""
+    if ist_sepa(payment_method):
+        return "Lastschrift"
+    if ist_ueberweisung(payment_method):
+        return "Überweisung"
+    if "bar" in (payment_method or "").lower():
+        return "Bar"
+    return None

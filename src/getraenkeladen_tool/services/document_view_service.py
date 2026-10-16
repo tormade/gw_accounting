@@ -34,6 +34,7 @@ class CardPayment:
     payment_date: str
     amount_cents: int
     note: str | None
+    method: str | None = None
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,8 @@ class DocumentCardData:
     vat_groups: list[tuple[float, int]] = field(default_factory=list)
     # Rechnungs-/Belegdatum (Ausstellung), getrennt vom Lieferdatum.
     document_date: str | None = None
+    write_off_cents: int = 0
+    write_off_reason: str | None = None
     # Belegausgabe: schon erzeugt, aber verschwunden (nicht: nie erzeugt).
     pdf_missing: bool = False
     excel_missing: bool = False
@@ -195,8 +198,10 @@ def _fill_invoice(session: Session, document: Document, data: DocumentCardData, 
     data.open_item_id = item.id
     data.due_date = item.due_date
     data.paid_cents = paid
-    data.remaining_cents = 0 if item.status == "storniert" else max(item.amount_cents - paid, 0)
-    data.payments = [CardPayment(p.id, p.payment_date, p.amount_cents, p.note) for p in payments]
+    data.remaining_cents = 0 if item.status == "storniert" else max(item.amount_cents - paid - (item.write_off_cents or 0), 0)
+    data.payments = [CardPayment(p.id, p.payment_date, p.amount_cents, p.note, p.method) for p in payments]
+    data.write_off_cents = item.write_off_cents or 0
+    data.write_off_reason = item.write_off_reason
     if item.status in ("storniert", "bezahlt"):
         data.status_key = item.status
     elif item.due_date and item.due_date < today:

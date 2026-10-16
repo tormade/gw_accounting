@@ -259,6 +259,10 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
   - "Hinweis bei Bestellung" am Kunden (Migration 9), gelbes Band im Bestell-Editor.
   - Tagesdruck: Ladeliste (Summe je Artikel, Stopps in Tour-Reihenfolge) + alle Lieferscheine des Tages in einem PDF; "Tagesdruck" in der Lieferscheinliste, "Heute drucken" auf der Uebersicht; Ablage im Ablageordner unter "Tagesdruck".
   - Nachweis: 660 Tests gruen.
+- Punkt 5.1 "Zahlung mit Differenz" erledigt (2026-10-16, Odoo payment_difference_handling):
+  - Jede Zahlung hat eine Zahlungsart (Ueberweisung, Lastschrift, Bar, Sonstiges; vorbelegt aus der Zahlart des Belegs).
+  - Ist die Zahlung kleiner als der Rest, kann der Rest mit Grund ausgebucht werden (Skonto, Bankgebuehr, Forderungsausfall, Sonstiges); die Rechnung ist dann bezahlt, Grund und Betrag stehen bei den Zahlungen. Loeschen der Zahlung nimmt die Ausbuchung zurueck (Migration 10).
+  - Nachweis: 664 Tests gruen.
 - Odoo-Abgleich 2026-10-11 (`docs/odoo-abgleich-2026-10-11.md`): bestaetigt die Gesamtpruefung, neue Ideen O1–O15 (u. a. Anruf erledigt + naechsten planen, Zahlungsdialog mit Differenz, Sperrdatum, Nummernvorschlag mit Datum, Hinweis beim Bestellen, Liste als Excel).
 - Vorschlag Belegausgabe (`docs/vorschlag-belegausgabe-2026-10-11.md`): Belege ohne Dateien speichern, PDF per Knopf bzw. Automatik je Belegart, Rechnungs-PDF festschreiben, Excel nur noch auf Wunsch. Wartet auf Thomas' Freigabe.
 - Echten Windows-Kundenordner fuer den naechsten Anwender-Smoke vorbereiten.

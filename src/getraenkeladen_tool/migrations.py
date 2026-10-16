@@ -291,6 +291,16 @@ def migration_9_hinweis_bei_bestellung(connection) -> None:
     _add_columns(connection, "customers", {"order_hint": "TEXT"})
 
 
+def migration_10_zahlungsart_und_ausbuchung(connection) -> None:
+    """Zahlungsart je Zahlung, ausgebuchter Rest am offenen Posten."""
+    _add_columns(connection, "payments", {"method": "VARCHAR(30)"})
+    _add_columns(
+        connection,
+        "open_items",
+        {"write_off_cents": "INTEGER DEFAULT 0 NOT NULL", "write_off_reason": "VARCHAR(50)"},
+    )
+
+
 def _add_columns(connection, table: str, columns: dict[str, str]) -> None:
     if table not in set(inspect(connection).get_table_names()):
         return
@@ -310,6 +320,7 @@ MIGRATIONS = (
     migration_7_rechnungsdatum,
     migration_8_belegausgabe,
     migration_9_hinweis_bei_bestellung,
+    migration_10_zahlungsart_und_ausbuchung,
 )
 
 

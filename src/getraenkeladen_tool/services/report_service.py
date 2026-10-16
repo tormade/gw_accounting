@@ -126,7 +126,7 @@ def get_customer_invoice_warning(session: Session, customer_id: int, target_date
         open_count=len(items),
         due_count=due_count,
         overdue_count=overdue_count,
-        amount_cents=sum(max(item.amount_cents - paid_cents(session, item.id), 0) for item in items),
+        amount_cents=sum(remaining_cents(session, item) for item in items),
     )
 
 
@@ -191,6 +191,18 @@ def list_payments(session: Session, open_item_id: int) -> list[Payment]:
     )
 
 
+# Gruende fuer einen ausgebuchten Rest (Odoo "als voll bezahlt markieren", Dolibarr close_code).
+WRITE_OFF_REASONS = ("Skonto", "Bankgebühr", "Forderungsausfall", "Sonstiges")
+PAYMENT_METHODS = ("Überweisung", "Lastschrift", "Bar", "Sonstiges")
+
+
+def remaining_cents(session: Session, open_item: OpenItem) -> int:
+    """Noch offen = Betrag - Zahlungen - ausgebuchter Rest (storniert: 0)."""
+    if open_item.status == "storniert":
+        return 0
+    return max(open_item.amount_cents - paid_cents(session, open_item.id) - (open_item.write_off_cents or 0), 0)
+
+
 class OverpaymentError(ValueError):
     """Zahlung uebersteigt den offenen Rest - erst nach ausdruecklicher Bestaetigung erfassen."""
 
@@ -210,6 +222,8 @@ def record_payment(
     payment_date: str | None = None,
     note: str | None = None,
     allow_overpayment: bool = False,
+    method: str | None = None,
+    write_off_reason: str | None = None,
 ) -> OpenItem:
     """Zahlungseingang erfassen; der Status folgt aus der Summe aller Zahlungen.
 
@@ -222,18 +236,31 @@ def record_payment(
         raise ValueError("Die Rechnung ist storniert. Zahlungen sind nicht mehr möglich.")
     if amount_cents <= 0:
         raise ValueError("Bitte einen Betrag größer 0 eingeben.")
-    remaining_cents = max(open_item.amount_cents - paid_cents(session, open_item.id), 0)
-    if amount_cents > remaining_cents and not allow_overpayment:
-        raise OverpaymentError(amount_cents - remaining_cents, remaining_cents)
+    remaining = remaining_cents(session, open_item)
+    if amount_cents > remaining and not allow_overpayment:
+        raise OverpaymentError(amount_cents - remaining, remaining)
+    if write_off_reason is not None and write_off_reason not in WRITE_OFF_REASONS:
+        raise ValueError("Unbekannter Grund für das Ausbuchen.")
     session.add(
         Payment(
             open_item_id=open_item.id,
             payment_date=payment_date or date.today().isoformat(),
             amount_cents=amount_cents,
+            method=(method or "").strip() or None,
             note=(note or "").strip() or None,
             created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         )
     )
+    if write_off_reason and amount_cents < remaining:
+        # Rest mit Grund ausbuchen: Rechnung gilt danach als bezahlt.
+        open_item.write_off_cents = remaining - amount_cents
+        open_item.write_off_reason = write_off_reason
+        log_document_event(
+            session,
+            open_item.document_id,
+            "rest_ausgebucht",
+            f"{_format_cents(open_item.write_off_cents)} EUR ({write_off_reason})",
+        )
     session.flush()
     _sync_open_item_status(session, open_item)
     log_document_event(session, open_item.document_id, "zahlung_erfasst", f"{_format_cents(amount_cents)} EUR")
@@ -249,6 +276,10 @@ def delete_payment(session: Session, payment_id: int) -> OpenItem:
         raise ValueError("Zahlung wurde nicht gefunden.")
     open_item = session.get(OpenItem, payment.open_item_id)
     log_document_event(session, open_item.document_id, "zahlung_geloescht", f"{_format_cents(payment.amount_cents)} EUR")
+    if open_item.write_off_cents:
+        # Der ausgebuchte Rest gehoerte zu dieser Zahlung - mit ihr zurueck.
+        open_item.write_off_cents = 0
+        open_item.write_off_reason = None
     _logger.warning("Zahlung gelöscht: %s, %s €", open_item.document_number, _format_cents(payment.amount_cents))
     session.delete(payment)
     session.flush()
@@ -261,7 +292,7 @@ def delete_payment(session: Session, payment_id: int) -> OpenItem:
 def _sync_open_item_status(session: Session, open_item: OpenItem) -> None:
     if open_item.status == "storniert":
         return
-    paid = paid_cents(session, open_item.id)
+    paid = paid_cents(session, open_item.id) + (open_item.write_off_cents or 0)
     if paid <= 0:
         open_item.status = "offen"
     elif paid < open_item.amount_cents:
@@ -275,7 +306,7 @@ def mark_open_item_paid(session: Session, open_item_id: int) -> OpenItem:
     open_item = session.get(OpenItem, open_item_id)
     if open_item is None:
         raise ValueError("Offener Posten wurde nicht gefunden.")
-    remaining = open_item.amount_cents - paid_cents(session, open_item.id)
+    remaining = remaining_cents(session, open_item)
     if remaining > 0:
         return record_payment(session, open_item.id, remaining)
     open_item.status = "bezahlt"
@@ -418,7 +449,7 @@ def _invoice_work_item(item: OpenItem, target_date: str | None, paid: int = 0) -
         status=item.status,
         status_bucket=_invoice_status_bucket(item, target_date),
         paid_cents=paid,
-        remaining_cents=max(item.amount_cents - paid, 0) if item.status != "storniert" else 0,
+        remaining_cents=max(item.amount_cents - paid - (item.write_off_cents or 0), 0) if item.status != "storniert" else 0,
         document_id=item.document_id,
     )
 

@@ -17,6 +17,7 @@ EVENT_LABELS = {
     "datei_erzeugt": "Datei erzeugt",
     "zahlung_erfasst": "Zahlung erfasst",
     "zahlung_geloescht": "Zahlung gelöscht",
+    "rest_ausgebucht": "Rest ausgebucht",
     "storniert": "Storniert",
 }
 

@@ -226,6 +226,10 @@ class OpenItem(Base):
     amount_cents: Mapped[int] = mapped_column(Integer())
     payment_method: Mapped[str] = mapped_column(String(50))
     status: Mapped[str] = mapped_column(String(30), default="offen")
+    # Ausgebuchter Rest (Skonto, Bankgebuehr, Forderungsausfall ...) wie Odoo
+    # "als voll bezahlt markieren" / Dolibarr close_code.
+    write_off_cents: Mapped[int] = mapped_column(Integer(), default=0)
+    write_off_reason: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
 
 class DocumentEvent(Base):
@@ -253,6 +257,8 @@ class Payment(Base):
     open_item_id: Mapped[int] = mapped_column(ForeignKey("open_items.id"))
     payment_date: Mapped[str] = mapped_column(String(20))
     amount_cents: Mapped[int] = mapped_column(Integer())
+    # Wie gezahlt wurde (Ueberweisung, Lastschrift, Bar ...).
+    method: Mapped[str | None] = mapped_column(String(30), nullable=True)
     note: Mapped[str | None] = mapped_column(Text(), nullable=True)
     created_at: Mapped[str] = mapped_column(String(30))
 

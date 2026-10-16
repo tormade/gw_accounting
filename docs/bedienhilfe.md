@@ -107,7 +107,14 @@ Ablageordner unter "Tagesdruck".
    Lieferdatum bleibt das der Bestellung, beide stehen auf der Rechnung. Wurde
    die Bestellung nach dem Lieferschein noch geaendert, fragt das Programm,
    welcher Stand gelten soll.
-8. Zahlungseingang unter "Rechnungen" mit "Zahlung erfassen" eintragen.
+8. Zahlungseingang unter "Rechnungen" mit "Zahlung erfassen" eintragen:
+   Betrag, Datum, Zahlungsart (Ueberweisung, Lastschrift, Bar, Sonstiges)
+   und eine Notiz. Ist der Betrag kleiner als der Rest, bleibt der Rest offen
+   - ausser man setzt das Haekchen "Rest ... ausbuchen" und waehlt einen Grund
+   (Skonto, Bankgebuehr, Forderungsausfall, Sonstiges); dann ist die Rechnung
+   bezahlt und der Grund steht bei der Zahlung. Wird die Zahlung geloescht,
+   ist auch die Ausbuchung zurueckgenommen. Mehr als den Rest nimmt das
+   Programm nur nach Rueckfrage an.
 
 Bestell-, Lieferschein- und Rechnungsnummern werden automatisch vorgeschlagen
 und bleiben frei ueberschreibbar - die App uebernimmt genau die Nummer, die im

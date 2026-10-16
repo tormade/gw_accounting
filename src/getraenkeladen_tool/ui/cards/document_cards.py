@@ -203,13 +203,15 @@ class InvoiceCard(DocumentCard):
             ]
         self.right_fields.set_rows(right)
         if data.payments:
-            self.payments_label.setText(
-                "<b>Zahlungen</b><br>"
-                + "<br>".join(
-                    f"{datum(p.payment_date)} · {euro(p.amount_cents)}" + (f" · {html.escape(p.note)}" if p.note else "")
-                    for p in data.payments
-                )
-            )
+            lines = [
+                f"{datum(p.payment_date)} · {euro(p.amount_cents)}"
+                + (f" · {html.escape(p.method)}" if p.method else "")
+                + (f" · {html.escape(p.note)}" if p.note else "")
+                for p in data.payments
+            ]
+            if data.write_off_cents:
+                lines.append(f"Rest {euro(data.write_off_cents)} ausgebucht ({html.escape(data.write_off_reason or '')})")
+            self.payments_label.setText("<b>Zahlungen</b><br>" + "<br>".join(lines))
         else:
             self.payments_label.setText("" if is_credit_note else "Noch keine Zahlung erfasst.")
         self._update_actions()
@@ -240,7 +242,9 @@ class InvoiceCard(DocumentCard):
     # --- Aktionen ---------------------------------------------------------------------
 
     def ask_payment(self, document_number: str, remaining_cents: int):
-        return invoice_dialogs.ask_payment(self, document_number, remaining_cents)
+        return invoice_dialogs.ask_payment(
+            self, document_number, remaining_cents, default_method=self.data.payment_method if self.data else None
+        )
 
     def confirm_overpayment(self, overpaid_cents: int, remaining_cents: int) -> bool:
         return invoice_dialogs.confirm_overpayment(self, overpaid_cents, remaining_cents)
@@ -268,18 +272,24 @@ class InvoiceCard(DocumentCard):
         entry = self.ask_payment(data.document_number, data.remaining_cents)
         if entry is None:
             return
-        amount_cents, payment_date, note = entry
+        # (Betrag, Datum, Notiz[, Zahlungsart, Grund fuer ausgebuchten Rest])
+        amount_cents, payment_date, note, *rest = entry
+        method = rest[0] if rest else None
+        write_off_reason = rest[1] if len(rest) > 1 else None
         session = self.session_factory()
         try:
             try:
-                item = record_payment(session, data.open_item_id, amount_cents, payment_date, note)
+                item = record_payment(
+                    session, data.open_item_id, amount_cents, payment_date, note,
+                    method=method, write_off_reason=write_off_reason,
+                )
             except OverpaymentError as overpayment:
                 session.rollback()
                 if not self.confirm_overpayment(overpayment.overpaid_cents, overpayment.remaining_cents):
                     report(self, "Zahlung nicht erfasst.", "info")
                     return
                 item = record_payment(
-                    session, data.open_item_id, amount_cents, payment_date, note, allow_overpayment=True
+                    session, data.open_item_id, amount_cents, payment_date, note, allow_overpayment=True, method=method
                 )
             status = item.status
         except ValueError as error:
