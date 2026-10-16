@@ -35,6 +35,7 @@ from ..services.product_service import (
     update_product,
 )
 from .components.data_table import DataTable, configure_columns, connect_search_enter
+from .components.list_export import export_list_button
 from .components.format import datum, euro
 from .components.object_card import CardSection, ObjectCard
 from .layouts import AdaptiveStack, ask_unsaved_changes, bind_table_height, ContentSurface, PageHeader, WorkspaceCard, configure_form_layout, set_button_role, set_equal_button_widths
@@ -188,6 +189,8 @@ class ProductPanel(QWidget):
         self.products_table.attach_footer(self.list_footer, ("Artikel", "Artikel"))
         list_actions.addWidget(self.list_footer)
         list_actions.addStretch()
+        self.export_list_button = export_list_button(self, self.products_table, "Artikel")
+        list_actions.addWidget(self.export_list_button)
         for button in (self.refresh_button, self.load_button, self.deactivate_button, self.restore_button):
             list_actions.addWidget(button)
         list_layout.addLayout(list_actions)

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from .components.data_table import DataTable, configure_columns, connect_search_enter
+from .components.list_export import export_list_button
 from ..kern.regeln import status as status_regeln
 from ..services.order_service import list_order_overview
 from .components.format import euro
@@ -91,6 +92,8 @@ class OrderListPanel(QWidget):
         self.table.attach_footer(self.list_footer, ("Bestellung", "Bestellungen"), sum_column=4)
         action_row.addWidget(self.list_footer)
         action_row.addStretch()
+        self.export_list_button = export_list_button(self, self.table, "Bestellungen")
+        action_row.addWidget(self.export_list_button)
         self.open_button = QPushButton("Öffnen")
         set_button_role(self.open_button, "secondary")
         self.open_button.setEnabled(False)

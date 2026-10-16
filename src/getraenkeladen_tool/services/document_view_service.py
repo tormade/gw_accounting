@@ -101,6 +101,21 @@ STATUS_LABELS = {
 }
 
 
+def snapshot_totals(snapshot: list[DocumentLine]) -> tuple[int, int, list]:
+    """(brutto, netto, MwSt.-Gruppen) eines Belegs aus seinen gespeicherten Zeilen.
+
+    Dasselbe Rechenergebnis wie PDF und E-Rechnung (Rundungsrest verteilt, je Satz).
+    """
+    summary = next((line for line in snapshot if line.line_type == "summary"), None)
+    positions = [line for line in snapshot if line.line_type != "summary"]
+    brutto = summary.total_cents if summary is not None else sum(line.total_cents for line in positions)
+    netto, _mwst, gruppen = summen_aus_bruttozeilen(
+        [(line.total_cents, (line.vat_rate_percent or DEFAULT_VAT_RATE_PERCENT) / 100) for line in positions]
+        or [(brutto, DEFAULT_VAT_RATE_PERCENT / 100)]
+    )
+    return brutto, netto, gruppen
+
+
 def document_card_data(session: Session, document_id: int, today: str | None = None) -> DocumentCardData:
     document = session.get(Document, document_id)
     if document is None:
@@ -116,17 +131,7 @@ def document_card_data(session: Session, document_id: int, today: str | None = N
         for line in snapshot
         if line.line_type != "summary"
     ]
-    summary = next((line for line in snapshot if line.line_type == "summary"), None)
-    brutto = summary.total_cents if summary is not None else sum(line.total_cents for line in lines)
-    # Dasselbe Rechenergebnis wie PDF und E-Rechnung (Rundungsrest verteilt, je Satz).
-    netto, _mwst, gruppen = summen_aus_bruttozeilen(
-        [
-            (line.total_cents, (line.vat_rate_percent or DEFAULT_VAT_RATE_PERCENT) / 100)
-            for line in snapshot
-            if line.line_type != "summary"
-        ]
-        or [(brutto, DEFAULT_VAT_RATE_PERCENT / 100)]
-    )
+    brutto, netto, gruppen = snapshot_totals(snapshot)
     order = session.get(Order, document.order_id) if document.order_id is not None else None
     customer = document.customer
 

@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from .components.data_table import DataTable, configure_columns
 from ..kern.regeln import status as status_regeln
 from ..config import AppConfig
+from ..models import Base
 from ..services import data_admin_service
 from ..services.backup_service import BackupError, create_manual_backup, restore_backup
 from ..services.settings_service import (
@@ -194,11 +195,7 @@ class DataAdminPanel(QWidget):
         path_label.setWordWrap(True)
         path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         card.layout.addWidget(path_label)
-        tables_label = QLabel(
-            "Tabellen: customers, products, orders, order_lines, order_deposit_returns, "
-            "documents, document_lines, open_items, customer_assortment_items, "
-            "product_aliases, onboarding_issues."
-        )
+        tables_label = QLabel(f"Tabellen: {', '.join(sorted(Base.metadata.tables))}.")
         tables_label.setObjectName("sectionSubtitle")
         tables_label.setWordWrap(True)
         card.layout.addWidget(tables_label)

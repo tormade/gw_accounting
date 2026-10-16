@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from .components.format import euro
 from .components.data_table import DataTable, configure_columns, connect_search_enter
+from .components.list_export import export_list_button
 from ..services.belegausgabe_service import beleg_ausgeben, file_state
 from ..services.daily_print_service import build_daily_print
 from .date_input import ask_date
@@ -170,6 +171,10 @@ class DocumentArchivePanel(QWidget):
         )
         footer_row.addWidget(self.list_footer)
         footer_row.addStretch()
+        self.export_list_button = export_list_button(
+            self, self.document_table, "Lieferscheine" if self.is_delivery_note_list else "Belege"
+        )
+        footer_row.addWidget(self.export_list_button)
         footer_row.addLayout(self._action_row(self.document_table, self.document_ids_by_row, self.document_action_buttons))
         layout.addLayout(footer_row)
         self.history_label = QLabel("")

@@ -50,8 +50,31 @@ gleich aufgebaut:
 - unten Dateien (PDF/Excel), "Gehört zu" mit den verbundenen Belegen zum
   Anklicken und der Verlauf.
 
+"Liste als Excel" unter Kunden, Artikeln, Bestellungen, Rechnungen und
+Belegen oeffnet genau das, was die Liste gerade zeigt (Suche, Filter,
+Sortierung), als Excel-Datei - mit echten Zahlen, Betraegen und Daten, also
+zum Weiterrechnen und Filtern. Die Dateien liegen im Ablageordner unter
+"Listen".
+
 Rueckmeldungen erscheinen oben als Leiste: Erfolg verschwindet nach wenigen
 Sekunden, Fehler bleiben stehen, bis man sie schliesst.
+
+## Auswertungen
+
+Verwaltung -> Auswertungen zeigt fuer ein Jahr:
+
+- **Umsatz je Monat**: Anzahl Rechnungen und Gutschriften, Netto, MwSt. und
+  Brutto. Gezaehlt wird nach Rechnungsdatum; eine Gutschrift zieht im Monat
+  ihres Datums ab.
+- **Rechnungsausgangsbuch**: Monat (oder ganzes Jahr) waehlen, "Als Excel
+  oeffnen". Jede Rechnung und Gutschrift mit Netto und MwSt. getrennt nach
+  19 % und 7 %, Zahlart und Status, unten eine Summenzeile - fuer den
+  Steuerberater oder die Umsatzsteuer-Voranmeldung.
+- **Kunden nach Umsatz** (die 25 groessten) und **Mengen je Artikel**
+  (berechnete Mengen; Netto ohne Pfand).
+
+Grundlage sind nur erstellte Rechnungen und Gutschriften, keine Bestellungen
+oder Lieferscheine.
 
 ## Tastatur
 

@@ -35,6 +35,7 @@ from ..services.report_service import (
 )
 from ..services.sample_data_service import seed_demo_workflow
 from .components.data_table import DataTable, configure_columns, connect_search_enter
+from .components.list_export import export_list_button
 from .components.format import euro as _euro
 from .components.message_bar import report
 from .date_input import DateInput, to_display_date
@@ -149,6 +150,8 @@ class ReportPanel(QWidget):
         self.export_open_items_button = self._button("exportOpenItemsButton")
         list_footer.addWidget(self.list_footer)
         list_footer.addStretch()
+        self.export_list_button = export_list_button(self, self.open_items_table, "Rechnungen")
+        list_footer.addWidget(self.export_list_button)
         list_footer.addWidget(self.export_open_items_button)
         list_footer.addWidget(self.open_invoice_button)
         layout.addLayout(list_footer)

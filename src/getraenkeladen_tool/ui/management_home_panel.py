@@ -11,7 +11,8 @@ MANAGEMENT_ROUTES = (
     ("Import", "Excel-Import", "Stammdaten aus Excel prüfen und übernehmen."),
     ("Belegarchiv", "Belegarchiv", "Erstellte Rechnungen und Lieferscheine finden."),
     ("Firmendaten", "Firmendaten & E-Rechnung", "USt-IdNr, IBAN, Bankdaten – Pflichtangaben für die E-Rechnung."),
-    ("Einstellungen", "Einstellungen", "Fenstergröße, Rhythmus, Zahlungsziel und Ablageordner."),
+    ("Auswertungen", "Auswertungen", "Umsatz je Monat, Kunden, Mengen und Rechnungsausgangsbuch."),
+    ("Einstellungen", "Einstellungen", "Fenstergröße, Rhythmus, Zahlungsziel, Ablage und Festschreibung."),
     ("Datenbank", "Datenbank & Zurücksetzen", "Bestellungen/Belege löschen oder alles zurücksetzen."),
 )
 

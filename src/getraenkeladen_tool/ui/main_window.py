@@ -36,6 +36,7 @@ from .order_list_panel import OrderListPanel
 from .order_panel import OrderPanel
 from .product_panel import ProductPanel
 from .program_settings_panel import ProgramSettingsPanel
+from .evaluation_panel import EvaluationPanel
 from ..services.settings_service import WINDOW_SIZE_OPTIONS, get_window_size_option
 from .report_panel import ReportPanel
 from .settings_panel import SettingsPanel
@@ -169,6 +170,7 @@ class MainWindow(QMainWindow):
         self.company_profile_panel = CompanyProfilePanel(session_factory=session_factory)
         self.data_admin_panel = DataAdminPanel(session_factory=session_factory, config=config)
         self.program_settings_panel = ProgramSettingsPanel(session_factory=session_factory)
+        self.evaluation_panel = EvaluationPanel(session_factory=session_factory)
         self.management_home_panel = ManagementHomePanel()
         self.orders_workspace = self._orders_workspace()
         self.invoices_workspace = AdaptiveStack()
@@ -245,6 +247,7 @@ class MainWindow(QMainWindow):
         self.company_profile_panel.back_requested.connect(self.open_management_home)
         self.data_admin_panel.back_requested.connect(self.open_management_home)
         self.program_settings_panel.back_requested.connect(self.open_management_home)
+        self.evaluation_panel.back_requested.connect(self.open_management_home)
         self.program_settings_panel.window_size_changed.connect(self.apply_window_size)
 
         app_shell = QWidget()
@@ -466,6 +469,7 @@ class MainWindow(QMainWindow):
             "Belegarchiv": self.document_archive_panel,
             "Firmendaten": self.company_profile_panel,
             "Einstellungen": self.program_settings_panel,
+            "Auswertungen": self.evaluation_panel,
             "Datenbank": self.data_admin_panel,
         }
         panel = panels.get(section)
@@ -672,9 +676,9 @@ class MainWindow(QMainWindow):
 
     def refresh_active_management_panel(self, _index: int | None = None) -> None:
         current_panel = self.management_workspace.currentWidget()
-        if current_panel is self.program_settings_panel:
-            # Einstellungen immer frisch zeigen, sie aendern sich auch von aussen.
-            self.program_settings_panel.refresh()
+        if current_panel in (self.program_settings_panel, self.evaluation_panel):
+            # Einstellungen und Auswertungen immer frisch zeigen, sie aendern sich auch von aussen.
+            current_panel.refresh()
             return
         if current_panel in self._loaded_management_panels:
             return
@@ -730,6 +734,7 @@ class MainWindow(QMainWindow):
         stack.addWidget(self.document_archive_panel)
         stack.addWidget(self.company_profile_panel)
         stack.addWidget(self.program_settings_panel)
+        stack.addWidget(self.evaluation_panel)
         stack.addWidget(self.data_admin_panel)
         return stack
 

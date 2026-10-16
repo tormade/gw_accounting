@@ -25,13 +25,13 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
 )
 
+from ...kern.regeln.betrag import anzeige_betrag_cents
 from .format import euro
 
 ROW_HEIGHT = 30
 SORT_ROLE = Qt.ItemDataRole.UserRole + 41
 ROW_TAG_ROLE = Qt.ItemDataRole.UserRole + 42
 
-_EURO = re.compile(r"^([−-]?)(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})\s?(?:EUR|€)$")
 _DATE = re.compile(r"^(\d{2})\.(\d{2})\.(\d{4})(.*)$")
 _INT = re.compile(r"^-?\d+$")
 
@@ -64,12 +64,7 @@ TONE_COLORS = {
 
 
 def euro_cents_from_text(value: str) -> int | None:
-    match = _EURO.match(value.strip())
-    if match is None:
-        return None
-    sign, whole, cents = match.groups()
-    amount = int(whole.replace(".", "")) * 100 + int(cents)
-    return -amount if sign else amount
+    return anzeige_betrag_cents(value)
 
 
 def sort_key(value: str) -> tuple:
@@ -198,6 +193,23 @@ class DataTable(QTableWidget):
     def bind_row_map(self, *row_maps: dict) -> None:
         """Woerterbuecher "Zeile -> Wert", die beim Sortieren mitwandern sollen."""
         self._row_maps.extend(row_maps)
+
+    def visible_rows(self) -> list[list[str]]:
+        """Was die Liste gerade zeigt: sichtbare Zeilen in angezeigter Reihenfolge."""
+        rows = []
+        for row in range(self.rowCount()):
+            if self.isRowHidden(row):
+                continue
+            rows.append(
+                [self.item(row, column).text() if self.item(row, column) is not None else "" for column in range(self.columnCount())]
+            )
+        return rows
+
+    def header_labels(self) -> list[str]:
+        return [
+            self.horizontalHeaderItem(column).text() if self.horizontalHeaderItem(column) is not None else ""
+            for column in range(self.columnCount())
+        ]
 
     def visible_row_count(self) -> int:
         return sum(1 for row in range(self.rowCount()) if not self.isRowHidden(row))

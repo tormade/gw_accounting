@@ -269,6 +269,11 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
 - Punkt 5.3 "Festgeschrieben bis" erledigt (2026-10-16, Odoo-Sperrdatum):
   - Einstellung "Rechnungen festschreiben bis" (Haekchen + Datum, Vorschlag Ende Vormonat). Rechnungen und Gutschriften bis zu diesem Datum lassen sich nicht loeschen - weder einzeln noch mit der Bestellung noch ueber "Zuruecksetzen"; angeboten wird nur Stornieren. Ohne Haekchen gilt weiter E1. Kernregel `kern/regeln/festschreibung.py`.
   - Nachweis: 676 Tests gruen.
+- Punkt 6 "Listen und Auswertungen" erledigt (2026-10-16):
+  - "Liste als Excel" unter Kunden, Artikeln, Bestellungen, Rechnungen und Belegen/Lieferscheinen: exportiert genau die sichtbaren Zeilen in angezeigter Reihenfolge, mit echten Betraegen (Euro-Format), Daten und Zahlen, Kopfzeile fixiert, Autofilter; Ablage im Ablageordner unter "Listen" (Odoo/Dolibarr-Listenexport).
+  - Verwaltung -> Auswertungen: Umsatz je Monat (Rechnungen nach Rechnungsdatum, Gutschriften ziehen im eigenen Monat ab), Kunden nach Umsatz (Top 25), Mengen je Artikel; Rechnungsausgangsbuch je Monat oder Jahr als Excel mit Netto/MwSt. getrennt nach 19 % und 7 %, Zahlart, Status und Summenzeile (Formeln). Zahlen aus demselben Rechenweg wie Belegkarte, PDF und E-Rechnung (`snapshot_totals`).
+  - Datenbankseite listet die Tabellen jetzt aus dem Datenmodell statt aus einer veralteten festen Liste.
+  - Nachweis: 686 Tests gruen.
 - Odoo-Abgleich 2026-10-11 (`docs/odoo-abgleich-2026-10-11.md`): bestaetigt die Gesamtpruefung, neue Ideen O1–O15 (u. a. Anruf erledigt + naechsten planen, Zahlungsdialog mit Differenz, Sperrdatum, Nummernvorschlag mit Datum, Hinweis beim Bestellen, Liste als Excel).
 - Vorschlag Belegausgabe (`docs/vorschlag-belegausgabe-2026-10-11.md`): Belege ohne Dateien speichern, PDF per Knopf bzw. Automatik je Belegart, Rechnungs-PDF festschreiben, Excel nur noch auf Wunsch. Wartet auf Thomas' Freigabe.
 - Echten Windows-Kundenordner fuer den naechsten Anwender-Smoke vorbereiten.

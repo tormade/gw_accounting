@@ -31,6 +31,7 @@ from ..services.customer_service import (
 )
 from .date_input import DateInput, to_display_date
 from .components.data_table import DataTable, configure_columns, connect_search_enter
+from .components.list_export import export_list_button
 from .components.object_card import CardSection
 from .layouts import AdaptiveStack, ask_unsaved_changes, bind_table_height, ContentSurface, PageHeader, WorkspaceCard, configure_form_layout, set_button_role, set_equal_button_widths
 
@@ -228,6 +229,8 @@ class CustomerPanel(QWidget):
         self.customers_table.attach_footer(self.list_footer, ("Kunde", "Kunden"))
         list_actions.addWidget(self.list_footer)
         list_actions.addStretch()
+        self.export_list_button = export_list_button(self, self.customers_table, "Kunden")
+        list_actions.addWidget(self.export_list_button)
         for button in (self.refresh_button, self.load_button, self.archive_button, self.restore_button):
             list_actions.addWidget(button)
         self.search_field = QLineEdit()
