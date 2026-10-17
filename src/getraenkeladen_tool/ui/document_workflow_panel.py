@@ -1066,9 +1066,11 @@ class DeliveryNotePanel(DocumentWorkflowPanel):
     create_both_button_text = "Lieferschein erstellen"
 
     def _default_note_for_order(self, order) -> str:
-        # Der Lieferhinweis des Kunden ("Rueckgebaeude") gehoert auf den Lieferschein
-        # und die Ladeliste - fuer den Fahrer (Bedienbarkeits-Test 2026-10-17, A7).
-        return (getattr(order.customer, "delivery_notes", None) or "").strip()
+        # Bewusst leer: Die "Lieferhinweise" stammen aus den Bemerkungen der
+        # Lieferkunden-Liste und enthalten auch interne Notizen ("meldet sich" ...).
+        # Auf das Papier des Kunden kommt nur, was man hier selbst eintraegt; der
+        # Fahrer sieht den Lieferhinweis auf der Ladeliste.
+        return ""
 
     @staticmethod
     def _create_document_for_order(session, request: DocumentCreationRequest):

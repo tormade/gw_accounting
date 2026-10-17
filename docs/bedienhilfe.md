@@ -131,9 +131,10 @@ Ablageordner unter "Tagesdruck".
    gefragt: "Speichern / Verwerfen / Abbrechen".
 5. Bestellung speichern.
 6. Lieferschein erstellen. Vor dem Erstellen zeigt das Programm eine
-   Zusammenfassung (Kunde, Positionen, Lieferpauschale, Gesamtsumme). Der
-   Lieferhinweis des Kunden (z. B. "Rückgebäude") ist als Hinweis auf dem
-   Lieferschein vorbelegt. Danach oeffnet sich der fertige Lieferschein:
+   Zusammenfassung (Kunde, Positionen, Lieferpauschale, Gesamtsumme). Ein
+   Hinweis fuer den Kunden ("Hinweis auf dem Lieferschein") wird nur gedruckt,
+   wenn man ihn eintraegt; der Lieferhinweis des Kunden steht fuer den Fahrer
+   auf der Ladeliste ("Heute drucken"). Danach oeffnet sich der fertige Lieferschein:
    Zum Ausdrucken "PDF / Drucken" klicken (siehe "Belege und Dateien").
 7. Wenn der Lieferschein zurueckkommt: unter "Lieferscheine" (oder auf der
    Übersicht) "Rücklauf abrechnen". Die Mengen vom Lieferschein sind

@@ -56,7 +56,7 @@ Thomas' Entscheidung oder Daten.
 | A4 | **Suche ohne Umlaute findet nichts:** „muller anita“ findet „Müller Anita“ nicht, „Mueller“ liefert fremde Treffer. Mehrere Wörter („Lindenstr Unterschleißheim“) finden nichts. | behoben – gemeinsame tolerante Suche in allen Suchfeldern und Listen |
 | A5 | Eine Position mit **Menge 0** wird ohne Hinweis übernommen. | behoben – Meldung „Bitte eine Menge eintragen“, Cursor ins Mengenfeld |
 | A6 | **Neuer Kunde lässt sich nicht speichern**, solange „Kundenordner“ leer ist – die Person weiß nicht, was dort hingehört. Bei allen bestehenden Kunden ist es „Kunden/<Name>“. | behoben – leerer Kundenordner wird zu „Kunden/<Name>“ |
-| A7 | **Lieferhinweis des Kunden** („Rückgebäude“) steht weder auf dem Lieferschein noch auf der Ladeliste – der Fahrer sieht ihn nicht. | behoben – Hinweisfeld des Lieferscheins mit dem Lieferhinweis vorbelegt (PDF: „Hinweis: …“), Ladeliste mit Hinweis und Telefon |
+| A7 | **Lieferhinweis des Kunden** („Rückgebäude“) steht weder auf dem Lieferschein noch auf der Ladeliste – der Fahrer sieht ihn nicht. | behoben – Ladeliste zeigt den Lieferhinweis und das Telefon. Auf den Lieferschein des Kunden kommt der Hinweis nur, wenn man ihn bewusst einträgt: Die „Lieferhinweise“ stammen aus den Bemerkungen der Lieferkunden-Liste und enthalten auch interne Notizen (z. B. 140 × „meldet sich“) |
 | A8 | Rechnung steht auf **„Teilbezahlt“, obwohl noch der volle Betrag offen ist** (Altdaten aus einem früheren Weg ohne Betrag). | behoben – Datenreparatur (Migration 13): „teilbezahlt“ ohne Zahlung → „offen“ |
 
 ### B. Hürden (die Person kommt weiter, aber nur mit Raten oder Hilfe)
@@ -94,7 +94,7 @@ findet „Müller Anita“; Artikel-Eingabe rückt ins Bild; Menge 0 wird
 abgefangen; Pfand-Eingabe mit „Kisten zurück“; Wegklicken mitten in der
 Bestellung fragt „Speichern / Verwerfen / Abbrechen“, Rückfrage „Ja / Nein“;
 Bestellkarte zeigt „Lieferschein erstellen“ rot; nach dem Erstellen öffnet der
-Lieferschein mit „PDF / Drucken“, auf dem Papier steht „Hinweis: Rückgebäude“;
+Lieferschein mit „PDF / Drucken“, der Lieferhinweis steht auf der Ladeliste;
 „Neuer Kunde“ lässt sich ohne Kundenordner speichern; nach „Jetzt sichern“
 bleibt die Seite im Fenster. Nachweis: 722 Tests grün, davon 22 neue in
 `tests/test_bedienbarkeit_2026_10_17.py`.

@@ -107,7 +107,9 @@ def _write_loading_list(path: Path, target_date: str, articles: list[tuple[str, 
                 (document.delivery_slot or "").capitalize(),
                 Paragraph(contact, normal),
                 document.document_number,
-                Paragraph(document.delivery_comment or "", normal),
+                # Hinweis vom Lieferschein, sonst der Lieferhinweis des Kunden - die
+                # Ladeliste ist nur fuer den Fahrer (Bedienbarkeits-Test 2026-10-17, A7).
+                Paragraph(document.delivery_comment or document.customer.delivery_notes or "", normal),
             ]
         )
     story.append(_table(stop_rows, [8 * mm, 22 * mm, 72 * mm, 32 * mm, 38 * mm]))

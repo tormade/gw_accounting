@@ -233,14 +233,17 @@ def _order_for(session, tmp_path, delivery_notes="Rückgebäude", phone="089 310
     )
 
 
-def test_a7_delivery_note_takes_over_the_customer_delivery_hint(session, tmp_path):
+def test_a7_customer_remarks_do_not_land_on_the_customer_paper_by_themselves(session, tmp_path):
+    # Die "Lieferhinweise" kommen aus den Bemerkungen der Lieferkunden-Liste und
+    # enthalten auch interne Notizen ("meldet sich ..."). Sie gehoeren auf die
+    # Ladeliste fuer den Fahrer, nicht ungefragt auf den Lieferschein des Kunden.
     _app()
     from getraenkeladen_tool.ui.document_workflow_panel import DeliveryNotePanel, InvoicePanel
 
-    order = _order_for(session, tmp_path)
+    order = _order_for(session, tmp_path, delivery_notes="meldet sich, Rückgebäude")
     panel = DeliveryNotePanel(session_factory=lambda: session)
     panel.select_order(order.id)
-    assert panel.document_note.text() == "Rückgebäude"
+    assert panel.document_note.text() == ""
     # B11: kein veralteter Satz mehr ("danach Excel oder PDF erstellen")
     assert "Excel oder PDF" not in panel.status_label.text()
     # Die Rechnung bekommt den Lieferhinweis nicht als Zahlungshinweis.
@@ -256,7 +259,7 @@ def test_a7_loading_list_shows_hint_and_phone_for_the_driver(session, tmp_path):
     from getraenkeladen_tool.services.order_service import create_order_delivery_order
 
     order = _order_for(session, tmp_path)
-    create_order_delivery_order(session, order.id, "LS-1", delivery_comment="Rückgebäude", assets=set())
+    create_order_delivery_order(session, order.id, "LS-1", assets=set())
     path = build_daily_print(session, "2026-10-17", tmp_path / "Tagesdruck")
     with PdfReader(path) as reader:
         first_page = reader.pages[0].extract_text()
