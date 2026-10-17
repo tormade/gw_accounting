@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .components.search import passt
 from .components.data_table import DataTable, configure_columns, connect_search_enter
 from .components.list_export import export_list_button
 from ..kern.regeln import status as status_regeln
@@ -162,10 +163,10 @@ class OrderListPanel(QWidget):
         self.status_label.setText(f"{len(rows)} Bestellungen.")
 
     def apply_search(self, _text: str = "") -> None:
-        query = self.search_field.text().strip().lower()
+        query = self.search_field.text()
         for row in range(self.table.rowCount()):
-            texts = [self.table.item(row, column).text().lower() for column in range(self.table.columnCount())]
-            self.table.setRowHidden(row, bool(query) and not any(query in text for text in texts))
+            texts = [self.table.item(row, column).text() for column in range(self.table.columnCount())]
+            self.table.setRowHidden(row, not passt(query, *texts))
 
     def visible_order_ids(self) -> list[int]:
         return [

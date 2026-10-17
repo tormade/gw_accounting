@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 from pathlib import Path
 
+from PySide6.QtGui import QColor
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -227,12 +228,18 @@ class WorkStartPanel(QWidget):
                     (
                         customer.name,
                         customer.phone or "",
-                        "heute" if customer.next_contact_date == today else to_display_date(customer.next_contact_date),
+                        "heute" if customer.next_contact_date == today else f"seit {to_display_date(customer.next_contact_date)}",
                     ),
                 )
                 for customer in contacts
             ],
         )
+        # Ueberfaellige Anrufe rot, damit sie nicht wie heutige aussehen
+        # (Bedienbarkeits-Test 2026-10-17, B12).
+        for row in range(self.today_contacts_table.rowCount()):
+            cell = self.today_contacts_table.item(row, 2)
+            if cell is not None and cell.text().startswith("seit "):
+                cell.setForeground(QColor("#98211f"))
 
     def _customer_task(self) -> QWidget:
         panel, panel_layout = self._task_panel(

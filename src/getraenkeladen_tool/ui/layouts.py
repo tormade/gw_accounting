@@ -102,7 +102,14 @@ class ContentSurface(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        extra = max(0, self.width() - self.MAX_CONTENT_WIDTH)
+        # Die Raender duerfen nur Platz nehmen, den der Inhalt nicht braucht. Sonst
+        # schaukelt sich die Breite auf: eine lange, nicht umbrechbare Zeile macht
+        # die Seite breiter, breitere Seite -> breitere Raender -> noch breiter ...
+        # (Bedienbarkeits-Test 2026-10-17, A2: Seite 1,5 Mio. Pixel breit und leer).
+        margins = self.layout.contentsMargins()
+        content_minimum = max(0, self.layout.minimumSize().width() - margins.left() - margins.right())
+        free = self.width() - content_minimum - 2 * self.base_margin
+        extra = max(0, min(self.width() - self.MAX_CONTENT_WIDTH, free))
         side_margin = self.base_margin + extra // 2
         # Setzen der Raender stoesst auch die Neuberechnung umbrechender Labels an.
         self.layout.setContentsMargins(side_margin, self.top_margin, side_margin, self.bottom_margin)
@@ -284,6 +291,27 @@ class SidebarNavigation(QListWidget):
             self.addItem(item)
         self.setCurrentRow(0)
         self._fit_to_content()
+        # Wird vor jedem Wechsel per Maus/Pfeiltaste gefragt; False = bleiben
+        # (z. B. halb erfasste Bestellung, Bedienbarkeits-Test 2026-10-17, A1).
+        self.leave_guard = None
+
+    def _may_leave(self) -> bool:
+        return self.leave_guard is None or self.leave_guard()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt-API
+        if self.itemAt(event.position().toPoint()) is not None and not self._may_leave():
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt-API
+        moving = event.key() in (
+            Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Home, Qt.Key.Key_End, Qt.Key.Key_PageUp, Qt.Key.Key_PageDown,
+        )
+        if moving and not self._may_leave():
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def _fit_to_content(self) -> None:
         """Gibt der Liste genau die Hoehe ihres Inhalts.

@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 
 from .components.format import euro
 from .components.message_bar import report
@@ -406,7 +406,8 @@ class OrderPanel(QWidget):
         deposit_return_form = QFormLayout()
         configure_form_layout(deposit_return_form)
         deposit_return_form.addRow("Pfandart", self.deposit_return_select)
-        deposit_return_form.addRow("Menge", self.deposit_return_quantity)
+        # Nicht noch ein "Menge" direkt unter der Artikel-Eingabe (Bedienbarkeits-Test 2026-10-17, B7).
+        deposit_return_form.addRow("Kisten zurück", self.deposit_return_quantity)
         deposit_return_form.addRow("Pfandwert €", self.deposit_return_eur)
         deposit_return_layout.addLayout(deposit_return_form)
         deposit_return_actions = QHBoxLayout()
@@ -479,6 +480,8 @@ class OrderPanel(QWidget):
         self.customer_select.selection_changed.connect(self.apply_selected_customer)
         self.add_product_toggle.toggled.connect(self.add_product_content.setVisible)
         self.deposit_return_toggle.toggled.connect(self.deposit_return_content.setVisible)
+        self.add_product_toggle.clicked.connect(self._after_add_product_clicked)
+        self.deposit_return_toggle.clicked.connect(self._after_deposit_return_clicked)
         self.product_select.selection_changed.connect(self.apply_selected_product)
         self.order_lines_table.customContextMenuRequested.connect(self.show_order_line_context_menu)
         self.refresh_master_data()
@@ -873,6 +876,13 @@ class OrderPanel(QWidget):
         product = self.products_by_id.get(product_id)
         if product is None:
             self.status_label.setText("Bitte zuerst einen Artikel auswählen.")
+            return
+        if self.quantity.value() <= 0:
+            # Bedienbarkeits-Test 2026-10-17, A5: Position mit Menge 0 rutschte still durch.
+            self.status_label.setText("Position nicht hinzugefügt: Bitte eine Menge eintragen.")
+            report(self, f"Bitte bei „{product.name}“ eine Menge eintragen.", "warning")
+            self.quantity.setFocus()
+            self.quantity.selectAll()
             return
         try:
             # Leeres Preisfeld heisst: zentraler Preis bzw. Standardpfand.
@@ -1636,6 +1646,23 @@ class OrderPanel(QWidget):
         self.show_deposit_returns()
         self.update_order_total()
 
+    def _after_add_product_clicked(self, checked: bool) -> None:
+        """Eingabe aufgeklappt: hinscrollen und Cursor ins Suchfeld.
+
+        Sie oeffnete sich bisher unterhalb des Bildschirmrands, die Trefferliste
+        blieb unsichtbar (Bedienbarkeits-Test 2026-10-17, B7).
+        """
+        if checked:
+            QTimer.singleShot(0, lambda: _scroll_into_view(self.add_product_content))
+            self.product_select.search_input.setFocus()
+
+    def _after_deposit_return_clicked(self, checked: bool) -> None:
+        if checked:
+            # Artikel sind erfasst, jetzt Leergut: nur eine Eingabe offen.
+            self.add_product_toggle.setChecked(False)
+            QTimer.singleShot(0, lambda: _scroll_into_view(self.deposit_return_content))
+            self.deposit_return_select.setFocus()
+
     def show_deposit_returns(self) -> None:
         """Klappt den Pfand-Rueckgabe-Block auf, damit erfasste Zeilen sichtbar sind."""
         if not self.deposit_return_toggle.isChecked():
@@ -1705,3 +1732,13 @@ class OrderPanel(QWidget):
 
     def _format_euro_cents(self, cents: int) -> str:
         return euro(cents)
+
+
+def _scroll_into_view(widget: QWidget) -> None:
+    """Naechsten umgebenden Scrollbereich so verschieben, dass ``widget`` sichtbar ist."""
+    parent = widget.parentWidget()
+    while parent is not None:
+        if isinstance(parent, QScrollArea):
+            parent.ensureWidgetVisible(widget, 20, 40)
+            return
+        parent = parent.parentWidget()

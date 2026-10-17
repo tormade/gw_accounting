@@ -66,8 +66,17 @@ GENERAL_HELP_TEXT = (
     "Rechnungen – offene Posten, Zahlungen erfassen, Rechnungen stornieren.\n"
     "Verwaltung – seltener genutzte Pflegeaufgaben (Stammdaten, Excel-Import, Belegarchiv, "
     "Firmendaten & E-Rechnung, Datenbank & Zurücksetzen).\n\n"
-    "Normaler Ablauf: Kunde suchen → Bestellung starten → speichern → Lieferschein → "
+    "Normaler Ablauf: Kunde suchen → Neue Bestellung → speichern → Lieferschein → "
     "Rücklauf abrechnen (Rechnung) → Zahlung erfassen.\n\n"
+    "Drucken: Lieferschein oder Rechnung öffnen und „PDF / Drucken“ klicken – das PDF "
+    "geht auf, dort wie gewohnt drucken. Alle Lieferscheine eines Tages auf einmal: "
+    "„Heute drucken“ auf der Übersicht.\n\n"
+    "Neuer Kunde: unter „Kunden“ oben rechts „Neuer Kunde“. Name und Zahlart reichen, "
+    "der Kundenordner wird selbst angelegt.\n\n"
+    "Begriffe: Rücklauf = der Lieferschein kommt vom Fahrer zurück, danach wird die "
+    "Rechnung geschrieben. Rest ausbuchen = ein kleiner Restbetrag wird nicht mehr "
+    "eingefordert (z. B. Skonto). Stornieren = eine falsche Rechnung wird durch eine "
+    "Gutschrift aufgehoben.\n\n"
     "Eine berechnete Bestellung ist schreibgeschützt. Fehler auf einer Rechnung werden "
     "über \"Rechnung stornieren\" (Gutschrift) korrigiert.\n\n"
     "Kunden und Artikel werden nie hart gelöscht, sondern archiviert – über \"Wiederherstellen\" "
@@ -205,7 +214,7 @@ class MainWindow(QMainWindow):
         self.order_card.customer_requested.connect(self.open_customer_focus)
         self.order_card.changed.connect(self.order_list_panel.refresh)
         self.order_list_panel.order_open_requested.connect(self.open_order_for_id)
-        self.order_list_panel.new_order_requested.connect(self.open_customer_folder_tab)
+        self.order_list_panel.new_order_requested.connect(self.choose_customer_for_new_order)
         self.order_panel.delivery_note_requested.connect(self.open_delivery_note_for_order)
         self.order_panel.invoice_requested.connect(self.open_invoice_for_order)
         self.document_archive_panel.document_open_requested.connect(self.open_document_from_archive)
@@ -234,12 +243,14 @@ class MainWindow(QMainWindow):
         self.work_start_panel.open_returns_requested.connect(self.open_open_returns)
         self.work_start_panel.open_invoices_requested.connect(self.open_open_items_tab)
         self.return_invoice_panel.back_requested.connect(self.open_work_start_tab)
-        self.return_invoice_panel.document_created.connect(self.open_work_start_tab)
+        self.return_invoice_panel.document_created.connect(self.open_created_document)
         self.management_home_panel.route_requested.connect(self.open_management_section)
         self.customer_panel.back_requested.connect(self._customer_panel_back)
         self.customer_panel.customer_card_requested.connect(self._open_customer_card_from_admin)
         self.customer_folder_panel.edit_customer_requested.connect(self.edit_customer_from_folder)
+        self.customer_folder_panel.new_customer_requested.connect(self.new_customer_from_folder)
         self._return_to_customer_id: int | None = None
+        self._return_to_customer_page = False
         self.product_panel.back_requested.connect(self.open_management_home)
         self.checklist_panel.back_requested.connect(self.open_management_home)
         self.settings_panel.back_requested.connect(self.open_management_home)
@@ -258,6 +269,7 @@ class MainWindow(QMainWindow):
         self.sidebar = AppSidebar(MAIN_TABS)
         self.sidebar.help_requested.connect(self.show_general_help)
         self.navigation = self.sidebar.navigation
+        self.navigation.leave_guard = self.confirm_leave_current_work
         self.pages = QStackedWidget()
         self.pages.addWidget(self._scrollable_tab(self.work_start_panel))
         self.pages.addWidget(self._scrollable_tab(self.customer_folder_panel))
@@ -326,7 +338,7 @@ class MainWindow(QMainWindow):
             ("Ctrl+N", self.new_in_current_area),
             ("Ctrl+S", self.save_in_current_editor),
         ]
-        bindings += [(f"Ctrl+{index + 1}", partial(self.navigation.setCurrentRow, index)) for index in range(len(MAIN_TABS))]
+        bindings += [(f"Ctrl+{index + 1}", partial(self.go_to_main_tab, index)) for index in range(len(MAIN_TABS))]
         for keys, handler in bindings:
             shortcut = QShortcut(QKeySequence(keys), self)
             shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
@@ -344,6 +356,26 @@ class MainWindow(QMainWindow):
 
     def _shown(self, widget: QWidget) -> bool:
         return widget is not None and widget.isVisibleTo(self)
+
+    def confirm_leave_current_work(self) -> bool:
+        """Vor einem Bereichswechsel: Ungespeichertes nicht still verwerfen.
+
+        Bisher fragten Bestellung, Kunden- und Artikelformular nur bei ihrem eigenen
+        "Zurueck"; ein Klick in die Seitenleiste verwarf eine halb erfasste
+        Bestellung ohne Rueckfrage (Bedienbarkeits-Test 2026-10-17, A1).
+        """
+        if self._shown(self.order_panel) and not self.order_panel.confirm_leave_order_form():
+            return False
+        if self._shown(self.customer_panel.form_page) and not self.customer_panel.confirm_leave_form():
+            return False
+        if self._shown(self.product_panel.form_page) and not self.product_panel.confirm_leave_form():
+            return False
+        return True
+
+    def go_to_main_tab(self, index: int) -> None:
+        if index != self.navigation.currentRow() and not self.confirm_leave_current_work():
+            return
+        self.navigation.setCurrentRow(index)
 
     def focus_search(self) -> bool:
         """Strg+F: in das Suchfeld der aktuell sichtbaren Seite springen."""
@@ -413,6 +445,19 @@ class MainWindow(QMainWindow):
 
     def open_customer_folder_tab(self) -> None:
         self.navigation.setCurrentRow(MAIN_TABS.index("Kunden"))
+
+    def choose_customer_for_new_order(self) -> None:
+        """"Neue Bestellung" aus der Liste: zuerst den Kunden waehlen - mit leerer Suche.
+
+        Vorher stand noch der alte Suchtext da, die Karte sagte nur "Kunde auswaehlen"
+        (Bedienbarkeits-Test 2026-10-17, B9).
+        """
+        self.open_customer_folder_tab()
+        panel = self.customer_folder_panel
+        panel.customer_select.clear_selection("Kunden für die neue Bestellung suchen und anklicken.")
+        panel.clear_customer_context("Für welchen Kunden ist die neue Bestellung?")
+        panel.inspector.set_heading("Neue Bestellung: Kunde wählen", "Namen eingeben und in der Trefferliste anklicken.")
+        panel.customer_select.search_input.setFocus()
 
     def open_customer_focus(self, customer_id: int) -> None:
         self.navigation.setCurrentRow(MAIN_TABS.index("Kunden"))
@@ -487,6 +532,16 @@ class MainWindow(QMainWindow):
         self.customer_panel.set_back_target("Zurück zur Kundenakte")
         self.customer_panel.load_customer_by_id(customer_id)
 
+    def new_customer_from_folder(self) -> None:
+        """Kundenseite -> "Neuer Kunde": Formular, Rueckweg zur Kundenseite."""
+        self._return_to_customer_id = None
+        self._return_to_customer_page = True
+        self.navigation.setCurrentRow(MAIN_TABS.index("Verwaltung"))
+        self.management_workspace.setCurrentWidget(self.customer_panel)
+        self._loaded_management_panels.add(self.customer_panel)
+        self.customer_panel.set_back_target("Zurück zu den Kunden")
+        self.customer_panel.new_customer()
+
     def _open_customer_card_from_admin(self, customer_id: int) -> None:
         self._return_to_customer_id = None
         self.customer_panel.set_back_target("Zurück zur Verwaltung")
@@ -494,9 +549,12 @@ class MainWindow(QMainWindow):
 
     def _customer_panel_back(self) -> None:
         customer_id, self._return_to_customer_id = self._return_to_customer_id, None
+        back_to_customer_page, self._return_to_customer_page = self._return_to_customer_page, False
         self.customer_panel.set_back_target("Zurück zur Verwaltung")
         if customer_id is not None:
             self.open_customer_focus(customer_id)
+        elif back_to_customer_page:
+            self.open_customer_folder_tab()
         else:
             self.open_management_home()
 
@@ -613,16 +671,28 @@ class MainWindow(QMainWindow):
         layout.addWidget(panel)
         panel.select_order(order_id)
         panel.document_created.connect(
-            lambda _document_id, active_dialog=dialog, created_for=order_id: self._document_created(active_dialog, created_for)
+            lambda document_id, active_dialog=dialog: self._document_created(active_dialog, document_id)
         )
         dialog.finished.connect(lambda _result, active_dialog=dialog: self._forget_document_dialog(active_dialog))
         self.document_dialogs.append(dialog)
         dialog.show()
 
-    def _document_created(self, dialog: QDialog, order_id: int) -> None:
-        """Beleg fertig: Dialog schliessen, die Bestellkarte zeigt den neuen Beleg unter "Gehoert zu"."""
+    def _document_created(self, dialog: QDialog, document_id: int) -> None:
+        """Beleg fertig: Dialog schliessen und den neuen Beleg zeigen (mit "PDF / Drucken")."""
         dialog.close()
-        self.open_order_for_id(order_id)
+        self.open_created_document(document_id)
+
+    def open_created_document(self, document_id: int) -> None:
+        """Nach dem Erstellen direkt die Belegkarte - dort wird gedruckt.
+
+        Vorher landete man auf der Bestellung (ohne Druck-Knopf) bzw. nach der
+        Rechnung auf der Uebersicht ohne sichtbare Bestaetigung
+        (Bedienbarkeits-Test 2026-10-17, B1).
+        """
+        self.open_document_card(document_id)
+        card = self.invoice_card if self._shown(self.invoice_card) else self.delivery_note_card
+        title = card.banner.title_label.text() if hasattr(card, "banner") else "Beleg"
+        self.message_bar.show_message(f"{title} erstellt. Zum Ausdrucken auf „PDF / Drucken“ klicken.", "ok")
 
     def _forget_document_dialog(self, dialog: QDialog) -> None:
         if dialog in self.document_dialogs:

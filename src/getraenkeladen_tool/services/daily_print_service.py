@@ -99,11 +99,13 @@ def _write_loading_list(path: Path, target_date: str, articles: list[tuple[str, 
     for number, document in enumerate(documents, start=1):
         name = document.customer_name or document.customer.name
         address = (document.customer_address if document.customer_name else document.customer.address) or ""
+        phone = document.customer.phone or ""
+        contact = f"<b>{name}</b><br/>{address}" + (f"<br/>Tel. {phone}" if phone else "")
         stop_rows.append(
             [
                 str(number),
                 (document.delivery_slot or "").capitalize(),
-                Paragraph(f"<b>{name}</b><br/>{address}", normal),
+                Paragraph(contact, normal),
                 document.document_number,
                 Paragraph(document.delivery_comment or "", normal),
             ]

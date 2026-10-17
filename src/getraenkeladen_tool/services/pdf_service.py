@@ -194,7 +194,7 @@ def _build_story(
                     f"<b>{_display_title(document_title)}</b><br/>"
                     f"Belegnummer: {document_number}<br/>"
                     + _date_lines(_display_title(document_title), document_date, delivery_date)
-                    + (f"<br/>{note_text}" if note_text else ""),
+                    + (f"<br/>Hinweis: {note_text}" if note_text else ""),
                     normal,
                 ),
             ]

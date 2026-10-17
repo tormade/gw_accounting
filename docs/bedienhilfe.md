@@ -35,6 +35,10 @@ die ausfuehrlichere Version.
 
 ## Listen und Karten
 
+Die Suchfelder sind tolerant: "muller anita" findet "Müller Anita", ebenso
+"Mueller" oder "anita müller" - Umlaute, Gross/Klein und die Reihenfolge der
+Woerter spielen keine Rolle.
+
 Jeder Bereich beginnt mit einer Liste. Ein Klick auf eine Spaltenueberschrift
 sortiert, die Fusszeile zeigt Anzahl und - wo sinnvoll - die Summe der
 sichtbaren Zeilen. Doppelklick oder Enter oeffnet die **Karte** des Eintrags
@@ -113,18 +117,24 @@ Ablageordner unter "Tagesdruck".
 ## Bestellung aufnehmen (normaler Ablauf)
 
 1. Auf "Übersicht" oder "Kunden" den Kunden suchen und anklicken.
-2. In der Kundenakte "Bestellung neu" bzw. "Leere Bestellung starten" waehlen
-   (Letzteres erscheint, wenn noch kein Kundenordner existiert).
+2. In der Kundenakte "Neue Bestellung" waehlen.
 3. Auf der Seite "Bestellungen": Bestellnummer, Lieferdatum und Zeitfenster
-   pruefen. Ist noch kein Kundenordner vorhanden, sind die Mengen leer -
-   dann unter der Mengenliste mit "+ Artikel hinzufügen" beginnen.
-4. Mengen pruefen bzw. eintragen. 0 bleibt auf dem Beleg sichtbar, nur was
+   pruefen. Gibt es noch keine frueheren Mengen, ist die Liste leer - dann
+   unter der Mengenliste mit "+ Artikel hinzufügen" beginnen: Artikel suchen,
+   anklicken, Menge eintragen, "Position hinzufügen". Ohne Menge nimmt das
+   Programm die Position nicht an. Leergut, das der Kunde zurueckgibt, unter
+   "+ Pfand zurück erfassen" (Pfandart und "Kisten zurück").
+4. Mengen pruefen bzw. eintragen - direkt in der Liste wie in Excel
+   (Doppelklick, Zahl, Enter). 0 bleibt auf dem Beleg sichtbar, nur was
    tatsaechlich geliefert wird, bekommt eine Menge groesser 0.
+   Wer mitten in der Bestellung auf einen anderen Bereich klickt, wird
+   gefragt: "Speichern / Verwerfen / Abbrechen".
 5. Bestellung speichern.
 6. Lieferschein erstellen. Vor dem Erstellen zeigt das Programm eine
-   Zusammenfassung (Kunde, Positionen, Lieferpauschale, Gesamtsumme). Zum
-   Ausdrucken auf der Lieferscheinkarte "PDF" klicken (siehe "Belege und
-   Dateien").
+   Zusammenfassung (Kunde, Positionen, Lieferpauschale, Gesamtsumme). Der
+   Lieferhinweis des Kunden (z. B. "Rückgebäude") ist als Hinweis auf dem
+   Lieferschein vorbelegt. Danach oeffnet sich der fertige Lieferschein:
+   Zum Ausdrucken "PDF / Drucken" klicken (siehe "Belege und Dateien").
 7. Wenn der Lieferschein zurueckkommt: unter "Lieferscheine" (oder auf der
    Übersicht) "Rücklauf abrechnen". Die Mengen vom Lieferschein sind
    vorbelegt; Korrekturen eintragen und die Rechnung erstellen. Das
@@ -157,7 +167,7 @@ Rechnung schluesselt die Mehrwertsteuer dann je Satz auf.
 Ein Lieferschein, eine Rechnung oder eine Gutschrift ist der gespeicherte
 Beleg im Programm - die PDF- oder Excel-Datei ist nur eine Ausgabe davon.
 
-- Auf jeder Belegkarte gibt es "PDF" und "Als Excel". Gibt es die Datei schon,
+- Auf jeder Belegkarte gibt es "PDF / Drucken" und "Als Excel". Gibt es die Datei schon,
   wird sie geoeffnet; sonst wird sie aus dem gespeicherten Beleg erzeugt und
   danach geoeffnet. Eine einmal erzeugte Datei wird nicht mehr ueberschrieben.
 - Was beim Erstellen automatisch entsteht, steht unter Verwaltung ->
@@ -201,8 +211,11 @@ finden, Doppelklick oder Enter oeffnet die Karte. Bei Artikeln fuehrt dort
 "Ändern" ins Formular; die Artikelkarte zeigt Preis, Pfand, wie oft der Artikel
 in offenen Bestellungen und Kundensortimenten steckt, und den
 Aenderungsverlauf. Bei Kunden oeffnet sich die Kundenakte, "Kundendaten
-bearbeiten" fuehrt ins Formular und wieder zurueck. Neue Eintraege legen
-"Neu" bzw. "Neuer Artikel" (oder Strg+N) an. Die Reiter "Aktiv / Archiviert /
+bearbeiten" fuehrt ins Formular und wieder zurueck. Neue Kunden legt man am
+einfachsten auf der Seite "Kunden" oben rechts mit "Neuer Kunde" an (Name,
+Adresse, Telefon, Zahlart; der Kundenordner "Kunden/<Name>" entsteht von
+selbst). In der Verwaltung legen "Neu" bzw. "Neuer Artikel" (oder Strg+N)
+neue Eintraege an. Die Reiter "Aktiv / Archiviert /
 Alle" grenzen die Liste ein.
 
 Jeder Kunde hat eine Kundennummer (K-00001, K-00002 ...). Fuer einen neuen

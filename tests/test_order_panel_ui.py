@@ -624,7 +624,7 @@ def test_document_workflow_hides_order_search_after_preselected_order_is_loaded(
     assert "self.order_box = order_box" in source
     assert "self.order_box.setVisible(False)" in source
     assert "self.order_box.setVisible(True)" in source
-    assert '"Bestellung verwendet. Artikel prüfen und danach Excel oder PDF erstellen."' in source
+    assert '"Positionen aus der Bestellung übernommen. Bitte prüfen und unten erstellen."' in source
 
 
 def test_document_workflow_allows_editing_lines_and_deposit_returns():

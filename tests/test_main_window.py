@@ -157,7 +157,7 @@ def test_management_uses_home_screen_instead_of_visible_admin_tabs():
     assert "ManagementHomePanel" in main_source
     assert "managementStateStack" in main_source
     assert "tabs.addTab(self.customer_panel" not in main_source
-    assert "Kunden bearbeiten" in home_source
+    assert "Kunden anlegen und bearbeiten" in home_source
     assert "Artikel und Preise" in home_source
     assert "Prüfpunkte" in home_source
     assert "Excel-Import" in home_source
@@ -585,7 +585,7 @@ def test_main_window_opens_returns_inside_arbeiten_workspace():
     assert "def open_return_for_order" in source
     assert "self.delivery_workspace.setCurrentWidget(self.return_invoice_panel)" in source
     assert "self.return_invoice_panel.select_order(order_id)" in source
-    assert "self.return_invoice_panel.document_created.connect(self.open_work_start_tab)" in source
+    assert "self.return_invoice_panel.document_created.connect(self.open_created_document)" in source
     assert "self.return_invoice_panel.back_requested.connect(self.open_work_start_tab)" in source
 
 
@@ -1021,7 +1021,7 @@ def test_report_tab_is_a_list_that_opens_invoice_cards():
         "openInvoiceButton": "Öffnen",
         "refreshDeliveriesButton": "Lieferliste laden",
         "refreshContactsButton": "Kontaktliste laden",
-        "exportOpenItemsButton": "Exportieren",
+        "exportOpenItemsButton": "Als CSV-Datei",
         "exportDeliveriesButton": "Lieferliste exportieren",
         "exportContactsButton": "Kontaktliste exportieren",
     }

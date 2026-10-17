@@ -175,6 +175,7 @@ class DataAdminPanel(QWidget):
 
         self.status_label = QLabel("Noch keine Daten geladen.")
         self.status_label.setObjectName("muted")
+        self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
         layout.addStretch()
 
@@ -542,7 +543,11 @@ class DataAdminPanel(QWidget):
         last = self._setting(LAST_BACKUP_SETTING_KEY)
         if last:
             stamp, _sep, target = last.partition("|")
-            self.backup_status_label.setText(f"Letzte Sicherung von Hand: {stamp} → {target}")
+            target_path = Path(target)
+            self.backup_status_label.setText(
+                f"Letzte Sicherung von Hand: {stamp} – {target_path.name} im Ordner „{target_path.parent.name}“"
+            )
+            self.backup_status_label.setToolTip(target)
         else:
             self.backup_status_label.setText("Noch keine Sicherung von Hand.")
 
@@ -574,7 +579,7 @@ class DataAdminPanel(QWidget):
         finally:
             session.close()
         self._show_backup_status()
-        report(self, f"Sicherung gespeichert: {archive}")
+        report(self, f"Sicherung gespeichert: {archive.name} im Ordner „{archive.parent.name}“.")
 
     def ask_backup_target(self, start: Path) -> Path | None:
         folder = QFileDialog.getExistingDirectory(self, "Wohin soll gesichert werden?", str(start))

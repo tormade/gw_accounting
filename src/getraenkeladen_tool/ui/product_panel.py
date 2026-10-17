@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal
 
+from .components.search import passt
 from .components.message_bar import report
 from ..kern.regeln.betrag import parse_euro_cents
 from ..models import Product
@@ -375,14 +376,14 @@ class ProductPanel(QWidget):
         self.status_label.setText(f"{len(products)} Artikel geladen.")
 
     def apply_list_filter(self) -> None:
-        query = self.search_field.text().strip().casefold()
+        query = self.search_field.text()
         status_filter = PRODUCT_LIST_FILTERS[max(self.filter_bar.currentIndex(), 0)][0]
         for row in range(self.products_table.rowCount()):
-            name = self.products_table.item(row, 0).text().casefold()
-            number = self.products_table.item(row, 1).text().casefold()
+            name = self.products_table.item(row, 0).text()
+            number = self.products_table.item(row, 1).text()
             status = self.products_table.item(row, 4).text().casefold()
             matches_status = status_filter == "alle" or status == status_filter
-            matches_query = not query or query in name or query in number
+            matches_query = passt(query, name, number)
             self.products_table.setRowHidden(row, not (matches_status and matches_query))
         self.update_list_actions()
 

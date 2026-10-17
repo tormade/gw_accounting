@@ -5,7 +5,7 @@ from .layouts import ContentSurface, PageHeader, set_button_role
 
 
 MANAGEMENT_ROUTES = (
-    ("Kunden", "Kunden bearbeiten", "Adressen, Ordner und Lieferhinweise ändern."),
+    ("Kunden", "Kunden anlegen und bearbeiten", "Neue Kunden, Adressen, Zahlart und Lieferhinweise."),
     ("Artikel", "Artikel und Preise", "Preise, Pfand und Artikelnummern pflegen."),
     ("Prüfpunkte", "Prüfpunkte", "Import-Konflikte und Preisabweichungen klären."),
     ("Import", "Excel-Import", "Stammdaten aus Excel prüfen und übernehmen."),

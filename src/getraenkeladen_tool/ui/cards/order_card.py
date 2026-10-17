@@ -127,6 +127,11 @@ class OrderCard(ObjectCard):
             status_regeln.ist_erlaubt(status, status_regeln.RECHNUNG_ERSTELLEN),
             status_regeln.sperrgrund(status, status_regeln.RECHNUNG_ERSTELLEN) or "",
         )
+        # Rot ist immer der naechste Schritt, nicht "Aendern"
+        # (Bedienbarkeits-Test 2026-10-17, B3).
+        next_step = {status_regeln.GEPLANT: "delivery_note", status_regeln.LIEFERSCHEIN_RAUS: "invoice"}.get(status, "edit")
+        for key in ("edit", "delivery_note", "invoice"):
+            bar.button(key).set_role("primary" if key == next_step else "secondary")
 
     def _invoice_action(self) -> None:
         if self.data is None:

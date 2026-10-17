@@ -23,10 +23,23 @@ class ActionButton(QPushButton):
         self.setProperty("role", role)
         self.setProperty("actionButton", True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        if icon_name:
-            color = "#ffffff" if role == "primary" else ("#a1201e" if role == "danger" else "#3a3a3c")
-            self.setIcon(icon(icon_name, color, 16))
+        self.icon_name = icon_name
+        self._apply_icon(role)
         self.reason = ""
+
+    def _apply_icon(self, role: str) -> None:
+        if self.icon_name:
+            color = "#ffffff" if role == "primary" else ("#a1201e" if role == "danger" else "#3a3a3c")
+            self.setIcon(icon(self.icon_name, color, 16))
+
+    def set_role(self, role: str) -> None:
+        """Hauptaktion wechseln, z. B. je nach Status den naechsten Schritt rot hervorheben."""
+        if role not in ROLES or self.property("role") == role:
+            return
+        self.setProperty("role", role)
+        self._apply_icon(role)
+        self.style().unpolish(self)
+        self.style().polish(self)
 
     def set_allowed(self, allowed: bool, reason: str = "") -> None:
         """Erlaubt: klickbar. Gesperrt: grau, sichtbar, Grund im Tooltip."""

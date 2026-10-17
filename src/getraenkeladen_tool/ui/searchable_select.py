@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .components.search import passt
 
 # Zusaetzliche Datenrolle fuer den sichtbaren Untertext (siehe _TwoLineDelegate).
 # Getrennt von Qt.ItemDataRole.UserRole, das bereits den Auswahlwert traegt.
@@ -34,14 +35,9 @@ class SearchableSelectItem:
 
 
 def filter_searchable_items(items: Iterable[SearchableSelectItem], search_text: str) -> list[SearchableSelectItem]:
-    normalized = search_text.strip().casefold()
-    if not normalized:
+    if not search_text.strip():
         return list(items)
-    return [
-        item
-        for item in items
-        if normalized in f"{item.label} {item.detail} {item.search_extra}".casefold()
-    ]
+    return [item for item in items if passt(search_text, item.label, item.detail, item.search_extra)]
 
 
 def _alpha_group(label: str) -> str:

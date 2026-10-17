@@ -90,7 +90,7 @@ def test_customer_folder_panel_enables_actions_from_snapshot_state(tmp_path: Pat
     assert panel.assortment_table.item(0, 0).text() == "Frucade"
     assert panel.open_folder_button.isEnabled() is True
     assert panel.new_order_button.isEnabled() is True
-    assert panel.new_order_button.text() == "Bestellung neu"
+    assert panel.new_order_button.text() == "Neue Bestellung"
     assert panel.seed_file_hint.text() == "Letzte Mengen sind vorbereitet. Neue Bestellung starten und Mengen anpassen."
     assert panel.inspector.title_label.text() == "Cafe Nord"
     assert panel.customer_next_step_label.text() == "Nächster Schritt: Neue Bestellung starten; die letzten Mengen sind vorbereitet."
@@ -170,8 +170,8 @@ def test_customer_folder_panel_names_empty_order_action_when_no_seed_quantities(
     panel.show_snapshot(snapshot, [])
 
     assert panel.new_order_button.isEnabled() is True
-    assert panel.new_order_button.text() == "Leere Bestellung starten"
-    assert "Kundenordner fehlt" in panel.seed_file_hint.text()
+    assert panel.new_order_button.text() == "Neue Bestellung"
+    assert "Neue Bestellung" in panel.seed_file_hint.text()
 
 
 def test_customer_folder_panel_uses_clear_customer_folder_language():

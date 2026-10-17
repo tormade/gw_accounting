@@ -172,6 +172,7 @@ class CustomerFolderPanel(QWidget):
     delivery_note_requested = Signal(int)
     invoice_requested = Signal(int)
     edit_customer_requested = Signal(int)
+    new_customer_requested = Signal()
 
     def __init__(self, session_factory=None) -> None:
         super().__init__()
@@ -197,8 +198,19 @@ class CustomerFolderPanel(QWidget):
         self.help_button.setObjectName("helpButton")
         set_button_role(self.help_button, "quiet")
         self.help_button.clicked.connect(self.show_help)
+        # Neue Kunden direkt hier anlegen, nicht erst ueber die Verwaltung suchen
+        # (Bedienbarkeits-Test 2026-10-17, B5).
+        self.new_customer_button = QPushButton("Neuer Kunde")
+        set_button_role(self.new_customer_button, "secondary")
+        self.new_customer_button.clicked.connect(lambda _checked=False: self.new_customer_requested.emit())
+        header_actions = QWidget()
+        header_actions_layout = QHBoxLayout(header_actions)
+        header_actions_layout.setContentsMargins(0, 0, 0, 0)
+        header_actions_layout.setSpacing(8)
+        header_actions_layout.addWidget(self.new_customer_button)
+        header_actions_layout.addWidget(self.help_button)
         layout.addWidget(
-            PageHeader("Kunden", "", self.help_button)
+            PageHeader("Kunden", "", header_actions)
         )
 
         self.customer_select = SearchableSelect("Kunde suchen, z. B. Cafe oder Metzgerei",
@@ -209,7 +221,7 @@ class CustomerFolderPanel(QWidget):
         set_button_role(self.call_done_button, "secondary")
         self.edit_customer_button = QPushButton("Kundendaten bearbeiten")
         set_button_role(self.edit_customer_button, "quiet")
-        self.new_order_button = QPushButton("Bestellung neu")
+        self.new_order_button = QPushButton("Neue Bestellung")
         self.new_order_button.setObjectName("primaryAction")
         self.seed_file_hint = QLabel("Letzte Mengen erscheinen nach der Kundenauswahl.")
         self.seed_file_hint.setObjectName("sectionSubtitle")
@@ -616,7 +628,7 @@ class CustomerFolderPanel(QWidget):
         self.customer_follow_up_label.setText(" · ".join(follow_up) or LEER)
         document_count = getattr(snapshot, "documents_count", len(getattr(snapshot, "documents", [])))
         self.customer_documents_label.setText(
-            f"{document_count} Dokumente, {len(snapshot.orders)} Bestellungen"
+            f"{_anzahl(document_count, 'Beleg', 'Belege')}, {_anzahl(len(snapshot.orders), 'Bestellung', 'Bestellungen')}"
         )
         if invoice_warning is not None:
             self.customer_invoice_warning_label.setText(self._invoice_warning_text(invoice_warning))
@@ -626,9 +638,9 @@ class CustomerFolderPanel(QWidget):
         elif assortment_rows:
             next_step = "Neue Bestellung starten; die letzten Mengen sind vorbereitet."
         elif snapshot.folder_exists:
-            next_step = "Leere Bestellung starten oder alte Datei zum Nachsehen öffnen."
+            next_step = "Neue Bestellung starten oder alte Datei zum Nachsehen öffnen."
         else:
-            next_step = "Leere Bestellung starten; Kundenordner später in Stammdaten prüfen."
+            next_step = "Neue Bestellung starten und Artikel hinzufügen."
         if excel_previews:
             preview = excel_previews[0]
             document_bits = [
@@ -641,7 +653,7 @@ class CustomerFolderPanel(QWidget):
         self.customer_next_step_label.setText(f"Nächster Schritt: {next_step}")
         self.status_label.setText(
             f"{snapshot.customer.name}: Kundenordner {folder_status}, "
-            f"{len(snapshot.files)} Dateien, {len(snapshot.orders)} Bestellungen."
+            f"{_anzahl(len(snapshot.files), 'Datei', 'Dateien')}, {_anzahl(len(snapshot.orders), 'Bestellung', 'Bestellungen')}."
         )
         if assortment_rows and all(getattr(row, "price_warning_text", None) == "aus letzter Bestellung" for row in assortment_rows):
             self.seed_file_hint.setText("Letzte Mengen aus letzter Bestellung. Mengen können in der neuen Bestellung geändert werden.")
@@ -721,12 +733,8 @@ class CustomerFolderPanel(QWidget):
         self._set_action_available(self.call_done_button, can_act and has_customer)
         self._set_action_available(self.new_order_button, can_act and has_customer)
         self._set_action_available(self.open_order_button, can_act and has_order)
-        if self.has_seed_quantities:
-            self.new_order_button.setText("Bestellung neu")
-        elif has_customer and not has_folder:
-            self.new_order_button.setText("Leere Bestellung starten")
-        else:
-            self.new_order_button.setText("Bestellung neu")
+        # Ueberall derselbe Name fuer denselben Schritt (Bedienbarkeits-Test 2026-10-17, B4).
+        self.new_order_button.setText("Neue Bestellung")
         self._set_action_available(self.delivery_note_button, can_act and has_order)
         self._set_action_available(self.invoice_button, can_act and has_order)
         if self._is_customer_loading:
@@ -735,15 +743,10 @@ class CustomerFolderPanel(QWidget):
         if selected_file is None:
             if not has_customer:
                 self.seed_file_hint.setText("Kunde suchen, dann erscheinen letzte Mengen und passende Aktionen.")
-            elif has_customer and not has_folder:
-                self.seed_file_hint.setText(
-                    "Kundenordner fehlt. Es kann nur eine leere Bestellung gestartet werden."
-                )
+            elif self.has_seed_quantities:
+                self.seed_file_hint.setText("Letzte Mengen sind vorbereitet. Neue Bestellung starten und Mengen anpassen.")
             else:
-                if self.has_seed_quantities:
-                    self.seed_file_hint.setText("Letzte Mengen sind vorbereitet. Neue Bestellung starten und Mengen anpassen.")
-                else:
-                    self.seed_file_hint.setText("Noch keine letzten Mengen gefunden. Neue leere Bestellung starten.")
+                self.seed_file_hint.setText("Noch keine früheren Mengen. „Neue Bestellung“ starten und Artikel hinzufügen.")
         elif selected_file.can_seed_order:
             self.seed_file_hint.setText(f"Excel-Datei zum Nachsehen: {selected_file.label}")
         else:
@@ -797,3 +800,8 @@ class CustomerFolderPanel(QWidget):
 
     def _show_missing_file(self, message: str) -> None:
         QMessageBox.warning(self, "Kundenordner", message)
+
+
+def _anzahl(count: int, singular: str, plural: str) -> str:
+    """ "1 Bestellung", "2 Bestellungen" (statt "1 Bestellungen")."""
+    return f"{count} {singular if count == 1 else plural}"

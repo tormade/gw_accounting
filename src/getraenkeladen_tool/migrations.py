@@ -335,6 +335,23 @@ def migration_12_artikelbezug_belegzeilen(connection) -> None:
     )
 
 
+def migration_13_teilbezahlt_ohne_zahlung(connection) -> None:
+    """Altdaten: "teilbezahlt" ohne jede Zahlung (frueherer Weg ohne Betrag) -> "offen".
+
+    Bedienbarkeits-Test 2026-10-17, A8: Die Liste zeigte "Teilbezahlt" bei vollem Restbetrag.
+    """
+    tables = set(inspect(connection).get_table_names())
+    if not {"open_items", "payments"} <= tables:
+        return
+    connection.execute(
+        text(
+            "UPDATE open_items SET status = 'offen' WHERE status = 'teilbezahlt' "
+            "AND COALESCE(write_off_cents, 0) = 0 "
+            "AND NOT EXISTS (SELECT 1 FROM payments WHERE payments.open_item_id = open_items.id)"
+        )
+    )
+
+
 def _add_columns(connection, table: str, columns: dict[str, str]) -> None:
     if table not in set(inspect(connection).get_table_names()):
         return
@@ -357,6 +374,7 @@ MIGRATIONS = (
     migration_10_zahlungsart_und_ausbuchung,
     migration_11_kundennummer,
     migration_12_artikelbezug_belegzeilen,
+    migration_13_teilbezahlt_ohne_zahlung,
 )
 
 

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .components.search import passt
 from ..services.report_service import (
     export_daily_deliveries_csv,
     export_due_contacts_csv,
@@ -53,7 +54,7 @@ REPORT_PANEL_ACTIONS = {
     "openInvoiceButton": "Öffnen",
     "refreshDeliveriesButton": "Lieferliste laden",
     "refreshContactsButton": "Kontaktliste laden",
-    "exportOpenItemsButton": "Exportieren",
+    "exportOpenItemsButton": "Als CSV-Datei",
     "exportDeliveriesButton": "Lieferliste exportieren",
     "exportContactsButton": "Kontaktliste exportieren",
 }
@@ -148,6 +149,10 @@ class ReportPanel(QWidget):
         self.open_invoice_button = self._button("openInvoiceButton")
         self.open_invoice_button.setEnabled(False)
         self.export_open_items_button = self._button("exportOpenItemsButton")
+        # Neben "Liste als Excel" war "Exportieren" unklar (Bedienbarkeits-Test 2026-10-17, B8).
+        self.export_open_items_button.setToolTip(
+            "Offene Rechnungen als CSV-Datei speichern (z. B. für den Steuerberater). Zum Ansehen „Liste als Excel“ nehmen."
+        )
         list_footer.addWidget(self.list_footer)
         list_footer.addStretch()
         self.export_list_button = export_list_button(self, self.open_items_table, "Rechnungen")
@@ -260,10 +265,10 @@ class ReportPanel(QWidget):
         self.apply_search()
 
     def apply_search(self) -> None:
-        query = self.search_field.text().strip().casefold()
+        query = self.search_field.text()
         for row in range(self.open_items_table.rowCount()):
-            texts = [self.open_items_table.item(row, column).text().casefold() for column in (0, 1)]
-            self.open_items_table.setRowHidden(row, bool(query) and not any(query in text for text in texts))
+            texts = [self.open_items_table.item(row, column).text() for column in (0, 1)]
+            self.open_items_table.setRowHidden(row, not passt(query, *texts))
 
     def selected_document_id(self) -> int | None:
         row = self.open_items_table.currentRow()

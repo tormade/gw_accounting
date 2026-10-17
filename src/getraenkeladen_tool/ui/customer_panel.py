@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal
 
+from .components.search import passt
 from .components.message_bar import report
 from ..models import Customer
 from ..schemas import CustomerCreate
@@ -86,6 +87,12 @@ CUSTOMER_BUTTON_ROLES = {
 }
 
 
+def default_customer_folder(name: str) -> str:
+    """Kundenordner-Vorschlag relativ zum Ablageordner, z. B. "Kunden/Cafe Nord"."""
+    cleaned = " ".join(name.replace("/", "-").replace("\\", "-").split()).strip(" .")
+    return f"Kunden/{cleaned}"
+
+
 class CustomerPanel(QWidget):
     back_requested = Signal()
     customer_card_requested = Signal(int)
@@ -103,7 +110,7 @@ class CustomerPanel(QWidget):
         self.customer_number = QLineEdit()
         self.customer_number.setPlaceholderText("wird vorgeschlagen, z. B. K-00012")
         self.folder_path = QLineEdit()
-        self.folder_path.setPlaceholderText("Kundenordner")
+        self.folder_path.setPlaceholderText("leer lassen = Kunden/<Name> im Ablageordner")
         self.folder_path.setMinimumWidth(0)
         self.address = QLineEdit()
         self.next_contact_date = DateInput()
@@ -181,6 +188,10 @@ class CustomerPanel(QWidget):
         form.addRow("Kundennummer", self.customer_number)
         form.addRow("Kundenordner", self._folder_row())
         form.addRow("Adresse", self.address)
+        # Telefon und Zahlart braucht man fast immer (Zahlart steuert jede Rechnung) -
+        # nicht im zugeklappten Bereich verstecken (Bedienbarkeits-Test 2026-10-17, B6).
+        form.addRow("Telefon", self.phone)
+        form.addRow("Zahlart", self.payment_method)
         form.addRow("Nächster Kontakt", self.next_contact_date)
         form.addRow("Rhythmus", self.rhythm_weeks)
         form.addRow("Hinweis bei Bestellung", self.order_hint)
@@ -199,11 +210,9 @@ class CustomerPanel(QWidget):
         self.additional_details_content.setVisible(False)
         additional_details_form = QFormLayout(self.additional_details_content)
         configure_form_layout(additional_details_form)
-        additional_details_form.addRow("Telefon", self.phone)
         additional_details_form.addRow("Kontaktperson", self.contact_name)
         additional_details_form.addRow("Kontakt-E-Mail", self.contact_email)
         additional_details_form.addRow("Rechnungs-E-Mail", self.invoice_email)
-        additional_details_form.addRow("Zahlart", self.payment_method)
         additional_details_form.addRow("Öffnungszeiten", self.opening_hours)
         additional_details_form.addRow("Interne Notizen", self.internal_notes)
         additional_details_form.addRow("Priorität", self.priority)
@@ -337,6 +346,11 @@ class CustomerPanel(QWidget):
             self.status_label.setText("Keine Datenbankverbindung vorhanden.")
             return
 
+        if self.customer_name.text().strip() and not self.folder_path.text().strip():
+            # Wie bei allen uebernommenen Kunden: "Kunden/<Name>" im Ablageordner.
+            # Ohne Vorschlag kam niemand ueber "Bitte Kundenordner eintragen" hinaus
+            # (Bedienbarkeits-Test 2026-10-17, A6).
+            self.folder_path.setText(default_customer_folder(self.customer_name.text()))
         if not self.customer_name.text().strip() or not self.folder_path.text().strip():
             missing = "Kundenname" if not self.customer_name.text().strip() else "Kundenordner"
             report(self, f"Nicht gespeichert: Bitte {missing} eintragen.", "error")
@@ -397,14 +411,14 @@ class CustomerPanel(QWidget):
         self.status_label.setText(f"{len(customers)} Kunden geladen.")
 
     def apply_list_filter(self) -> None:
-        query = self.search_field.text().strip().casefold()
+        query = self.search_field.text()
         status_filter = CUSTOMER_LIST_FILTERS[max(self.filter_bar.currentIndex(), 0)][0]
         for row in range(self.customers_table.rowCount()):
-            name = self.customers_table.item(row, 0).text().casefold()
-            address = self.customers_table.item(row, 1).text().casefold()
+            name = self.customers_table.item(row, 0).text()
+            address = self.customers_table.item(row, 1).text()
             status = self.customers_table.item(row, 3).text().casefold()
             matches_status = status_filter == "alle" or status == status_filter
-            matches_query = not query or query in name or query in address
+            matches_query = passt(query, name, address)
             self.customers_table.setRowHidden(row, not (matches_status and matches_query))
 
     def load_customer_by_id(self, customer_id: int) -> None:
@@ -720,11 +734,9 @@ class CustomerPanel(QWidget):
     def _has_additional_details(customer: Customer) -> bool:
         return any(
             (
-                customer.phone,
                 customer.contact_name,
                 customer.contact_email,
                 customer.invoice_email,
-                customer.payment_method,
                 customer.opening_hours,
                 customer.internal_notes,
             )

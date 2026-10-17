@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .components.search import passt
 from .components.format import euro
 from .components.data_table import DataTable, configure_columns, connect_search_enter
 from .components.list_export import export_list_button
@@ -450,13 +451,8 @@ class DocumentArchivePanel(QWidget):
         return flags.get("type") == filter_value
 
     def _row_matches_query(self, table: QTableWidget, row: int, query: str) -> bool:
-        if not query:
-            return True
-        for column in range(table.columnCount()):
-            item = table.item(row, column)
-            if item is not None and query in item.text().lower():
-                return True
-        return False
+        texts = [table.item(row, column).text() for column in range(table.columnCount()) if table.item(row, column)]
+        return passt(query, *texts)
 
     def _item_text(self, table: QTableWidget, row: int, column: int) -> str:
         item = table.item(row, column)

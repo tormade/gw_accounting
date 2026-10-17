@@ -16,7 +16,9 @@ KINDS = {
     "error": ("fehler", "#a1201e"),
     "info": ("info", "#1f4f8f"),
 }
-AUTO_HIDE_MS = 3000
+# 6 s: Erfolgsmeldungen waren nach 3 s weg, bevor man sie gelesen hatte
+# (Bedienbarkeits-Test 2026-10-17).
+AUTO_HIDE_MS = 6000
 
 
 class MessageBar(QWidget):
@@ -107,5 +109,8 @@ def report(panel: QWidget, text: str, kind: str = "ok") -> None:
     """Statuszeile des Panels setzen und die Meldung oben anzeigen."""
     status_label = getattr(panel, "status_label", None)
     if status_label is not None:
+        # Lange Meldungen (z. B. mit Dateipfad) duerfen die Seite nicht verbreitern
+        # (Bedienbarkeits-Test 2026-10-17, A2).
+        status_label.setWordWrap(True)
         status_label.setText(text)
     notify(panel, text, kind)

@@ -3,7 +3,7 @@ import logging
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QLockFile, QTimer
+from PySide6.QtCore import QCoreApplication, QLocale, QLockFile, QTimer, QTranslator
 from PySide6.QtCore import QLibraryInfo
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -98,9 +98,28 @@ def apply_light_palette(app: QApplication) -> None:
     app.setPalette(palette)
 
 
+def install_german_translation(app: QApplication) -> None:
+    """Qt-eigene Texte deutsch ("Ja/Nein", "Abbrechen", Dateidialog) statt "Yes/No".
+
+    Bedienbarkeits-Test 2026-10-17, Befund A3: Rueckfragen zeigten englische Knoepfe.
+    """
+    if getattr(app, "_german_translator", None) is not None:
+        return
+    QLocale.setDefault(QLocale(QLocale.Language.German, QLocale.Country.Germany))
+    install = getattr(app, "installTranslator", None)
+    if install is None:
+        return
+    translator = QTranslator()
+    translations = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
+    if translator.load("qtbase_de", translations):
+        install(translator)
+        app._german_translator = translator  # Referenz halten, sonst raeumt Python sie weg
+
+
 def create_app() -> QApplication:
     configure_qt_plugin_path()
     app = QApplication.instance() or QApplication([])
+    install_german_translation(app)
     app.setApplicationName("Getraenkeladen Tool")
     apply_light_palette(app)
     app.setStyleSheet(APP_STYLESHEET)

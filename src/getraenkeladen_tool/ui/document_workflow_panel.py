@@ -525,7 +525,7 @@ class DocumentWorkflowPanel(QWidget):
                 for deposit_return in order.deposit_returns:
                     self._append_return(deposit_return.name, deposit_return.quantity, deposit_return.deposit_cents)
                 fee_hint = self._apply_delivery_fee_from_existing_documents(session, order.id)
-                source_hint = "Bestellung verwendet. Artikel prüfen und danach Excel oder PDF erstellen." + fee_hint
+                source_hint = "Positionen aus der Bestellung übernommen. Bitte prüfen und unten erstellen." + fee_hint
             self.status_label.setText(source_hint)
             self._apply_creation_block(getattr(order, "status", None))
             self.linked_documents_label.set_links(order.order_number, linked_documents(session, order.id))
@@ -1064,6 +1064,11 @@ class DeliveryNotePanel(DocumentWorkflowPanel):
     create_excel_button_text = "Nur Excel-Lieferschein"
     create_pdf_button_text = "Nur PDF-Lieferschein"
     create_both_button_text = "Lieferschein erstellen"
+
+    def _default_note_for_order(self, order) -> str:
+        # Der Lieferhinweis des Kunden ("Rueckgebaeude") gehoert auf den Lieferschein
+        # und die Ladeliste - fuer den Fahrer (Bedienbarkeits-Test 2026-10-17, A7).
+        return (getattr(order.customer, "delivery_notes", None) or "").strip()
 
     @staticmethod
     def _create_document_for_order(session, request: DocumentCreationRequest):

@@ -99,7 +99,7 @@ class DocumentCard(ObjectCard):
         ]
         self.set_files(files)
         if not files:
-            self.files_label.setText("Noch keine Datei – „PDF“ oder „Als Excel“ erzeugt sie.")
+            self.files_label.setText("Noch keine Datei – „PDF / Drucken“ oder „Als Excel“ erzeugt sie.")
         self.set_links([(link.label, link.key) for link in data.links])
         self.set_history(data.history)
 
@@ -157,7 +157,7 @@ class InvoiceCard(DocumentCard):
         bar = self.action_bar
         bar.add_action("payment", "Zahlung erfassen", self.record_payment, role="primary", icon_name="zahlung")
         bar.add_action("paid", "Als bezahlt markieren", self.mark_paid, icon_name="ok")
-        bar.add_action("pdf", "PDF", self.open_pdf, icon_name="pdf")
+        bar.add_action("pdf", "PDF / Drucken", self.open_pdf, icon_name="pdf")
         bar.add_action("excel", "Als Excel", self.open_excel, icon_name="excel")
         bar.add_action("order", "Zur Bestellung", self.open_order, icon_name="bestellung")
         bar.add_action("delete_payment", "Letzte Zahlung löschen", self.delete_last_payment, role="danger", icon_name="loeschen")
@@ -369,7 +369,7 @@ class DeliveryNoteCard(DocumentCard):
         super().__init__("lieferschein", "Lieferscheine", session_factory)
         bar = self.action_bar
         bar.add_action("return", "Rücklauf abrechnen", self.request_return, role="primary", icon_name="rechnung")
-        bar.add_action("pdf", "PDF", self.open_pdf, icon_name="pdf")
+        bar.add_action("pdf", "PDF / Drucken", self.open_pdf, icon_name="pdf")
         bar.add_action("excel", "Als Excel", self.open_excel, icon_name="excel")
         bar.add_action("order", "Zur Bestellung", self.open_order, icon_name="bestellung")
 
