@@ -19,6 +19,7 @@ EVENT_LABELS = {
     "zahlung_geloescht": "Zahlung gelöscht",
     "rest_ausgebucht": "Rest ausgebucht",
     "storniert": "Storniert",
+    "erinnerung": "Zahlungserinnerung",
 }
 
 

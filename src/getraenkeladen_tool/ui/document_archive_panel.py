@@ -188,8 +188,11 @@ class DocumentArchivePanel(QWidget):
             self, self.document_table, "Lieferscheine" if self.is_delivery_note_list else "Belege"
         )
         footer_row.addWidget(self.export_list_button)
-        footer_row.addLayout(self._action_row(self.document_table, self.document_ids_by_row, self.document_action_buttons))
         layout.addLayout(footer_row)
+        # Aktionen in eigener Zeile - mit "Wie geliefert abrechnen" passte alles in eine
+        # Zeile nicht mehr auf ein Laptop-Fenster.
+        action_row = self._action_row(self.document_table, self.document_ids_by_row, self.document_action_buttons)
+        layout.addLayout(action_row)
         self.history_label = QLabel("")
         self.history_label.setObjectName("sectionSubtitle")
         self.history_label.setWordWrap(True)
@@ -293,6 +296,7 @@ class DocumentArchivePanel(QWidget):
             self.batch_return_button.setToolTip("Mehrere Lieferscheine mit Strg-Klick markieren; jeder bekommt seine Rechnung genau wie geliefert.")
             self.batch_return_button.clicked.connect(lambda _checked=False: self.bill_returns_as_delivered())
             row.addWidget(self.batch_return_button)
+        row.addStretch()
         excel_button = self._button("openExcelButton")
         pdf_button = self._button("openPdfButton")
         folder_button = self._button("openFolderButton")

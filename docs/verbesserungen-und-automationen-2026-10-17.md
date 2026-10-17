@@ -3,6 +3,15 @@
 Frage von Thomas: Was kann man noch verbessern – und vor allem, wo können
 Automationen helfen?
 
+> **Stand der Umsetzung (2026-10-17):** Die Automationen aus den Abschnitten 2
+> und 3 sind umgesetzt, ausser 3.7 (SEPA-Datei, Mandate fehlen) und 2.6
+> (Prozessleiste, Verlauf und Kennzahl-Knöpfe sind keine Automationen).
+> Offene Fragen aus Abschnitt 7 sind mit Standardwerten gelöst, die unter
+> Verwaltung → Einstellungen bzw. Datenpflege änderbar sind: 6 Träger,
+> 40 Anrufe/Tag, Erinnerung nach 14 und weiteren 14 Tagen, Pfandstufen
+> 1,50/3,10/4,50 € bis zur eigenen Auswahl. Die Wiedervorlagen werden mit
+> der neuen Lieferkunden-Liste per Import aktualisiert.
+
 ## Grundlage
 
 - **Bedienbarkeits-Test vom 17.10.2026** (`docs/bedienbarkeit-test-2026-10-17.md`),

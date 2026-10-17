@@ -1,3 +1,5 @@
+import logging
+from datetime import date, datetime
 from functools import partial
 from pathlib import Path
 
@@ -36,6 +38,14 @@ from .order_list_panel import OrderListPanel
 from .order_panel import OrderPanel
 from .product_panel import ProductPanel
 from .program_settings_panel import ProgramSettingsPanel
+from ..services.backup_service import create_exit_backup
+from ..services.settings_service import LAST_BACKUP_SETTING_KEY, get_auto_backup_target, set_lock_date, set_setting
+from ..services.evaluation_service import export_invoice_register
+from ..services.pruef_service import MONATSNAMEN, monatsabschluss_pruefungen, offener_monatsabschluss
+from .components.list_export import export_folder
+from .geld_dialogs import MonthEndDialog
+from .date_input import to_display_date
+from .file_open import open_in_file_manager
 from .evaluation_panel import EvaluationPanel
 from .datenpflege_panel import DatenpflegePanel
 from ..services.settings_service import WINDOW_SIZE_OPTIONS, get_window_size_option
@@ -69,6 +79,7 @@ GENERAL_HELP_TEXT = (
     "Firmendaten & E-Rechnung, Datenbank & Zurücksetzen).\n\n"
     "Normaler Ablauf: Kunde suchen → Neue Bestellung → speichern → Lieferschein → "
     "Rücklauf abrechnen (Rechnung) → Zahlung erfassen.\n\n"
+    "Heute zu klären (Übersicht) zeigt, was ansteht – Doppelklick führt hin.\n\n"
     "Drucken: Lieferschein oder Rechnung öffnen und „PDF / Drucken“ klicken – das PDF "
     "geht auf, dort wie gewohnt drucken. Alle Lieferscheine eines Tages auf einmal: "
     "„Heute drucken“ auf der Übersicht.\n\n"
@@ -364,6 +375,37 @@ class MainWindow(QMainWindow):
     def _shown(self, widget: QWidget) -> bool:
         return widget is not None and widget.isVisibleTo(self)
 
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt-API
+        """Beim Beenden: Ungespeichertes nicht verlieren, Zweitsicherung anlegen."""
+        if not self.confirm_leave_current_work():
+            event.ignore()
+            return
+        self.create_exit_backup()
+        super().closeEvent(event)
+
+    def create_exit_backup(self) -> None:
+        """Automatische Zweitkopie (Verwaltung -> Einstellungen); Fehler halten das Beenden nicht auf."""
+        if self.session_factory is None or self.config is None:
+            return
+        session = self.session_factory()
+        try:
+            target = get_auto_backup_target(session)
+        finally:
+            session.close()
+        if target is None:
+            return
+        try:
+            archive = create_exit_backup(self.config.database_path, target)
+        except Exception:  # noqa: BLE001 - nur protokollieren
+            logging.getLogger("getraenkeladen_tool").exception("Zweitsicherung beim Beenden fehlgeschlagen")
+            return
+        if archive is not None:
+            session = self.session_factory()
+            try:
+                set_setting(session, LAST_BACKUP_SETTING_KEY, f"{datetime.now():%d.%m.%Y %H:%M}|{archive}")
+            finally:
+                session.close()
+
     def confirm_leave_current_work(self) -> bool:
         """Vor einem Bereichswechsel: Ungespeichertes nicht still verwerfen.
 
@@ -566,6 +608,58 @@ class MainWindow(QMainWindow):
         elif target == "invoices":
             self.go_to_main_tab(MAIN_TABS.index("Rechnungen"))
             self.show_invoice_list()
+        elif target == "reminders":
+            self.go_to_main_tab(MAIN_TABS.index("Rechnungen"))
+            self.show_invoice_list()
+            self.open_items_panel.print_reminders()
+        elif target == "backup":
+            self.go_to_main_tab(MAIN_TABS.index("Verwaltung"))
+            self.open_management_section("Datenbank")
+        elif target == "month_end":
+            self.open_month_end()
+        elif target == "returns":
+            self.open_open_returns()
+        elif target == "archive_no_pdf":
+            self.go_to_main_tab(MAIN_TABS.index("Verwaltung"))
+            self.open_management_section("Belegarchiv")
+            archive = self.document_archive_panel
+            archive.document_filter.setCurrentIndex(max(0, archive.document_filter.findData("no_pdf")))
+
+    def open_month_end(self) -> None:
+        """Monatsabschluss-Assistent: pruefen, Rechnungsausgangsbuch, festschreiben."""
+        if self.session_factory is None:
+            return
+        session = self.session_factory()
+        try:
+            month = offener_monatsabschluss(session, date.today())
+            checks = monatsabschluss_pruefungen(session, month) if month else []
+        finally:
+            session.close()
+        if month is None:
+            self.message_bar.show_message("Kein Monat offen – alles festgeschrieben.", "ok")
+            return
+        name = MONATSNAMEN[int(month[5:7]) - 1]
+        self.ask_month_end(month, name, checks)
+        self.work_start_panel.refresh()
+
+    def ask_month_end(self, month: str, name: str, checks: list[str]) -> None:
+        MonthEndDialog(self, month, name, checks, self._open_invoice_register, self._lock_until).exec()
+
+    def _open_invoice_register(self, year: int, month: int) -> None:
+        session = self.session_factory()
+        try:
+            path = export_invoice_register(session, year, month, export_folder())
+        finally:
+            session.close()
+        open_in_file_manager(path)
+
+    def _lock_until(self, iso_date: str) -> None:
+        session = self.session_factory()
+        try:
+            set_lock_date(session, iso_date)
+        finally:
+            session.close()
+        self.message_bar.show_message(f"Rechnungen bis {to_display_date(iso_date)} festgeschrieben.", "ok")
 
     def new_customer_from_folder(self) -> None:
         """Kundenseite -> "Neuer Kunde": Formular, Rueckweg zur Kundenseite."""

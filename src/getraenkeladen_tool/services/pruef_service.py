@@ -9,7 +9,7 @@ bedeutet, und sagt jeweils, wohin ein Klick fuehrt
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -18,10 +18,14 @@ from ..kern.regeln import status as status_regeln
 from ..models import Customer, CustomerAssortmentItem, Document, OnboardingIssue, OpenItem, Order
 from .belegausgabe_service import file_state
 from .report_service import remaining_cents
-from .settings_service import get_auto_outputs
+from .settings_service import LAST_BACKUP_SETTING_KEY, get_auto_outputs, get_lock_date, get_setting
 
 # Ein Lieferschein ist normal ein paar Tage unterwegs; danach fragen wir nach.
 RUECKLAUF_NACH_TAGEN = 7
+# Sicherung von Hand (USB/NAS): Erinnerung, wenn die letzte laenger her ist.
+SICHERUNG_NACH_TAGEN = 7
+MONATSNAMEN = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
+               "November", "Dezember")
 SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
 
 
@@ -46,14 +50,116 @@ def heute_zu_klaeren(session: Session, today: date | None = None) -> list[Klaerp
     points += _overdue_invoices(session, today)
     points += _unassigned_articles(session)
     points += _price_deviations(session)
+    points += _reminders_due(session, today)
+    points += _month_end(session, today)
+    points += _backup_reminder(session, today)
+    points = _zusammenfassen(points)
     return sorted(points, key=lambda point: SEVERITY_ORDER.get(point.severity, 9))
+
+
+# Viele gleiche Punkte als eine Zeile, die zur gefilterten Liste fuehrt.
+_SAMMELZIEL = {
+    "rechnung_ohne_pdf": ("Rechnungen ohne PDF", "archive_no_pdf"),
+    "ruecklauf_alt": ("Rückläufe fehlen", "returns"),
+}
+SAMMEL_AB = 4
+
+
+def _zusammenfassen(points: list[Klaerpunkt]) -> list[Klaerpunkt]:
+    result = []
+    for kind, (title, target) in _SAMMELZIEL.items():
+        group = [point for point in points if point.kind == kind]
+        if len(group) >= SAMMEL_AB:
+            numbers = ", ".join(point.detail.split(" · ")[0] for point in group[:3])
+            result.append(Klaerpunkt(kind, f"{len(group)} {title}", f"{numbers} …", target, None, group[0].severity))
+        else:
+            result.extend(group)
+    result.extend(point for point in points if point.kind not in _SAMMELZIEL)
+    return result
+
+
+def offener_monatsabschluss(session: Session, today: date) -> str | None:
+    """Vormonat ("2026-09"), wenn darin Rechnungen stehen und er noch nicht festgeschrieben ist."""
+    first_of_month = today.replace(day=1)
+    previous_last = first_of_month - timedelta(days=1)
+    month = previous_last.strftime("%Y-%m")
+    lock_date = get_lock_date(session)
+    if lock_date and lock_date >= previous_last.isoformat():
+        return None
+    has_documents = any(
+        (document.document_date or document.delivery_date or "").startswith(month)
+        for document in session.scalars(
+            select(Document).where(Document.document_type.in_(("Rechnung", "Gutschrift"))).where(Document.number_released == False)  # noqa: E712
+        )
+    )
+    return month if has_documents else None
+
+
+def monatsabschluss_pruefungen(session: Session, month: str) -> list[str]:
+    """Was vor dem Abschluss eines Monats noch offen ist (als Saetze)."""
+    checks = []
+    for document in session.scalars(
+        select(Document).where(Document.document_type.in_(("Rechnung", "Gutschrift"))).where(Document.number_released == False)  # noqa: E712
+        .order_by(Document.document_number)
+    ):
+        if not (document.document_date or document.delivery_date or "").startswith(month):
+            continue
+        if "pdf" in get_auto_outputs(session, document.document_type) and not file_state(document)["pdf"]:
+            checks.append(f"{document.document_number}: PDF fehlt – auf der Belegkarte „PDF / Drucken“ (erzeugt auch die DATEV-Kopie).")
+        elif document.document_type == "Rechnung" and file_state(document)["pdf"] and not document.datev_export_path:
+            checks.append(f"{document.document_number}: DATEV-Kopie fehlt.")
+    for note in session.scalars(
+        select(Document)
+        .join(Order, Order.id == Document.order_id)
+        .where(Document.document_type == "Lieferschein")
+        .where(Document.number_released == False)  # noqa: E712
+        .where(Order.status == status_regeln.LIEFERSCHEIN_RAUS)
+        .order_by(Document.document_number)
+    ):
+        if (note.delivery_date or "").startswith(month):
+            checks.append(f"{note.document_number} ({note.customer_name or note.customer.name}): Rücklauf noch nicht abgerechnet.")
+    return checks
+
+
+def _reminders_due(session: Session, today: date) -> list[Klaerpunkt]:
+    from .erinnerung_service import faellige_erinnerungen
+
+    due = faellige_erinnerungen(session, today)
+    if not due:
+        return []
+    return [Klaerpunkt("erinnerungen", "1 Zahlungserinnerung fällig" if len(due) == 1 else f"{len(due)} Zahlungserinnerungen fällig",
+                       "Unter „Rechnungen“ → „Zahlungserinnerungen …“ drucken.", "reminders")]
+
+
+def _month_end(session: Session, today: date) -> list[Klaerpunkt]:
+    month = offener_monatsabschluss(session, today)
+    if month is None:
+        return []
+    name = MONATSNAMEN[int(month[5:7]) - 1]
+    return [Klaerpunkt("monatsabschluss", f"{name} abschließen", "Prüfen, Rechnungsausgangsbuch erzeugen, festschreiben.",
+                       "month_end", None, "info")]
+
+
+def _backup_reminder(session: Session, today: date) -> list[Klaerpunkt]:
+    value = get_setting(session, LAST_BACKUP_SETTING_KEY) or ""
+    try:
+        last = datetime.strptime(value.split("|")[0].strip(), "%d.%m.%Y %H:%M").date()
+    except ValueError:
+        last = None
+    if last is not None and (today - last).days < SICHERUNG_NACH_TAGEN:
+        return []
+    detail = "Noch nie auf USB-Stick oder anderes Laufwerk gesichert." if last is None else (
+        f"Letzte Sicherung von Hand vor {(today - last).days} Tagen."
+    )
+    return [Klaerpunkt("sicherung", "Sicherung fällig", detail + " Verwaltung → Datenbank → „Jetzt sichern“.", "backup", None, "info")]
 
 
 def _open_checklist(session: Session) -> list[Klaerpunkt]:
     count = len(list(session.scalars(select(OnboardingIssue.id).where(OnboardingIssue.status != "erledigt"))))
     if not count:
         return []
-    return [Klaerpunkt("pruefpunkte", f"{count} offene Prüfpunkte", "Import-Konflikte und Preisabweichungen klären.", "checklist")]
+    title = "1 offener Prüfpunkt" if count == 1 else f"{count} offene Prüfpunkte"
+    return [Klaerpunkt("pruefpunkte", title, "Import-Konflikte und Preisabweichungen klären.", "checklist")]
 
 
 def _old_returns(session: Session, today: date) -> list[Klaerpunkt]:
@@ -142,7 +248,7 @@ def _overdue_invoices(session: Session, today: date) -> list[Klaerpunkt]:
     return [
         Klaerpunkt(
             "ueberfaellig",
-            f"{len(overdue)} Rechnungen überfällig",
+            "1 Rechnung überfällig" if len(overdue) == 1 else f"{len(overdue)} Rechnungen überfällig",
             f"zusammen {_euro(total)} offen – Zahlung prüfen oder erinnern.",
             "invoices",
         )

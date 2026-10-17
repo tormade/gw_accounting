@@ -269,3 +269,19 @@ def test_datenpflege_page_previews_before_changing(session, tmp_path, monkeypatc
     monkeypatch.setattr(panel, "ask_deposit_stages", lambda candidates, current: [310, 330])
     panel.choose_deposit_stages()
     assert get_deposit_stages(session) == (310, 330)
+
+
+def test_many_points_of_one_kind_become_one_line(session, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    customer = _customer(session, "Cafe Nord", payment_method="Bar")
+    for index in range(5):
+        create_document(
+            session,
+            DocumentCreate(customer_id=customer.id, document_type="Rechnung", document_number=f"RE-{index}",
+                           delivery_date="2026-10-01", document_date="2026-10-01",
+                           line_items=[DocumentLineItem(name="Wasser", quantity=1, unit_price_cents=1000)]),
+            assets=set(),
+        )
+    points = [point for point in heute_zu_klaeren(session, TODAY) if point.kind == "rechnung_ohne_pdf"]
+    assert len(points) == 1
+    assert points[0].title == "5 Rechnungen ohne PDF" and points[0].target == "archive_no_pdf"

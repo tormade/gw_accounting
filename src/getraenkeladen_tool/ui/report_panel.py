@@ -10,6 +10,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
+    QFileDialog,
+    QDialog,
     QComboBox,
     QFormLayout,
     QHBoxLayout,
@@ -39,6 +41,11 @@ from .components.data_table import DataTable, configure_columns, connect_search_
 from .components.list_export import export_list_button
 from .components.format import euro as _euro
 from .components.message_bar import report
+from ..services.erinnerung_service import erinnerungen_drucken, faellige_erinnerungen
+from ..services.kontoauszug_service import read_bank_csv, uebernehmen, zuordnen
+from .datenpflege_panel import PreviewDialog
+from .file_open import open_in_file_manager
+from .geld_dialogs import BankImportDialog
 from .date_input import DateInput, to_display_date
 from .layouts import (
     ContentSurface,
@@ -112,7 +119,21 @@ class ReportPanel(QWidget):
         self.help_button.setObjectName("helpButton")
         set_button_role(self.help_button, "quiet")
         self.help_button.clicked.connect(self.show_help)
-        layout.addWidget(PageHeader("Rechnungen", "", self.help_button))
+        # Geld-Automationen (Vorschlag 2026-10-17): Kontoauszug zuordnen, Erinnerungen drucken.
+        self.bank_import_button = QPushButton("Kontoauszug einlesen …")
+        set_button_role(self.bank_import_button, "secondary")
+        self.bank_import_button.clicked.connect(lambda _checked=False: self.import_bank_statement())
+        self.reminders_button = QPushButton("Zahlungserinnerungen …")
+        set_button_role(self.reminders_button, "secondary")
+        self.reminders_button.clicked.connect(lambda _checked=False: self.print_reminders())
+        header_actions = QWidget()
+        header_actions_layout = QHBoxLayout(header_actions)
+        header_actions_layout.setContentsMargins(0, 0, 0, 0)
+        header_actions_layout.setSpacing(8)
+        header_actions_layout.addWidget(self.bank_import_button)
+        header_actions_layout.addWidget(self.reminders_button)
+        header_actions_layout.addWidget(self.help_button)
+        layout.addWidget(PageHeader("Rechnungen", "", header_actions))
 
         self.target_date = DateInput(date.today().isoformat())
         self.invoice_status_filter = QComboBox()
@@ -395,6 +416,74 @@ class ReportPanel(QWidget):
     def _set_row(self, table: QTableWidget, row: int, values: tuple[str, ...]) -> None:
         for column, value in enumerate(values):
             table.setItem(row, column, QTableWidgetItem(value))
+
+    # -- Kontoauszug ------------------------------------------------------------------
+    def import_bank_statement(self) -> None:
+        if self.session_factory is None:
+            return
+        path = self.ask_bank_file()
+        if path is None:
+            return
+        session = self.session_factory()
+        try:
+            try:
+                matches = zuordnen(session, read_bank_csv(path))
+            except (ValueError, OSError) as error:
+                report(self, f"Kontoauszug nicht lesbar: {error}", "error")
+                return
+            if not matches:
+                report(self, "In der Datei sind keine Zahlungseingänge.", "info")
+                return
+            chosen = self.choose_matches(matches)
+            if chosen is None:
+                return
+            count = uebernehmen(session, chosen)
+        finally:
+            session.close()
+        report(self, f"{count} Zahlungen aus dem Kontoauszug eingetragen.")
+        self.refresh_open_items()
+
+    def ask_bank_file(self) -> Path | None:
+        path, _filter = QFileDialog.getOpenFileName(
+            self, "Kontoauszug (CSV aus dem Online-Banking)", str(Path.home()), "Kontoauszug (*.csv *.txt)"
+        )
+        return Path(path) if path else None
+
+    def choose_matches(self, matches):
+        dialog = BankImportDialog(self, matches)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dialog.selected_matches()
+
+    # -- Zahlungserinnerungen -----------------------------------------------------------
+    def print_reminders(self) -> None:
+        if self.session_factory is None:
+            return
+        session = self.session_factory()
+        try:
+            due = faellige_erinnerungen(session)
+            if not due:
+                report(self, "Keine Zahlungserinnerung fällig.", "info")
+                return
+            rows = [
+                (entry.document_number, entry.customer_name, f"{entry.level}. Erinnerung", f"{entry.days_overdue} Tage",
+                 _euro(entry.remaining_cents))
+                for entry in due
+            ]
+            if not self.confirm_reminders(rows):
+                return
+            path = erinnerungen_drucken(session, due, self._outputs_dir() / "Erinnerungen")
+        finally:
+            session.close()
+        if not open_in_file_manager(path):
+            report(self, f"Erinnerungen gespeichert: {path.name}", "info")
+        else:
+            report(self, f"{len(rows)} Zahlungserinnerungen erstellt – im PDF drucken.")
+
+    def confirm_reminders(self, rows) -> bool:
+        intro = "Für diese überfälligen Rechnungen wird je ein Brief erstellt (ein PDF zum Drucken) und im Verlauf vermerkt."
+        return PreviewDialog(self, "Zahlungserinnerungen", intro, ("Rechnung", "Kunde", "Stufe", "überfällig", "offen"),
+                             rows).exec() == QDialog.DialogCode.Accepted
 
     def _outputs_dir(self) -> Path:
         return Path.cwd() / "outputs"

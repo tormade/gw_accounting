@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLabel,
+    QPlainTextEdit,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
@@ -22,6 +23,18 @@ from PySide6.QtWidgets import (
 )
 
 from ..services.settings_service import (
+    get_auto_backup_target,
+    get_calls_per_day,
+    get_fee_threshold,
+    get_reminder_days,
+    get_reminder_text,
+    is_auto_fee_enabled,
+    set_auto_backup_target,
+    set_auto_fee_enabled,
+    set_calls_per_day,
+    set_fee_threshold,
+    set_reminder_days,
+    set_reminder_text,
     WINDOW_SIZE_OPTIONS,
     get_auto_outputs,
     get_default_rhythm_weeks,
@@ -115,6 +128,51 @@ class ProgramSettingsPanel(QWidget):
         girocode_column.addWidget(self.girocode_box)
         girocode_column.addWidget(self.girocode_hint)
         form.addRow("Rechnung", girocode_column)
+        # Automationen (Vorschlag 2026-10-17) - Standardwerte, hier aenderbar.
+        self.auto_fee_box = QCheckBox("Lieferpauschale automatisch vorschlagen – entfällt ab")
+        self.fee_threshold = QSpinBox()
+        self.fee_threshold.setRange(1, 99)
+        self.fee_threshold.setSuffix(" Trägern")
+        fee_row = QHBoxLayout()
+        fee_row.addWidget(self.auto_fee_box)
+        fee_row.addWidget(self.fee_threshold)
+        fee_row.addStretch()
+        form.addRow("Lieferpauschale", fee_row)
+        self.calls_per_day = QSpinBox()
+        self.calls_per_day.setRange(1, 300)
+        self.calls_per_day.setSuffix(" pro Bürotag")
+        form.addRow("Wiedervorlagen verteilen", self.calls_per_day)
+        self.reminder_first = QSpinBox()
+        self.reminder_first.setRange(1, 120)
+        self.reminder_first.setSuffix(" Tage nach Fälligkeit")
+        self.reminder_second = QSpinBox()
+        self.reminder_second.setRange(1, 120)
+        self.reminder_second.setSuffix(" Tage danach")
+        reminder_row = QHBoxLayout()
+        reminder_row.addWidget(QLabel("1. nach"))
+        reminder_row.addWidget(self.reminder_first)
+        reminder_row.addWidget(QLabel("2. nach weiteren"))
+        reminder_row.addWidget(self.reminder_second)
+        reminder_row.addStretch()
+        form.addRow("Zahlungserinnerung", reminder_row)
+        self.reminder_text = QPlainTextEdit()
+        self.reminder_text.setFixedHeight(90)
+        form.addRow("Text der Erinnerung", self.reminder_text)
+        self.auto_backup_label = QLabel("–")
+        self.auto_backup_label.setObjectName("fieldValue")
+        self.auto_backup_label.setWordWrap(True)
+        self.auto_backup_button = QPushButton("Ordner wählen …")
+        set_button_role(self.auto_backup_button, "secondary")
+        self.auto_backup_button.clicked.connect(self.choose_auto_backup_target)
+        self.auto_backup_clear = QPushButton("Aus")
+        set_button_role(self.auto_backup_clear, "quiet")
+        self.auto_backup_clear.clicked.connect(self.clear_auto_backup_target)
+        backup_row = QHBoxLayout()
+        backup_row.addWidget(self.auto_backup_label, 1)
+        backup_row.addWidget(self.auto_backup_button)
+        backup_row.addWidget(self.auto_backup_clear)
+        form.addRow("Beim Beenden sichern nach", backup_row)
+        self._auto_backup_target = None
         # Belegausgabe: was beim Erstellen automatisch entsteht; alles andere per Knopf
         # "PDF" / "Als Excel" auf der Belegkarte.
         self.auto_output_boxes: dict[tuple[str, str], QCheckBox] = {}
@@ -160,6 +218,14 @@ class ProgramSettingsPanel(QWidget):
             self.payment_term.setValue(get_payment_term_days(session))
             self._storage_root = get_storage_root(session)
             self.girocode_box.setChecked(is_girocode_enabled(session))
+            self.auto_fee_box.setChecked(is_auto_fee_enabled(session))
+            self.fee_threshold.setValue(get_fee_threshold(session))
+            self.calls_per_day.setValue(get_calls_per_day(session))
+            first, second = get_reminder_days(session)
+            self.reminder_first.setValue(first)
+            self.reminder_second.setValue(second)
+            self.reminder_text.setPlainText(get_reminder_text(session))
+            self._auto_backup_target = get_auto_backup_target(session)
             konto = konto_aus_firmendaten(get_company_profile(session))
             lock_date = get_lock_date(session)
             self.lock_enabled_box.setChecked(lock_date is not None)
@@ -173,6 +239,9 @@ class ProgramSettingsPanel(QWidget):
         finally:
             session.close()
         self.storage_root_label.setText(str(self._storage_root) if self._storage_root else "–")
+        self.auto_backup_label.setText(
+            str(self._auto_backup_target) if self._auto_backup_target else "aus – z. B. USB-Stick oder NAS-Ordner wählen"
+        )
         self.girocode_hint.setText(
             "Erscheint erst, wenn unter Verwaltung → Firmendaten echte Angaben und eine IBAN mit gültiger "
             "Prüfziffer stehen."
@@ -186,6 +255,16 @@ class ProgramSettingsPanel(QWidget):
             # Vorschlag: Ende des Vormonats (typisch nach der Voranmeldung).
             today = QDate.currentDate()
             self.lock_date.setDate(QDate(today.year(), today.month(), 1).addDays(-1))
+
+    def choose_auto_backup_target(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(self, "Wohin soll beim Beenden gesichert werden?", str(Path.home()))
+        if chosen:
+            self._auto_backup_target = Path(chosen)
+            self.auto_backup_label.setText(chosen)
+
+    def clear_auto_backup_target(self) -> None:
+        self._auto_backup_target = None
+        self.auto_backup_label.setText("aus – z. B. USB-Stick oder NAS-Ordner wählen")
 
     def choose_storage_root(self) -> None:
         start = str(self._storage_root or Path.home())
@@ -206,6 +285,12 @@ class ProgramSettingsPanel(QWidget):
                 set_storage_root(session, self._storage_root)
             set_lock_date(session, self.lock_date.iso_date() if self.lock_enabled_box.isChecked() else None)
             set_girocode_enabled(session, self.girocode_box.isChecked())
+            set_auto_fee_enabled(session, self.auto_fee_box.isChecked())
+            set_fee_threshold(session, self.fee_threshold.value())
+            set_calls_per_day(session, self.calls_per_day.value())
+            set_reminder_days(session, self.reminder_first.value(), self.reminder_second.value())
+            set_reminder_text(session, self.reminder_text.toPlainText())
+            set_auto_backup_target(session, self._auto_backup_target)
             for document_type in AUTO_OUTPUT_TYPES:
                 set_auto_outputs(
                     session,

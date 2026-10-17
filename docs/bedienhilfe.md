@@ -101,7 +101,16 @@ oder Lieferscheine.
   zeigt den Verlauf, die Zeile "Wiedervorlage" das naechste Datum und den
   Rhythmus.
 - Eine neue Bestellung schiebt die Wiedervorlage automatisch auf
-  Lieferdatum + Rhythmus, genau wie bisher in der Lieferkunden-Liste.
+  Lieferdatum + Rhythmus, genau wie bisher in der Lieferkunden-Liste, und
+  steht im Kontaktverlauf als "bestellt".
+- "Bestellung vorbereiten" neben "Anruf erledigt": oeffnet fuer den
+  markierten Kunden eine neue Bestellung mit den letzten Mengen und dem
+  aktuellen Preis - beim Telefonat nur noch Abweichungen aendern.
+- Im Kundenformular unter "Anrufliste": "meldet sich selbst" nimmt den Kunden
+  aus der Anrufliste. "Abo" heisst: im Rhythmus liefern, ohne anzurufen - der
+  Kunde steht dann mit "(Abo)" in der Liste, "Bestellung vorbereiten"
+  genuegt.
+- Ueberfaellige Anrufe stehen rot ("seit 08.10.2026").
 - Rhythmus (Wochen), Prioritaet, Abo und "Hinweis bei Bestellung" stehen im
   Kundenformular. Der Hinweis bei Bestellung (z. B. "nur vormittags liefern")
   erscheint gelb, sobald fuer diesen Kunden eine Bestellung erfasst wird.
@@ -112,7 +121,63 @@ oder Lieferscheine.
 auf der Übersicht erzeugt ein PDF: vorne die Ladeliste (Summe je Artikel und
 alle Stopps in Tour-Reihenfolge, vormittags zuerst), danach alle Lieferscheine
 des Tages. Fehlende Lieferschein-PDFs werden dabei erzeugt. Die Datei liegt im
-Ablageordner unter "Tagesdruck".
+Ablageordner unter "Tagesdruck". Innerhalb eines Zeitfensters sind die Stopps
+nach Postleitzahl und Ort sortiert; jeder Stopp zeigt Lieferhinweis und
+Telefon.
+
+"Tagesabschluss" in der Lieferscheinliste zeigt fuer einen Liefertag alle
+Lieferscheine: zurueck und abgerechnet? bezahlt? Was fehlt, ist rot.
+
+## Automatik: was das Programm vorbereitet
+
+Das Programm schlaegt vor - entschieden wird immer mit einem Klick. Belege,
+Zahlungen und Preise aendern sich nie unbemerkt.
+
+- **Heute zu klaeren** (Übersicht): Rueckläufe, die seit ueber 7 Tagen fehlen,
+  Rechnungen ohne PDF, doppelte Rechnungen, ueberfaellige Rechnungen, faellige
+  Zahlungserinnerungen, offene Pruefpunkte, Monatsabschluss, faellige
+  Sicherung. Doppelklick fuehrt zum Kunden, Beleg oder zur passenden Liste.
+- **Lieferpauschale:** Im Lieferschein-Dialog ist der Haken unter 6 Traegern
+  (Kisten/Faesser mit Pfand) von selbst gesetzt, ab 6 nicht. Daneben steht
+  "automatisch: 4 Träger – unter 6". Wer den Haken selbst setzt, wird nicht
+  mehr ueberstimmt. Schwelle und an/aus unter Einstellungen.
+- **Wie geliefert abrechnen:** In der Lieferscheinliste mehrere
+  zurueckgekommene Lieferscheine mit Strg-Klick markieren, "Wie geliefert
+  abrechnen" - die Vorschau zeigt alle Rechnungen, ein Klick erstellt sie.
+  Lieferscheine, deren Bestellung danach geaendert wurde, bleiben Einzelfall
+  ("Rücklauf abrechnen").
+- **Kontoauszug einlesen** (Rechnungen): Im Online-Banking die Umsaetze als
+  CSV speichern, hier einlesen. Das Programm sucht die Rechnungsnummer im
+  Verwendungszweck und vergleicht den Betrag: "passt", "Skonto" (bis 3 %
+  weniger, Rest wird ausgebucht), "Teilzahlung", "vermutlich" (Betrag und
+  Name passen, keine Nummer - bitte pruefen). Angehakte Zeilen werden mit
+  "Ausgewählte übernehmen" als Zahlung eingetragen; doppelt Eingelesenes
+  erkennt das Programm.
+- **Zahlungserinnerungen** (Rechnungen): 14 Tage nach Faelligkeit die erste,
+  14 Tage spaeter die zweite (einstellbar). Es entsteht ein PDF mit einem
+  Brief je Rechnung (mit GiroCode, wenn eingeschaltet); im Verlauf der
+  Rechnung steht "Zahlungserinnerung". Nur Rechnungen mit Faelligkeit
+  (Ueberweisung) - Lastschriften nicht.
+- **Monatsabschluss:** Steht "September abschließen" unter "Heute zu
+  klaeren", fuehrt ein Doppelklick durch drei Schritte: pruefen (fehlende
+  PDFs, offene Rueckläufe), Rechnungsausgangsbuch oeffnen, festschreiben.
+
+## Datenpflege (Verwaltung)
+
+- "Was fehlt noch?": Zahlart, PLZ/Ort, Telefon, doppelte Namen, Artikel ohne
+  Pfand - Zeile anklicken, Doppelklick auf einen Eintrag oeffnet ihn zum
+  Ergaenzen.
+- "Meldet sich selbst" aus den Bemerkungen uebernehmen (Vorschau, dann
+  Übernehmen).
+- Ueberfaellige Wiedervorlagen verteilen: ab dem naechsten Buerotag, hoechstens
+  *n* pro Tag, Prioritaet 1 zuerst - z. B. nach dem Import einer alten Liste.
+- Zahlart aus den Kunden-Excel-Dateien: liest in jedem Kundenordner die
+  neueste Excel (Lastschrift oder Ueberweisung im Fusstext) und schlaegt die
+  Zahlart vor.
+- Pfandstufen: zeigt die Pfandbetraege aus dem Artikelstamm mit Anzahl;
+  angehakte stehen bei "Pfand zurück" zur Auswahl.
+- Beim Anlegen eines Kunden warnt das Programm, wenn es einen aehnlichen schon
+  gibt.
 
 ## Bestellung aufnehmen (normaler Ablauf)
 
@@ -272,6 +337,12 @@ gemeinsam genutzter Ordner ist erst danach sinnvoll auszuprobieren.
 
 
 ## Datensicherung
+
+Unter Verwaltung -> Einstellungen "Beim Beenden sichern nach": Ist dort ein
+Ordner (USB-Stick, NAS) eingetragen, legt das Programm beim Beenden eine
+ZIP-Sicherung der Datenbank dort ab und behaelt die letzten 10. Ist das
+Laufwerk nicht da, passiert nichts. Liegt die letzte Sicherung von Hand
+laenger als 7 Tage zurueck, erinnert "Heute zu klären" daran.
 
 Bei jedem Programmstart legt die App automatisch eine Kopie der Datenbank im
 Ordner `data/backups` neben der Datenbank an. Aufbewahrt werden die Kopien

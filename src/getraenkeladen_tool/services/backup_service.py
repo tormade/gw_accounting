@@ -103,6 +103,23 @@ def create_manual_backup(
     return archive_path
 
 
+AUTO_BACKUP_KEEP = 10
+
+
+def create_exit_backup(db_path: Path, target_dir: Path) -> Path | None:
+    """Zweitkopie beim Beenden (Einstellung "automatisch sichern nach"), nur die Datenbank.
+
+    Haelt die neuesten ``AUTO_BACKUP_KEEP`` Sicherungen im Zielordner. Ist das
+    Laufwerk nicht da (USB-Stick abgezogen, NAS aus), passiert nichts.
+    """
+    if not target_dir.is_dir() or not db_path.exists():
+        return None
+    archive = create_manual_backup(db_path, target_dir, now=datetime.now())
+    for old in sorted(target_dir.glob("Sicherung_Getraenke_*.zip"))[:-AUTO_BACKUP_KEEP]:
+        old.unlink(missing_ok=True)
+    return archive
+
+
 def restore_backup(db_path: Path, source: Path) -> Path:
     """Spielt eine Sicherung (.zip oder .db) zurueck; liefert die Kopie des alten Stands.
 
