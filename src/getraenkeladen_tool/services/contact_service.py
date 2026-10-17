@@ -63,6 +63,23 @@ def list_contacts(session: Session, customer_id: int) -> list[CustomerContact]:
     )
 
 
+def log_order_contact(session: Session, customer: Customer, order_number: str, today: date | None = None) -> None:
+    """Eine neue Bestellung ist ein Kontakt: im Verlauf "bestellt" vermerken.
+
+    Die Wiedervorlage setzt ``apply_delivery_to_planning`` (Lieferung + Rhythmus).
+    """
+    session.add(
+        CustomerContact(
+            customer_id=customer.id,
+            contact_date=(today or date.today()).isoformat(),
+            result="bestellt",
+            note=f"Bestellung {order_number}",
+            next_contact_date=customer.next_contact_date,
+            created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        )
+    )
+
+
 def apply_delivery_to_planning(session: Session, customer: Customer, delivery_date: str) -> None:
     """Neue Bestellung: naechster Kontakt = Lieferung + Rhythmus (wie die Excel-Liste)."""
     try:

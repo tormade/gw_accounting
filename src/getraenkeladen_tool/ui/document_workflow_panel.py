@@ -49,7 +49,8 @@ from ..services.settings_service import get_auto_outputs, get_payment_term_days,
 from .background_task import BackgroundTask
 from .components.message_bar import report
 from .date_input import DateInput, to_display_date
-from ..services.settings_service import get_deposit_stages
+from ..kern.regeln.lieferpauschale import lieferpauschale_vorschlag, traeger
+from ..services.settings_service import get_deposit_stages, get_fee_threshold, is_auto_fee_enabled
 from .deposit_return_presets import DEPOSIT_RETURN_PRESETS, fill_deposit_choices
 from .file_open import open_in_file_manager
 from .layouts import LinkedDocumentsLabel, NumberSuggestionHint, bind_table_height, ContentSurface, PageHeader, ResponsiveSplitter, WorkspaceCard, configure_form_layout, set_button_role
@@ -391,8 +392,14 @@ class DocumentWorkflowPanel(QWidget):
         delivery_fee_row.addWidget(self.delivery_fee_checkbox)
         delivery_fee_row.addWidget(self.delivery_fee_amount)
         delivery_fee_row.addWidget(QLabel("€"))
+        # Automatischer Vorschlag (Vorschlag Automationen 3.4 a): sichtbar, ueberschreibbar.
+        self.delivery_fee_hint = QLabel("")
+        self.delivery_fee_hint.setObjectName("muted")
+        delivery_fee_row.addWidget(self.delivery_fee_hint)
         delivery_fee_row.addStretch()
         finish_form.addRow("Lieferpauschale", delivery_fee_row)
+        # Ein Klick auf den Haken ist eine Entscheidung - dann schlaegt das Programm nichts mehr vor.
+        self.delivery_fee_checkbox.clicked.connect(self._fee_decided_by_user)
         finish_form.addRow(self.note_label, self.document_note)
         finish_layout.addLayout(finish_form, 1)
         finish_layout.addWidget(self.create_both_button)
@@ -421,7 +428,8 @@ class DocumentWorkflowPanel(QWidget):
         self.lines_table.itemChanged.connect(self.update_total)
         self.returns_table.itemChanged.connect(self.update_total)
         self.delivery_fee_checkbox.toggled.connect(self.delivery_fee_amount.setEnabled)
-        self.delivery_fee_checkbox.toggled.connect(self.update_total)
+        # Umschalten rechnet nur neu - die Automatik darf eine Hand-Entscheidung nicht kippen.
+        self.delivery_fee_checkbox.toggled.connect(lambda _checked: self.update_total(apply_automatic=False))
         self.delivery_fee_amount.textChanged.connect(self.update_total)
         self.refresh_master_data()
         self.refresh_orders()
@@ -483,6 +491,8 @@ class DocumentWorkflowPanel(QWidget):
         self.document_note.clear()
         self.delivery_fee_checkbox.setChecked(False)
         self.delivery_fee_amount.setText(_format_euro_amount(DEFAULT_DELIVERY_FEE_CENTS))
+        self._fee_auto = None  # (ab_traegern) solange das Programm vorschlagen darf
+        self.delivery_fee_hint.setText("")
         self.deposit_return_quantity.clear()
         self.last_excel_path = None
         self.last_pdf_path = None
@@ -527,6 +537,8 @@ class DocumentWorkflowPanel(QWidget):
                 for deposit_return in order.deposit_returns:
                     self._append_return(deposit_return.name, deposit_return.quantity, deposit_return.deposit_cents)
                 fee_hint = self._apply_delivery_fee_from_existing_documents(session, order.id)
+                if not fee_hint:
+                    self._start_automatic_fee(session)
                 source_hint = "Positionen aus der Bestellung übernommen. Bitte prüfen und unten erstellen." + fee_hint
             self.status_label.setText(source_hint)
             self._apply_creation_block(getattr(order, "status", None))
@@ -937,7 +949,9 @@ class DocumentWorkflowPanel(QWidget):
         self.returns_table.blockSignals(False)
         self.update_total()
 
-    def update_total(self, _item=None) -> None:
+    def update_total(self, _item=None, apply_automatic: bool = True) -> None:
+        if apply_automatic:
+            self._apply_automatic_fee()
         self.lines_table.blockSignals(True)
         self.returns_table.blockSignals(True)
         try:
@@ -1051,6 +1065,39 @@ class DocumentWorkflowPanel(QWidget):
 
     def _set_delivery_fee_enabled(self, enabled: bool) -> None:
         self.delivery_fee_checkbox.setChecked(enabled)
+
+    def _start_automatic_fee(self, session) -> None:
+        """Lieferpauschale vorschlagen: unter n Traegern ja, ab n nein (Einstellungen)."""
+        try:
+            self._fee_auto = get_fee_threshold(session) if is_auto_fee_enabled(session) else None
+        except Exception:  # noqa: BLE001 - ohne Einstellungen bleibt es bei der Hand-Entscheidung
+            self._fee_auto = None
+        self._apply_automatic_fee()
+
+    def _apply_automatic_fee(self) -> None:
+        threshold = getattr(self, "_fee_auto", None)
+        if threshold is None:
+            return
+        count = traeger(
+            [
+                (self._parse_int(self.lines_table.item(row, 1)),
+                 self._parse_euro_cents_or_zero(self._item_text(self.lines_table.item(row, 3))))
+                for row in range(self.lines_table.rowCount())
+            ]
+        )
+        charge = lieferpauschale_vorschlag(count, threshold)
+        if self.delivery_fee_checkbox.isChecked() != charge:
+            self.delivery_fee_checkbox.blockSignals(True)
+            self.delivery_fee_checkbox.setChecked(charge)
+            self.delivery_fee_checkbox.blockSignals(False)
+            self.delivery_fee_amount.setEnabled(charge)
+        self.delivery_fee_hint.setText(
+            f"automatisch: {count} Träger – {'unter' if charge else 'ab'} {threshold}"
+        )
+
+    def _fee_decided_by_user(self, _checked: bool = False) -> None:
+        self._fee_auto = None
+        self.delivery_fee_hint.setText("von Hand gewählt")
 
     def _set_delivery_fee_cents(self, cents: int) -> None:
         self.delivery_fee_amount.setText(_format_euro_amount(cents))

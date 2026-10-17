@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Document, DocumentLine
 from .belegausgabe_service import beleg_ausgeben
+from .e_invoice_service import split_address
 from .file_service import ensure_parent_folder
 
 # Tour-Reihenfolge: vormittags zuerst, dann ganztags/ohne Angabe, dann nachmittags.
@@ -37,10 +38,19 @@ def delivery_notes_for_day(session: Session, target_date: str) -> list[Document]
         documents,
         key=lambda document: (
             _SLOT_ORDER.get((document.delivery_slot or "").lower(), 1),
+            # Innerhalb des Zeitfensters nach PLZ und Ort - die Reihenfolge wird so
+            # fast von selbst zur Tour (Vorschlag Automationen 2.4).
+            _postcode_and_city(document),
             (document.customer_name or document.customer.name).lower(),
             document.document_number,
         ),
     )
+
+
+def _postcode_and_city(document: Document) -> tuple[str, str]:
+    address = (document.customer_address if document.customer_name else document.customer.address) or ""
+    _street, postcode, city = split_address(address)
+    return (postcode or "99999", (city or "").lower())
 
 
 def loading_list(session: Session, target_date: str) -> list[tuple[str, int]]:

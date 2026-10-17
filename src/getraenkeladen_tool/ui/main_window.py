@@ -252,6 +252,7 @@ class MainWindow(QMainWindow):
         self.customer_folder_panel.edit_customer_requested.connect(self.edit_customer_from_folder)
         self.customer_folder_panel.new_customer_requested.connect(self.new_customer_from_folder)
         self.work_start_panel.clarify_requested.connect(self.open_clarify_target)
+        self.work_start_panel.prepare_order_requested.connect(self.open_new_order_for_customer)
         self._return_to_customer_id: int | None = None
         self._return_to_customer_page = False
         self.product_panel.back_requested.connect(self.open_management_home)

@@ -625,6 +625,10 @@ class CustomerFolderPanel(QWidget):
         follow_up = [to_display_date(next_contact)] if next_contact else []
         if rhythm:
             follow_up.append(f"alle {rhythm} Wochen")
+        if getattr(customer, "abo_active", False):
+            follow_up.append("Abo")
+        if getattr(customer, "self_reporting", False):
+            follow_up.append("meldet sich selbst")
         self.customer_follow_up_label.setText(" · ".join(follow_up) or LEER)
         document_count = getattr(snapshot, "documents_count", len(getattr(snapshot, "documents", [])))
         self.customer_documents_label.setText(

@@ -1,9 +1,12 @@
+from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -23,6 +26,10 @@ from .components.data_table import DataTable, configure_columns, connect_search_
 from .components.list_export import export_list_button
 from ..services.belegausgabe_service import beleg_ausgeben, file_state
 from ..services.daily_print_service import build_daily_print
+from ..services.sammelabrechnung_service import sammel_abrechnen, sammel_vorschau
+from ..services.settings_service import get_auto_outputs
+from ..services.tagesabschluss_service import tagesabschluss
+from .datenpflege_panel import PreviewDialog
 from .date_input import ask_date
 from ..services.document_archive_service import document_totals, list_documents_by_type, regenerate_document_asset
 from ..services.document_event_service import describe_event, list_document_events
@@ -127,6 +134,11 @@ class DocumentArchivePanel(QWidget):
             header_actions_layout = QHBoxLayout(header_actions)
             header_actions_layout.setContentsMargins(0, 0, 0, 0)
             header_actions_layout.setSpacing(8)
+            # Tagesabschluss: zurueck? abgerechnet? bezahlt? (Branchenvergleich Nr. 2)
+            self.day_close_button = QPushButton("Tagesabschluss")
+            set_button_role(self.day_close_button, "secondary")
+            self.day_close_button.clicked.connect(lambda _checked=False: self.show_day_close())
+            header_actions_layout.addWidget(self.day_close_button)
             header_actions_layout.addWidget(self.print_day_button)
             header_actions_layout.addWidget(self.help_button)
             header_action = header_actions
@@ -258,7 +270,8 @@ class DocumentArchivePanel(QWidget):
         table.verticalHeader().setVisible(False)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        # Mehrere markieren (Strg/Umschalt) fuer "Wie geliefert abrechnen".
+        table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         bind_table_height(table, min_rows=4, max_rows=14)
         return table
@@ -272,6 +285,14 @@ class DocumentArchivePanel(QWidget):
             self.return_button.setEnabled(False)
             self.return_button.clicked.connect(self.request_return_for_selected)
             row.addWidget(self.return_button)
+            # Unveraendert zurueckgekommene Lieferscheine in einem Lauf abrechnen
+            # (Vorschlag Automationen 3.4 b).
+            self.batch_return_button = QPushButton("Wie geliefert abrechnen …")
+            set_button_role(self.batch_return_button, "secondary")
+            self.batch_return_button.setEnabled(False)
+            self.batch_return_button.setToolTip("Mehrere Lieferscheine mit Strg-Klick markieren; jeder bekommt seine Rechnung genau wie geliefert.")
+            self.batch_return_button.clicked.connect(lambda _checked=False: self.bill_returns_as_delivered())
+            row.addWidget(self.batch_return_button)
         excel_button = self._button("openExcelButton")
         pdf_button = self._button("openPdfButton")
         folder_button = self._button("openFolderButton")
@@ -567,6 +588,79 @@ class DocumentArchivePanel(QWidget):
         self._open_url(path, path.name)
         self.refresh_archive()
 
+    def _selected_open_return_ids(self) -> list[int]:
+        table = self.document_table
+        rows = sorted({index.row() for index in table.selectionModel().selectedRows()})
+        return [
+            self.document_ids_by_row[row]
+            for row in rows
+            if not table.isRowHidden(row) and row in self.document_ids_by_row and self.row_flags.get(row, {}).get("return_open")
+        ]
+
+    def bill_returns_as_delivered(self) -> None:
+        ids = self._selected_open_return_ids()
+        if not ids or self.session_factory is None:
+            return
+        document_date = date.today().isoformat()
+        session = self.session_factory()
+        try:
+            preview = sammel_vorschau(session, ids)
+            if not any(entry.ok for entry in preview):
+                reasons = "; ".join(f"{entry.delivery_note_number}: {entry.reason}" for entry in preview)
+                report(self, f"Nichts abzurechnen – {reasons}", "info")
+                return
+            if not self.confirm_batch(preview, document_date):
+                return
+            invoices = sammel_abrechnen(
+                session,
+                preview,
+                document_date,
+                assets=get_auto_outputs(session, "Rechnung"),
+                datev_upload_dir=getattr(self, "datev_upload_dir", None),
+            )
+            numbers = [invoice.document_number for invoice in invoices]
+        except Exception as error:  # noqa: BLE001 - verstaendliche Meldung statt Absturz
+            session.rollback()
+            report(self, f"Abrechnung abgebrochen: {error}", "error")
+            return
+        finally:
+            session.close()
+        report(self, f"{len(numbers)} Rechnungen erstellt: {numbers[0]} bis {numbers[-1]}." if len(numbers) > 1
+               else f"Rechnung {numbers[0]} erstellt.")
+        self.refresh_archive()
+
+    def confirm_batch(self, preview, document_date: str) -> bool:
+        rows = [
+            (
+                entry.delivery_note_number,
+                entry.customer_name,
+                euro(entry.total_cents),
+                "wird abgerechnet" if entry.ok else entry.reason,
+                entry.hint,
+            )
+            for entry in preview
+        ]
+        count = sum(1 for entry in preview if entry.ok)
+        intro = (
+            f"{count} Rechnungen mit Rechnungsdatum {to_display_date(document_date)} – Positionen, Pfand und "
+            "Lieferpauschale genau wie auf dem Lieferschein. Nummern werden fortlaufend vergeben."
+        )
+        return PreviewDialog(self, "Wie geliefert abrechnen", intro, ("Lieferschein", "Kunde", "Summe", "Ergebnis", "Hinweis"),
+                             rows).exec() == QDialog.DialogCode.Accepted
+
+    def show_day_close(self) -> None:
+        if self.session_factory is None:
+            return
+        target_date = ask_date(self, "Tagesabschluss", "Welcher Liefertag?", date.today().isoformat())
+        if not target_date:
+            return
+        session = self.session_factory()
+        try:
+            rows = tagesabschluss(session, target_date)
+        finally:
+            session.close()
+        DayCloseDialog(self, target_date, rows).exec()
+
     def _selected_document_id(self, table: QTableWidget, row_map: dict[int, int], warn: bool = True) -> int | None:
         row = table.currentRow()
         document_id = row_map.get(row)
@@ -596,6 +690,11 @@ class DocumentArchivePanel(QWidget):
             self.return_button.setEnabled(return_open)
             self.return_button.setToolTip(
                 "" if return_open or not has_selection else "Für diesen Lieferschein gibt es schon eine Rechnung."
+            )
+            open_count = len(self._selected_open_return_ids())
+            self.batch_return_button.setEnabled(open_count > 0)
+            self.batch_return_button.setText(
+                f"Wie geliefert abrechnen ({open_count}) …" if open_count > 1 else "Wie geliefert abrechnen …"
             )
 
     def _show_history(self, document_id: int | None) -> None:
@@ -637,3 +736,44 @@ class DocumentArchivePanel(QWidget):
             "Datei nicht gefunden",
             f"{message}\n\nBitte prüfen, ob der Kundenordner verschoben wurde oder die Datei neu erstellt werden muss.",
         )
+
+
+class DayCloseDialog(QDialog):
+    """Tagesabschluss: alle Lieferscheine eines Tages, Fehlendes rot."""
+
+    def __init__(self, parent, target_date: str, rows) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"Tagesabschluss {to_display_date(target_date)}")
+        self.resize(760, 460)
+        layout = QVBoxLayout(self)
+        done = sum(1 for row in rows if row.returned and row.paid)
+        summary = QLabel(
+            f"{len(rows)} Lieferscheine · {sum(1 for row in rows if row.returned)} abgerechnet · {done} bezahlt"
+            if rows else "An diesem Tag gibt es keine Lieferscheine."
+        )
+        layout.addWidget(summary)
+        self.table = DataTable(len(rows), 5)
+        self.table.setHorizontalHeaderLabels(("Lieferschein", "Kunde", "Rücklauf", "Rechnung", "Bezahlt"))
+        configure_columns(self.table, 1)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        red = QColor("#98211f")
+        for index, row in enumerate(rows):
+            values = (
+                row.delivery_note_number,
+                row.customer_name,
+                "abgerechnet" if row.returned else "fehlt",
+                row.invoice_number or "–",
+                "ja" if row.paid else ("offen" if row.returned else "–"),
+            )
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                if value in ("fehlt", "offen"):
+                    item.setForeground(red)
+                self.table.setItem(index, column, item)
+        layout.addWidget(self.table, 1)
+        close = QPushButton("Schließen")
+        close.clicked.connect(self.accept)
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(close)
+        layout.addLayout(row)

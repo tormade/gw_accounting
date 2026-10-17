@@ -55,6 +55,8 @@ class WorkStartPanel(QWidget):
     open_orders_requested = Signal()
     open_returns_requested = Signal()
     open_invoices_requested = Signal()
+    # Anrufliste: Bestellung fuer den markierten Kunden vorbereiten (letzte Mengen)
+    prepare_order_requested = Signal(int)
     # Ziel eines Punktes aus "Heute zu klaeren": (Art, ID oder -1)
     clarify_requested = Signal(str, int)
 
@@ -169,16 +171,21 @@ class WorkStartPanel(QWidget):
                 set_button_role(self.call_done_button, "secondary")
                 self.call_done_button.setEnabled(False)
                 self.call_done_button.clicked.connect(self.call_done)
+                # Beim Anruf: Bestellung mit den letzten Mengen sofort bereit
+                # (Vorschlag Automationen 3.2). Abo-Kunden: ohne Anruf vorbereiten.
+                self.prepare_order_button = QPushButton("Bestellung vorbereiten")
+                set_button_role(self.prepare_order_button, "primary")
+                self.prepare_order_button.setEnabled(False)
+                self.prepare_order_button.clicked.connect(lambda _checked=False: self.prepare_order())
                 call_row = QHBoxLayout()
                 call_row.addStretch()
                 call_row.addWidget(self.call_done_button)
+                call_row.addWidget(self.prepare_order_button)
                 column.addLayout(call_row)
             column.addStretch()
             lists.addLayout(column, 1)
         panel_layout.addLayout(lists)
-        self.today_contacts_table.itemSelectionChanged.connect(
-            lambda: self.call_done_button.setEnabled(bool(self.today_contacts_table.selectedItems()))
-        )
+        self.today_contacts_table.itemSelectionChanged.connect(self._update_call_buttons)
         self.today_deliveries_table.doubleClicked.connect(
             lambda index: self._emit_row_id(self.today_deliveries_table, index.row(), self.order_selected)
         )
@@ -186,6 +193,18 @@ class WorkStartPanel(QWidget):
             lambda index: self._emit_row_id(self.today_contacts_table, index.row(), self.customer_selected)
         )
         return panel
+
+    def _update_call_buttons(self) -> None:
+        selected = bool(self.today_contacts_table.selectedItems())
+        self.call_done_button.setEnabled(selected)
+        self.prepare_order_button.setEnabled(selected)
+
+    def prepare_order(self) -> None:
+        row = self.today_contacts_table.currentRow()
+        item = self.today_contacts_table.item(row, 0) if row >= 0 else None
+        value = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        if value is not None:
+            self.prepare_order_requested.emit(int(value))
 
     def _clarify_task(self) -> QWidget:
         """Pruefautomatik: was heute zu klaeren ist, ein Doppelklick fuehrt hin
@@ -267,7 +286,7 @@ class WorkStartPanel(QWidget):
                 (
                     customer.id,
                     (
-                        customer.name,
+                        f"{customer.name} (Abo)" if getattr(customer, "abo_active", False) else customer.name,
                         customer.phone or "",
                         "heute" if customer.next_contact_date == today else f"seit {to_display_date(customer.next_contact_date)}",
                     ),
@@ -390,7 +409,7 @@ class WorkStartPanel(QWidget):
         customer_id = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
         if customer_id is None or self.session_factory is None:
             return
-        customer_name = item.text()
+        customer_name = item.text().removesuffix(" (Abo)")
 
         def suggest(result: str) -> str:
             session = self.session_factory()

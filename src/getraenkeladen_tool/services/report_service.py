@@ -348,6 +348,8 @@ def list_contacts_due_until(session: Session, target_date: str, since: str | Non
     query = (
         select(Customer)
         .where(Customer.is_active == True)  # noqa: E712
+        # Kunden, die sich selbst melden, gehoeren nicht auf die Anrufliste (Zielbild).
+        .where(Customer.self_reporting == False)  # noqa: E712
         .where(Customer.next_contact_date.is_not(None))
         .where(Customer.next_contact_date != "")
         .where(Customer.next_contact_date <= target_date)

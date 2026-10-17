@@ -1,4 +1,5 @@
 from PySide6.QtWidgets import (
+    QCheckBox,
     QTabBar,
     QFileDialog,
     QFormLayout,
@@ -141,6 +142,10 @@ class CustomerPanel(QWidget):
         self.priority.setSpecialValueText("–")
         self.order_hint = QLineEdit()
         self.order_hint.setPlaceholderText("erscheint bei jeder neuen Bestellung, z. B. Nur vormittags liefern")
+        # Anrufliste: Selbstmelder fallen raus, Abo-Kunden bekommen ihre Bestellung
+        # vorbereitet statt eines Anrufs (Vorschlag Automationen 3.1 b, 3.2).
+        self.self_reporting = QCheckBox("meldet sich selbst – nicht auf die Anrufliste")
+        self.abo_active = QCheckBox("Abo – im Rhythmus liefern, Bestellung wird vorbereitet")
         self.abo_note = QLineEdit()
         self.abo_note.setPlaceholderText("z. B. alle 2 Wochen 4 Kisten Adelholzener")
         self.status_label = QLabel("Noch kein Kunde gespeichert.")
@@ -195,6 +200,11 @@ class CustomerPanel(QWidget):
         form.addRow("Zahlart", self.payment_method)
         form.addRow("Nächster Kontakt", self.next_contact_date)
         form.addRow("Rhythmus", self.rhythm_weeks)
+        anruf_column = QVBoxLayout()
+        anruf_column.setSpacing(2)
+        anruf_column.addWidget(self.self_reporting)
+        anruf_column.addWidget(self.abo_active)
+        form.addRow("Anrufliste", anruf_column)
         form.addRow("Hinweis bei Bestellung", self.order_hint)
         form.addRow("Lieferhinweise", self.delivery_notes)
         edit_layout.addLayout(form)
@@ -478,6 +488,8 @@ class CustomerPanel(QWidget):
             self.priority.setValue(customer.priority or 0)
             self.abo_note.setText(customer.abo_note or "")
             self.order_hint.setText(customer.order_hint or "")
+            self.self_reporting.setChecked(bool(customer.self_reporting))
+            self.abo_active.setChecked(bool(customer.abo_active))
             self._set_additional_details_expanded(self._has_additional_details(customer))
             self.loaded_form_snapshot = self._snapshot_from_customer(customer)
             self.status_label.setText(f"Kunde geladen: {customer.name}")
@@ -568,6 +580,8 @@ class CustomerPanel(QWidget):
             priority=self.priority.value() or None,
             abo_note=self.abo_note.text().strip() or None,
             order_hint=self.order_hint.text().strip() or None,
+            self_reporting=self.self_reporting.isChecked(),
+            abo_active=self.abo_active.isChecked(),
         )
 
     def confirm_possible_duplicate(self, names: list[str]) -> bool:
@@ -612,6 +626,8 @@ class CustomerPanel(QWidget):
         self.priority.setValue(0)
         self.abo_note.clear()
         self.order_hint.clear()
+        self.self_reporting.setChecked(False)
+        self.abo_active.setChecked(False)
         self._set_additional_details_expanded(False)
         self.loaded_form_snapshot = self._form_snapshot()
         self.status_label.setText("Neuer Kunde. Erst Speichern übernimmt die Angaben.")
@@ -700,6 +716,8 @@ class CustomerPanel(QWidget):
             "priority": self.priority.value(),
             "abo_note": self.abo_note.text(),
             "order_hint": self.order_hint.text(),
+            "self_reporting": self.self_reporting.isChecked(),
+            "abo_active": self.abo_active.isChecked(),
             "additional_details_expanded": self.additional_details_button.isChecked(),
         }
 
@@ -723,6 +741,8 @@ class CustomerPanel(QWidget):
             "priority": customer.priority or 0,
             "abo_note": customer.abo_note or "",
             "order_hint": customer.order_hint or "",
+            "self_reporting": bool(customer.self_reporting),
+            "abo_active": bool(customer.abo_active),
             "additional_details_expanded": self._has_additional_details(customer),
         }
 
@@ -745,6 +765,8 @@ class CustomerPanel(QWidget):
         self.priority.setValue(snapshot["priority"])
         self.abo_note.setText(snapshot["abo_note"])
         self.order_hint.setText(snapshot["order_hint"])
+        self.self_reporting.setChecked(snapshot.get("self_reporting", False))
+        self.abo_active.setChecked(snapshot.get("abo_active", False))
         self._set_additional_details_expanded(snapshot["additional_details_expanded"])
 
     def _set_additional_details_expanded(self, expanded: bool) -> None:
