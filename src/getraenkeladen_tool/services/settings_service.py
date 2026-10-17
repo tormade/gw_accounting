@@ -49,6 +49,25 @@ DEFAULT_RHYTHM_WEEKS = 4
 PAYMENT_TERM_SETTING_KEY = "rechnung.zahlungsziel_tage"
 STORAGE_ROOT_SETTING_KEY = "ablage.arbeitsordner"
 LOCK_DATE_SETTING_KEY = "belege.festgeschrieben_bis"
+# Automationen (Vorschlag 2026-10-17): Standardwerte, unter Einstellungen aenderbar.
+CALLS_PER_DAY_SETTING_KEY = "kunden.anrufe_pro_tag"
+DEFAULT_CALLS_PER_DAY = 40
+DEPOSIT_STAGES_SETTING_KEY = "pfand.stufen"
+DEFAULT_DEPOSIT_STAGES = (150, 310, 450)
+AUTO_FEE_SETTING_KEY = "lieferpauschale.automatisch"
+FEE_THRESHOLD_SETTING_KEY = "lieferpauschale.ab_traegern"
+DEFAULT_FEE_THRESHOLD = 6
+REMINDER_DAYS_SETTING_KEY = "erinnerung.tage_erste"
+REMINDER_SECOND_DAYS_SETTING_KEY = "erinnerung.tage_zweite"
+DEFAULT_REMINDER_DAYS = 14
+REMINDER_TEXT_SETTING_KEY = "erinnerung.text"
+DEFAULT_REMINDER_TEXT = (
+    "sicher ist es Ihrer Aufmerksamkeit entgangen: Für die unten aufgeführte Rechnung "
+    "haben wir noch keinen Zahlungseingang festgestellt. Wir bitten Sie, den offenen "
+    "Betrag in den nächsten Tagen zu überweisen. Sollte sich Ihre Zahlung mit diesem "
+    "Schreiben überschnitten haben, betrachten Sie es bitte als gegenstandslos."
+)
+AUTO_BACKUP_TARGET_SETTING_KEY = "sicherung.automatisch_ziel"
 # Sicherung von Hand: zuletzt gewaehlter Zielordner (z. B. USB-Stick) und Zeitpunkt.
 BACKUP_TARGET_SETTING_KEY = "sicherung.zielordner"
 LAST_BACKUP_SETTING_KEY = "sicherung.letzte"
@@ -104,6 +123,72 @@ def ensure_storage_root(session: Session, current_dir: Path) -> Path:
         root = current_dir
         set_storage_root(session, root)
     return root
+
+
+def get_calls_per_day(session: Session) -> int:
+    return _positive_int_setting(session, CALLS_PER_DAY_SETTING_KEY, DEFAULT_CALLS_PER_DAY)
+
+
+def set_calls_per_day(session: Session, value: int) -> None:
+    set_setting(session, CALLS_PER_DAY_SETTING_KEY, str(max(1, int(value))))
+
+
+def get_deposit_stages(session: Session) -> tuple[int, ...]:
+    """Pfandstufen in Cent fuer die Pfand-Rueckgabe-Auswahl."""
+    value = get_setting(session, DEPOSIT_STAGES_SETTING_KEY)
+    if not value:
+        return DEFAULT_DEPOSIT_STAGES
+    stages = sorted({int(part) for part in value.split(",") if part.strip().isdigit() and int(part) > 0})
+    return tuple(stages) or DEFAULT_DEPOSIT_STAGES
+
+
+def set_deposit_stages(session: Session, stages: list[int] | tuple[int, ...]) -> None:
+    set_setting(session, DEPOSIT_STAGES_SETTING_KEY, ",".join(str(stage) for stage in sorted(set(stages)) if stage > 0))
+
+
+def is_auto_fee_enabled(session: Session) -> bool:
+    return get_setting(session, AUTO_FEE_SETTING_KEY) != "false"
+
+
+def set_auto_fee_enabled(session: Session, enabled: bool) -> None:
+    set_setting(session, AUTO_FEE_SETTING_KEY, "true" if enabled else "false")
+
+
+def get_fee_threshold(session: Session) -> int:
+    return _positive_int_setting(session, FEE_THRESHOLD_SETTING_KEY, DEFAULT_FEE_THRESHOLD)
+
+
+def set_fee_threshold(session: Session, value: int) -> None:
+    set_setting(session, FEE_THRESHOLD_SETTING_KEY, str(max(1, int(value))))
+
+
+def get_reminder_days(session: Session) -> tuple[int, int]:
+    return (
+        _positive_int_setting(session, REMINDER_DAYS_SETTING_KEY, DEFAULT_REMINDER_DAYS),
+        _positive_int_setting(session, REMINDER_SECOND_DAYS_SETTING_KEY, DEFAULT_REMINDER_DAYS),
+    )
+
+
+def set_reminder_days(session: Session, first: int, second: int) -> None:
+    set_setting(session, REMINDER_DAYS_SETTING_KEY, str(max(1, int(first))))
+    set_setting(session, REMINDER_SECOND_DAYS_SETTING_KEY, str(max(1, int(second))))
+
+
+def get_reminder_text(session: Session) -> str:
+    return get_setting(session, REMINDER_TEXT_SETTING_KEY) or DEFAULT_REMINDER_TEXT
+
+
+def set_reminder_text(session: Session, text: str | None) -> None:
+    set_setting(session, REMINDER_TEXT_SETTING_KEY, (text or "").strip() or None)
+
+
+def get_auto_backup_target(session: Session) -> Path | None:
+    value = get_setting(session, AUTO_BACKUP_TARGET_SETTING_KEY)
+    return Path(value) if value else None
+
+
+def set_auto_backup_target(session: Session, path: Path | None) -> None:
+    set_setting(session, AUTO_BACKUP_TARGET_SETTING_KEY, str(path) if path else None)
 
 
 def get_lock_date(session: Session) -> str | None:

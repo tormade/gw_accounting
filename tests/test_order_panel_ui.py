@@ -946,7 +946,7 @@ def test_order_panel_runs_automation_warnings_before_save():
     assert "from ..services.automation_service import validate_order_before_save" in source
     assert "from ..services.deposit_service import validate_deposit_returns" in source
     assert "*validate_order_before_save(session, payload, exclude_order_id=self.current_order_id)" in source
-    assert "*validate_deposit_returns(payload)" in source
+    assert "*validate_deposit_returns(payload, get_deposit_stages(session))" in source
     assert "def confirm_automation_warnings" in source
     assert "Prüfung vor dem Speichern" in source
     assert "Blocker" in source

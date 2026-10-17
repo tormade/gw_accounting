@@ -39,6 +39,10 @@ class Customer(Base):
     abo_note: Mapped[str | None] = mapped_column(Text(), nullable=True)
     # Hinweis, der bei jeder neuen Bestellung erscheint (wie Odoo sale_warn_msg).
     order_hint: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    # Meldet sich selbst: nicht auf die Anrufliste (Zielbild). Abo: liefern ohne
+    # Anruf, am Faelligkeitstag steht eine vorbereitete Bestellung bereit (Migration 14).
+    self_reporting: Mapped[bool] = mapped_column(Boolean(), default=False, server_default="0")
+    abo_active: Mapped[bool] = mapped_column(Boolean(), default=False, server_default="0")
     is_active: Mapped[bool] = mapped_column(Boolean(), default=True)
     source_file: Mapped[str | None] = mapped_column(String(500), nullable=True)
     source_row: Mapped[int | None] = mapped_column(Integer(), nullable=True)

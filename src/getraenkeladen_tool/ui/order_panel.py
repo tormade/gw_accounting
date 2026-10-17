@@ -32,6 +32,7 @@ from ..services.automation_service import validate_order_before_save
 from ..services.customer_service import list_active_customers
 from ..services.customer_assortment_service import list_customer_assortment
 from ..services.deposit_service import validate_deposit_returns
+from ..services.settings_service import get_deposit_stages
 from ..services.number_suggestion_service import suggest_order_number
 from ..services.order_service import (
     latest_order_document_number,
@@ -47,7 +48,7 @@ from ..services.order_service import (
 from ..services.product_service import list_active_products
 from .customer_search_items import customer_search_items
 from .date_input import DateInput, to_display_date
-from .deposit_return_presets import DEPOSIT_RETURN_PRESETS
+from .deposit_return_presets import DEPOSIT_RETURN_PRESETS, fill_deposit_choices
 from .file_open import open_in_file_manager
 from .layouts import (
     ask_unsaved_changes,
@@ -637,6 +638,7 @@ class OrderPanel(QWidget):
             return
         session = self.session_factory()
         try:
+            fill_deposit_choices(self.deposit_return_select, get_deposit_stages(session))
             customers = list_active_customers(session)
             products = list_active_products(session)
         finally:
@@ -1026,7 +1028,7 @@ class OrderPanel(QWidget):
             )
             warnings = [
                 *validate_order_before_save(session, payload, exclude_order_id=self.current_order_id),
-                *validate_deposit_returns(payload),
+                *validate_deposit_returns(payload, get_deposit_stages(session)),
             ]
             if warnings and not self.confirm_automation_warnings(warnings):
                 self.status_label.setText("Speichern abgebrochen. Hinweise bitte prüfen.")

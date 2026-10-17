@@ -352,6 +352,15 @@ def migration_13_teilbezahlt_ohne_zahlung(connection) -> None:
     )
 
 
+def migration_14_selbstmelder_und_abo(connection) -> None:
+    """Kunde meldet sich selbst (nicht anrufen) bzw. bekommt ein Abo."""
+    _add_columns(
+        connection,
+        "customers",
+        {"self_reporting": "BOOLEAN DEFAULT 0 NOT NULL", "abo_active": "BOOLEAN DEFAULT 0 NOT NULL"},
+    )
+
+
 def _add_columns(connection, table: str, columns: dict[str, str]) -> None:
     if table not in set(inspect(connection).get_table_names()):
         return
@@ -375,6 +384,7 @@ MIGRATIONS = (
     migration_11_kundennummer,
     migration_12_artikelbezug_belegzeilen,
     migration_13_teilbezahlt_ohne_zahlung,
+    migration_14_selbstmelder_und_abo,
 )
 
 

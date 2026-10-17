@@ -15,11 +15,13 @@ class DepositWarning:
     message: str
 
 
-DEPOSIT_RETURN_PRESETS: tuple[DepositPreset, ...] = (
-    DepositPreset("Pfand 1,50 EUR", 150),
-    DepositPreset("Pfand 3,10 EUR", 310),
-    DepositPreset("Pfand 4,50 EUR", 450),
-)
+def deposit_presets(stages: tuple[int, ...] | list[int]) -> tuple[DepositPreset, ...]:
+    """Pfandstufen (Cent) als Auswahl, z. B. 330 -> "Pfand 3,30 EUR"."""
+    return tuple(DepositPreset(f"Pfand {cents / 100:.2f} EUR".replace(".", ","), cents) for cents in sorted(set(stages)))
+
+
+# Standard, solange unter Verwaltung -> Datenpflege keine Stufen festgelegt sind.
+DEPOSIT_RETURN_PRESETS: tuple[DepositPreset, ...] = deposit_presets((150, 310, 450))
 
 
 def build_deposit_return_line(deposit_cents: int, quantity: int) -> DepositReturnCreate:
@@ -29,9 +31,9 @@ def build_deposit_return_line(deposit_cents: int, quantity: int) -> DepositRetur
     return DepositReturnCreate(name=preset.label, quantity=quantity, deposit_cents=preset.deposit_cents)
 
 
-def validate_deposit_returns(order: OrderCreate) -> list[DepositWarning]:
+def validate_deposit_returns(order: OrderCreate, stages: tuple[int, ...] | None = None) -> list[DepositWarning]:
     warnings: list[DepositWarning] = []
-    known_stages = {preset.deposit_cents for preset in DEPOSIT_RETURN_PRESETS}
+    known_stages = set(stages) if stages else {preset.deposit_cents for preset in DEPOSIT_RETURN_PRESETS}
     delivered_carriers = sum(line.quantity for line in order.lines if line.deposit_cents > 0)
     for deposit_return in order.deposit_returns:
         if deposit_return.deposit_cents not in known_stages:

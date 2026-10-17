@@ -49,7 +49,8 @@ from ..services.settings_service import get_auto_outputs, get_payment_term_days,
 from .background_task import BackgroundTask
 from .components.message_bar import report
 from .date_input import DateInput, to_display_date
-from .deposit_return_presets import DEPOSIT_RETURN_PRESETS
+from ..services.settings_service import get_deposit_stages
+from .deposit_return_presets import DEPOSIT_RETURN_PRESETS, fill_deposit_choices
 from .file_open import open_in_file_manager
 from .layouts import LinkedDocumentsLabel, NumberSuggestionHint, bind_table_height, ContentSurface, PageHeader, ResponsiveSplitter, WorkspaceCard, configure_form_layout, set_button_role
 from .searchable_select import SearchableSelect
@@ -445,6 +446,7 @@ class DocumentWorkflowPanel(QWidget):
             return
         session = self.session_factory()
         try:
+            fill_deposit_choices(self.deposit_return_select, get_deposit_stages(session))
             orders = list_active_orders(session)
         finally:
             session.close()
