@@ -32,6 +32,7 @@ from .components.message_bar import report
 from .contact_dialog import ask_contact_result
 from .file_open import open_in_file_manager
 from ..services.daily_print_service import build_daily_print
+from ..services.pruef_service import heute_zu_klaeren
 from .customer_search_items import customer_search_items
 from .date_input import to_display_date
 from .layouts import bind_table_height, ContentSurface, MetricTile, PageHeader, set_button_role
@@ -41,6 +42,7 @@ from .searchable_select import SearchableSelect
 RETURN_COLUMNS = ("Kunde", "Lieferschein", "Datum", "Zeit")
 TODAY_DELIVERY_COLUMNS = ("Kunde", "Zeit", "Status")
 TODAY_CONTACT_COLUMNS = ("Kunde", "Telefon", "Fällig")
+CLARIFY_COLUMNS = ("Was", "Details")
 # Wiedervorlagen, die laenger ueberfaellig sind, gehoeren nicht mehr in "Heute".
 CONTACT_LOOKBACK_DAYS = 14
 
@@ -53,6 +55,8 @@ class WorkStartPanel(QWidget):
     open_orders_requested = Signal()
     open_returns_requested = Signal()
     open_invoices_requested = Signal()
+    # Ziel eines Punktes aus "Heute zu klaeren": (Art, ID oder -1)
+    clarify_requested = Signal(str, int)
 
     def __init__(self, session_factory=None) -> None:
         super().__init__()
@@ -103,6 +107,7 @@ class WorkStartPanel(QWidget):
         work_flow = QVBoxLayout()
         work_flow.setSpacing(16)
         work_flow.addWidget(self._today_task())
+        work_flow.addWidget(self._clarify_task())
         work_flow.addWidget(self._customer_task())
         work_flow.addWidget(self._returns_task())
         column_layout.addLayout(work_flow)
@@ -181,6 +186,42 @@ class WorkStartPanel(QWidget):
             lambda index: self._emit_row_id(self.today_contacts_table, index.row(), self.customer_selected)
         )
         return panel
+
+    def _clarify_task(self) -> QWidget:
+        """Pruefautomatik: was heute zu klaeren ist, ein Doppelklick fuehrt hin
+        (Vorschlag Automationen 2026-10-17, 2.1)."""
+        panel, panel_layout = self._task_panel("Heute zu klären", "", "PRÜFUNG")
+        self.clarify_table = self._compact_table(CLARIFY_COLUMNS)
+        self.clarify_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.clarify_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.clarify_empty = QLabel("Nichts zu klären.")
+        self.clarify_empty.setObjectName("muted")
+        self.clarify_hint = QLabel("Doppelklick öffnet den Kunden oder Beleg.")
+        self.clarify_hint.setObjectName("muted")
+        panel_layout.addWidget(self.clarify_table)
+        panel_layout.addWidget(self.clarify_empty)
+        panel_layout.addWidget(self.clarify_hint)
+        self.clarify_targets: list[tuple[str, int]] = []
+        self.clarify_table.doubleClicked.connect(lambda index: self.open_clarify_point(index.row()))
+        return panel
+
+    def show_clarify_points(self, points) -> None:
+        self.clarify_targets = [(point.target, point.target_id if point.target_id is not None else -1) for point in points]
+        self.clarify_table.setRowCount(len(points))
+        for row, point in enumerate(points):
+            for column, value in enumerate((point.title, point.detail)):
+                cell = QTableWidgetItem(value)
+                if point.severity == "error" and column == 0:
+                    cell.setForeground(QColor("#98211f"))
+                self.clarify_table.setItem(row, column, cell)
+        self.clarify_table.setVisible(bool(points))
+        self.clarify_hint.setVisible(bool(points))
+        self.clarify_empty.setVisible(not points)
+
+    def open_clarify_point(self, row: int) -> None:
+        if 0 <= row < len(self.clarify_targets):
+            target, target_id = self.clarify_targets[row]
+            self.clarify_requested.emit(target, target_id)
 
     def _compact_table(self, columns: tuple[str, ...]) -> QTableWidget:
         table = DataTable(0, len(columns))
@@ -319,6 +360,7 @@ class WorkStartPanel(QWidget):
             self.show_today(
                 list_orders_for_delivery_date(session, today), list_contacts_due_until(session, today, since), today
             )
+            self.show_clarify_points(heute_zu_klaeren(session, date.today()))
         finally:
             if session is not None:
                 session.close()

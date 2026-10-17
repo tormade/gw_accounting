@@ -41,6 +41,14 @@ def create_customer(session: Session, payload: CustomerCreate) -> Customer:
     return customer
 
 
+def similar_customers(session: Session, name: str) -> list[Customer]:
+    """Aktive Kunden mit aehnlichem Namen (Dublettenwarnung beim Anlegen)."""
+    from .automation_service import find_duplicate_risks
+
+    labels = {risk.existing_label for risk in find_duplicate_risks(session, customer_name=name) if risk.entity_type == "customer"}
+    return [customer for customer in list_active_customers(session) if customer.name in labels]
+
+
 def list_customers(session: Session) -> list[Customer]:
     return list(session.scalars(select(Customer).order_by(Customer.name)))
 

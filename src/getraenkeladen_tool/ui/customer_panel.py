@@ -22,6 +22,7 @@ from .components.message_bar import report
 from ..models import Customer
 from ..schemas import CustomerCreate
 from ..services.customer_service import (
+    similar_customers,
     suggest_customer_number,
     archive_customer,
     create_customer,
@@ -360,6 +361,14 @@ class CustomerPanel(QWidget):
         session = self.session_factory()
         try:
             if self.current_customer_id is None:
+                # Aehnliche Kunden vor dem Anlegen zeigen (Vorschlag Automationen 2.1).
+                similar = [
+                    f"{customer.name} ({(customer.address or '').splitlines()[0] if customer.address else 'ohne Adresse'})"
+                    for customer in similar_customers(session, payload.name)
+                ]
+                if similar and not self.confirm_possible_duplicate(similar):
+                    report(self, "Nicht gespeichert – bitte den vorhandenen Kunden verwenden.", "info")
+                    return
                 customer = create_customer(session, payload)
             else:
                 customer = update_customer(session, self.current_customer_id, payload)
@@ -560,6 +569,18 @@ class CustomerPanel(QWidget):
             abo_note=self.abo_note.text().strip() or None,
             order_hint=self.order_hint.text().strip() or None,
         )
+
+    def confirm_possible_duplicate(self, names: list[str]) -> bool:
+        shown = "\n".join(f"• {name}" for name in names[:5])
+        more = f"\n… und {len(names) - 5} weitere" if len(names) > 5 else ""
+        answer = QMessageBox.question(
+            self,
+            "Ähnlichen Kunden gefunden",
+            f"Diesen Kunden gibt es vielleicht schon:\n\n{shown}{more}\n\nTrotzdem neu anlegen?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     def _suggested_customer_number(self) -> str:
         if self.session_factory is None:

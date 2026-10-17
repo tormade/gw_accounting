@@ -37,6 +37,7 @@ from .order_panel import OrderPanel
 from .product_panel import ProductPanel
 from .program_settings_panel import ProgramSettingsPanel
 from .evaluation_panel import EvaluationPanel
+from .datenpflege_panel import DatenpflegePanel
 from ..services.settings_service import WINDOW_SIZE_OPTIONS, get_window_size_option
 from .report_panel import ReportPanel
 from .settings_panel import SettingsPanel
@@ -180,6 +181,7 @@ class MainWindow(QMainWindow):
         self.data_admin_panel = DataAdminPanel(session_factory=session_factory, config=config)
         self.program_settings_panel = ProgramSettingsPanel(session_factory=session_factory)
         self.evaluation_panel = EvaluationPanel(session_factory=session_factory)
+        self.datenpflege_panel = DatenpflegePanel(session_factory=session_factory)
         self.management_home_panel = ManagementHomePanel()
         self.orders_workspace = self._orders_workspace()
         self.invoices_workspace = AdaptiveStack()
@@ -249,6 +251,7 @@ class MainWindow(QMainWindow):
         self.customer_panel.customer_card_requested.connect(self._open_customer_card_from_admin)
         self.customer_folder_panel.edit_customer_requested.connect(self.edit_customer_from_folder)
         self.customer_folder_panel.new_customer_requested.connect(self.new_customer_from_folder)
+        self.work_start_panel.clarify_requested.connect(self.open_clarify_target)
         self._return_to_customer_id: int | None = None
         self._return_to_customer_page = False
         self.product_panel.back_requested.connect(self.open_management_home)
@@ -259,6 +262,9 @@ class MainWindow(QMainWindow):
         self.data_admin_panel.back_requested.connect(self.open_management_home)
         self.program_settings_panel.back_requested.connect(self.open_management_home)
         self.evaluation_panel.back_requested.connect(self.open_management_home)
+        self.datenpflege_panel.back_requested.connect(self.open_management_home)
+        self.datenpflege_panel.customer_requested.connect(self.open_customer_form_from_admin)
+        self.datenpflege_panel.product_requested.connect(self.open_product_card_from_admin)
         self.program_settings_panel.window_size_changed.connect(self.apply_window_size)
 
         app_shell = QWidget()
@@ -515,6 +521,7 @@ class MainWindow(QMainWindow):
             "Firmendaten": self.company_profile_panel,
             "Einstellungen": self.program_settings_panel,
             "Auswertungen": self.evaluation_panel,
+            "Datenpflege": self.datenpflege_panel,
             "Datenbank": self.data_admin_panel,
         }
         panel = panels.get(section)
@@ -531,6 +538,33 @@ class MainWindow(QMainWindow):
         self._loaded_management_panels.add(self.customer_panel)
         self.customer_panel.set_back_target("Zurück zur Kundenakte")
         self.customer_panel.load_customer_by_id(customer_id)
+
+    def open_customer_form_from_admin(self, customer_id: int) -> None:
+        """Aus der Datenpflege: Kundenformular zum Ergaenzen, zurueck zur Verwaltung."""
+        self._return_to_customer_id = None
+        self.management_workspace.setCurrentWidget(self.customer_panel)
+        self._loaded_management_panels.add(self.customer_panel)
+        self.customer_panel.set_back_target("Zurück zur Verwaltung")
+        self.customer_panel.load_customer_by_id(customer_id)
+
+    def open_product_card_from_admin(self, product_id: int) -> None:
+        self.management_workspace.setCurrentWidget(self.product_panel)
+        self._loaded_management_panels.add(self.product_panel)
+        self.product_panel.open_card(product_id)
+
+    def open_clarify_target(self, target: str, target_id: int) -> None:
+        """Punkt aus "Heute zu klaeren" oeffnen."""
+        if target == "customer" and target_id >= 0:
+            self.open_customer_focus(target_id)
+        elif target == "document" and target_id >= 0:
+            self.open_document_card(target_id)
+        elif target == "order" and target_id >= 0:
+            self.open_order_for_id(target_id)
+        elif target == "checklist":
+            self.open_checklist_tab()
+        elif target == "invoices":
+            self.go_to_main_tab(MAIN_TABS.index("Rechnungen"))
+            self.show_invoice_list()
 
     def new_customer_from_folder(self) -> None:
         """Kundenseite -> "Neuer Kunde": Formular, Rueckweg zur Kundenseite."""
@@ -746,7 +780,7 @@ class MainWindow(QMainWindow):
 
     def refresh_active_management_panel(self, _index: int | None = None) -> None:
         current_panel = self.management_workspace.currentWidget()
-        if current_panel in (self.program_settings_panel, self.evaluation_panel):
+        if current_panel in (self.program_settings_panel, self.evaluation_panel, self.datenpflege_panel):
             # Einstellungen und Auswertungen immer frisch zeigen, sie aendern sich auch von aussen.
             current_panel.refresh()
             return
@@ -805,6 +839,7 @@ class MainWindow(QMainWindow):
         stack.addWidget(self.company_profile_panel)
         stack.addWidget(self.program_settings_panel)
         stack.addWidget(self.evaluation_panel)
+        stack.addWidget(self.datenpflege_panel)
         stack.addWidget(self.data_admin_panel)
         return stack
 
