@@ -41,6 +41,7 @@ from .components.data_table import DataTable, configure_columns, connect_search_
 from .components.list_export import export_list_button
 from .components.format import euro as _euro
 from .components.message_bar import report
+from ..services.druck_service import DRUCK_ORDNER, druckfassung
 from ..services.erinnerung_service import erinnerungen_drucken, faellige_erinnerungen
 from ..services.kontoauszug_service import read_bank_csv, uebernehmen, zuordnen
 from .datenpflege_panel import PreviewDialog
@@ -472,7 +473,9 @@ class ReportPanel(QWidget):
             ]
             if not self.confirm_reminders(rows):
                 return
-            path = erinnerungen_drucken(session, due, self._outputs_dir() / "Erinnerungen")
+            archived = erinnerungen_drucken(session, due, self._outputs_dir() / "Erinnerungen")
+            # Abgelegt mit Briefbogen; geoeffnet wird die Fassung fuer das Druckerpapier.
+            path = druckfassung(session, archived, DRUCK_ORDNER / f"{archived.stem}_Druck.pdf")
         finally:
             session.close()
         if not open_in_file_manager(path):

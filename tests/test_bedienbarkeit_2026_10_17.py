@@ -310,10 +310,10 @@ def test_b1_after_creating_the_new_document_card_opens_with_a_print_hint(session
 
     assert window.navigation.currentRow() == MAIN_TABS.index("Lieferscheine")
     assert window.delivery_workspace.currentWidget() is window.delivery_note_card
-    assert any("PDF / Drucken" in text for text in shown)
+    assert any("„Drucken“" in text for text in shown)
     # Der Druck-Knopf heisst so, wie die Person ihn sucht.
     labels = [button.text() for button in window.delivery_note_card.findChildren(__import__("PySide6.QtWidgets", fromlist=["QPushButton"]).QPushButton)]
-    assert "PDF / Drucken" in labels
+    assert "Drucken" in labels and "PDF" in labels  # Druckfassung und abgelegte PDF
     assert message_bar.AUTO_HIDE_MS >= 6000  # Erfolgsmeldung lange genug zum Lesen
     window.close()
 
@@ -429,7 +429,7 @@ def test_b9_new_order_from_the_list_asks_for_the_customer_with_an_empty_search(s
 def test_b10_help_answers_print_and_new_customer_and_explains_terms():
     from getraenkeladen_tool.ui.main_window import GENERAL_HELP_TEXT
 
-    assert "Drucken" in GENERAL_HELP_TEXT and "PDF / Drucken" in GENERAL_HELP_TEXT
+    assert "„Drucken“" in GENERAL_HELP_TEXT and "Briefbogenpapier" in GENERAL_HELP_TEXT
     assert "Neuer Kunde" in GENERAL_HELP_TEXT
     for term in ("Rücklauf", "ausbuchen", "Stornieren"):
         assert term in GENERAL_HELP_TEXT

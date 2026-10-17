@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QLabel, QMessageBox
 
 from ...kern.regeln import status as status_regeln
 from ...services.belegausgabe_service import beleg_ausgeben
+from ...services.druck_service import DRUCK_ORDNER, beleg_drucken
 from ...services.settings_service import get_auto_outputs
 from ...services.document_service import cancel_invoice
 from ...services.document_view_service import STATUS_LABELS, document_card_data
@@ -38,6 +39,13 @@ def _line_rows(data) -> list[tuple[str, ...]]:
         else:
             rows.append((line.name, str(line.quantity), euro(line.unit_price_cents), euro(line.deposit_cents), euro(line.total_cents)))
     return rows
+
+
+def _add_print_actions(bar, card: "DocumentCard") -> None:
+    """"Drucken" fuer den Ausdruck (bei Briefbogenpapier im Drucker ohne Briefbogen),
+    "PDF" oeffnet die abgelegte Datei mit Briefbogen zum Mailen und Ablegen."""
+    bar.add_action("print", "Drucken", card.print_document, icon_name="drucken")
+    bar.add_action("pdf", "PDF", card.open_pdf, icon_name="pdf")
 
 
 class DocumentCard(ObjectCard):
@@ -99,7 +107,7 @@ class DocumentCard(ObjectCard):
         ]
         self.set_files(files)
         if not files:
-            self.files_label.setText("Noch keine Datei – „PDF / Drucken“ oder „Als Excel“ erzeugt sie.")
+            self.files_label.setText("Noch keine Datei – „Drucken“, „PDF“ oder „Als Excel“ erzeugt sie.")
         self.set_links([(link.label, link.key) for link in data.links])
         self.set_history(data.history)
 
@@ -121,6 +129,28 @@ class DocumentCard(ObjectCard):
 
     def open_pdf(self) -> None:
         self._output_and_open("pdf")
+
+    def print_document(self) -> None:
+        """Druckfassung oeffnen: auf Briefbogenpapier ohne Briefbogen-Hintergrund, die
+        abgelegte PDF (zum Mailen) behaelt ihn. Gedruckt wird im PDF-Programm."""
+        if self.data is None or self.session_factory is None:
+            return
+        session = self.session_factory()
+        try:
+            path = beleg_drucken(
+                session,
+                self.data.document_id,
+                print_dir=getattr(self, "print_dir", DRUCK_ORDNER),
+                datev_upload_dir=getattr(self, "datev_upload_dir", None),
+            )
+        except Exception as error:  # noqa: BLE001 - Meldung statt Absturz
+            report(self, f"Druckfassung konnte nicht erzeugt werden: {error}", "error")
+            return
+        finally:
+            session.close()
+        self._open_file(str(path))
+        if not self.data.pdf_exists:
+            self.reload()
 
     def open_excel(self) -> None:
         self._output_and_open("excel")
@@ -157,7 +187,7 @@ class InvoiceCard(DocumentCard):
         bar = self.action_bar
         bar.add_action("payment", "Zahlung erfassen", self.record_payment, role="primary", icon_name="zahlung")
         bar.add_action("paid", "Als bezahlt markieren", self.mark_paid, icon_name="ok")
-        bar.add_action("pdf", "PDF / Drucken", self.open_pdf, icon_name="pdf")
+        _add_print_actions(bar, self)
         bar.add_action("excel", "Als Excel", self.open_excel, icon_name="excel")
         bar.add_action("order", "Zur Bestellung", self.open_order, icon_name="bestellung")
         bar.add_action("delete_payment", "Letzte Zahlung löschen", self.delete_last_payment, role="danger", icon_name="loeschen")
@@ -235,6 +265,7 @@ class InvoiceCard(DocumentCard):
         else:
             bar.set_allowed("cancel", True)
         # PDF/Excel gibt es immer: vorhanden = oeffnen, sonst aus dem Beleg erzeugen.
+        bar.set_allowed("print", True)
         bar.set_allowed("pdf", True)
         bar.set_allowed("excel", True)
         bar.set_allowed("order", data.order_id is not None, "Zu diesem Beleg gibt es keine Bestellung.")
@@ -369,7 +400,7 @@ class DeliveryNoteCard(DocumentCard):
         super().__init__("lieferschein", "Lieferscheine", session_factory)
         bar = self.action_bar
         bar.add_action("return", "Rücklauf abrechnen", self.request_return, role="primary", icon_name="rechnung")
-        bar.add_action("pdf", "PDF / Drucken", self.open_pdf, icon_name="pdf")
+        _add_print_actions(bar, self)
         bar.add_action("excel", "Als Excel", self.open_excel, icon_name="excel")
         bar.add_action("order", "Zur Bestellung", self.open_order, icon_name="bestellung")
 
@@ -395,6 +426,7 @@ class DeliveryNoteCard(DocumentCard):
         else:
             bar.set_allowed("return", True)
         # PDF/Excel gibt es immer: vorhanden = oeffnen, sonst aus dem Beleg erzeugen.
+        bar.set_allowed("print", True)
         bar.set_allowed("pdf", True)
         bar.set_allowed("excel", True)
         bar.set_allowed("order", data.order_id is not None, "Zu diesem Beleg gibt es keine Bestellung.")

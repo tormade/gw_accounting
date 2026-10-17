@@ -297,6 +297,18 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
   - Einstellungen: Lieferpauschale-Schwelle, Anrufe pro Tag, Erinnerungsfristen und -text, Zweitsicherungs-Ordner. Suchregel in den Kern verschoben (`kern/regeln/suche.py`).
   - Nicht umgesetzt (Entscheidung offen): SEPA-Lastschriftdatei (Mandate).
   - Nachweis: 751 Tests gruen.
+- Beleg-PDF im Raster der Ordner-Excel (2026-10-17, Wunsch Thomas: "passt nicht ganz auf den Briefbogen"): Rechnung, Gutschrift und Lieferschein zeichnen jetzt genau das Druckbild der je-Kunde-Excel nach, die im Betrieb auf den Briefbogen gedruckt wird - A4, 95 %, Rand links 5,5 cm / oben 2,5 cm, Spalten A-F und Zeilenhoehen aus `_ RE/LS 0525 Metzgerei Karl .xlsx`.
+  - Aufbau wie Excel: Anschrift (Ort in Zeile 5 neben dem langen Datum, "Strasse, PLZ Ort" aus der Kundenliste wird getrennt), Lieferhinweis oben rechts (D1), graues Titelband mit "Re. Nr.", Tabelle Anz./Produkt/Pfand/Preis/Summe mit Leerzeilen bis Zeile 31, "Ihr Lieferwert", sechs hohe Pfandzeilen (auf dem Lieferschein zum Eintragen), "Ihre Pfand Rueckgabe", Netto/MwSt. je Satz, graue Bruttozeile, Fusstext fett, "Vielen Dank" mittig; Betraege mit "€".
+  - Beibehalten: Rechnungs- und Lieferdatum (§ 14 UStG), Lieferschein ohne MwSt. mit Feld "Bemerkungen" und "Ware erhalten - Datum, Unterschrift", GiroCode (rechts unten neben dem Fusstext), E-Rechnung mit eingebetteter Schrift.
+  - Lange Artikelnamen werden erst kleiner gesetzt, dann umgebrochen; Umbrueche verbrauchen Leerzeilen, Summen bleiben an ihrer Stelle. Der volle Lieferschein Metzgerei Karl passt wieder auf eine Seite (vorher zwei - wichtig fuer den Tagesdruck).
+  - Nachweis: 756 Tests gruen (5 neue: Golden-Werte Metzgerei Karl im PDF, Textlage je Excel-Zeile, lange Namen, Lieferschein einseitig, Anschrift getrennt).
+- Drucken auf vorgedrucktes Briefbogenpapier (2026-10-17, Entscheidung Thomas: "die PDF soll bereits mit dem Briefpapier sein, sonst muesste man sie wieder einscannen"):
+  - Abgelegte PDFs (Kundenordner, DATEV, E-Rechnung, Mail) behalten den Briefbogen. Zum Ausdrucken entsteht eine Druckfassung ohne das seitenfuellende Briefbogen-Bild (`pdf_service.ohne_briefbogen`, `services/druck_service.py`). Sie wird aus der abgelegten PDF abgeleitet, nicht neu gerechnet; gedruckt wird also genau der festgeschriebene Beleg. Ablage im Ordner `Druck` des Ablageordners, nicht als Beleg.
+  - Belegkarte: Knopf "Drucken" (Druckfassung, legt fehlende PDF samt DATEV-Kopie ab) und "PDF" (abgelegte Datei mit Briefbogen); vorher ein Knopf "PDF / Drucken". Hilfe, Meldungen und Pruefpunkte angepasst.
+  - Tagesdruck: Lieferscheine ohne Hintergrund, Ladeliste rechts neben der roten Seitenleiste. Zahlungserinnerungen: abgelegt mit Briefbogen, geoeffnet wird die Druckfassung.
+  - Einstellung "Drucken: Im Drucker liegt Briefbogenpapier" (Standard an); aus = es wird die PDF mit Briefbogen gedruckt.
+  - Nachweis: 765 Tests gruen (9 neue in `tests/test_druck_briefbogenpapier.py`).
+  - Hinweis: Das Briefbogen-Bild hat nur ca. 110 dpi. Fuer schaerfere PDFs (Mail) die Druckvorlage vom Grafiker besorgen und `assets/brand/briefbogen.png` ersetzen.
 - Odoo-Abgleich 2026-10-11 (`docs/odoo-abgleich-2026-10-11.md`): bestaetigt die Gesamtpruefung, neue Ideen O1–O15 (u. a. Anruf erledigt + naechsten planen, Zahlungsdialog mit Differenz, Sperrdatum, Nummernvorschlag mit Datum, Hinweis beim Bestellen, Liste als Excel).
 - Vorschlag Belegausgabe (`docs/vorschlag-belegausgabe-2026-10-11.md`): Belege ohne Dateien speichern, PDF per Knopf bzw. Automatik je Belegart, Rechnungs-PDF festschreiben, Excel nur noch auf Wunsch. Wartet auf Thomas' Freigabe.
 - Echten Windows-Kundenordner fuer den naechsten Anwender-Smoke vorbereiten.

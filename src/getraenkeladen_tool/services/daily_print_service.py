@@ -3,6 +3,10 @@
 Odoo fasst die Lieferungen einer Tour zusammen und summiert je Artikel
 (stock_picking_batch), Dolibarr fuegt markierte Belege zu einem PDF zusammen
 (builddoc). Fehlende Lieferschein-PDFs entstehen dabei ueber die Belegausgabe.
+
+Der Tagesdruck ist nur zum Ausdrucken: Liegt Briefbogenpapier im Drucker, kommen die
+Lieferscheine ohne Briefbogen-Hintergrund hinein und die Ladeliste rueckt rechts neben
+die rote Seitenleiste. Die abgelegten Lieferschein-PDFs behalten den Briefbogen.
 """
 
 from collections import defaultdict
@@ -22,6 +26,8 @@ from ..models import Document, DocumentLine
 from .belegausgabe_service import beleg_ausgeben
 from .e_invoice_service import split_address
 from .file_service import ensure_parent_folder
+from .pdf_service import GRID_LEFT, ohne_briefbogen
+from .settings_service import is_letterhead_paper
 
 # Tour-Reihenfolge: vormittags zuerst, dann ganztags/ohne Angabe, dann nachmittags.
 _SLOT_ORDER = {"vormittag": 0, "ganztags": 1, "": 1, "nachmittag": 2}
@@ -77,7 +83,11 @@ def build_daily_print(session: Session, target_date: str, output_dir: Path) -> P
     output_path = output_dir / f"Tagesdruck_{target_date}.pdf"
     ensure_parent_folder(output_path)
     list_path = output_dir / f".Ladeliste_{target_date}.pdf"
-    _write_loading_list(list_path, target_date, loading_list(session, target_date), documents)
+    letterhead_paper = is_letterhead_paper(session)
+    _write_loading_list(
+        list_path, target_date, loading_list(session, target_date), documents,
+        left_margin=GRID_LEFT if letterhead_paper else 18 * mm,
+    )
     writer = PdfWriter()
     try:
         for path in [list_path, *pdf_paths]:
@@ -87,10 +97,18 @@ def build_daily_print(session: Session, target_date: str, output_dir: Path) -> P
     finally:
         writer.close()
         list_path.unlink(missing_ok=True)
+    if letterhead_paper:
+        ohne_briefbogen(output_path, output_path)
     return output_path
 
 
-def _write_loading_list(path: Path, target_date: str, articles: list[tuple[str, int]], documents: list[Document]) -> None:
+def _write_loading_list(
+    path: Path,
+    target_date: str,
+    articles: list[tuple[str, int]],
+    documents: list[Document],
+    left_margin: float = 18 * mm,
+) -> None:
     styles = getSampleStyleSheet()
     normal = ParagraphStyle("Ladeliste", parent=styles["Normal"], fontSize=9.5, leading=12)
     title = ParagraphStyle("LadelisteTitel", parent=normal, fontName="Helvetica-Bold", fontSize=18, leading=22)
@@ -103,7 +121,9 @@ def _write_loading_list(path: Path, target_date: str, articles: list[tuple[str, 
         Spacer(1, 2 * mm),
     ]
     article_rows = [["Menge", "Artikel"]] + [[str(qty), Paragraph(name, normal)] for name, qty in articles]
-    story.append(_table(article_rows, [22 * mm, 150 * mm]))
+    # Spalten fuer 174 mm Breite; neben der Briefbogen-Seitenleiste anteilig schmaler.
+    scale = (A4[0] - left_margin - 18 * mm) / (174 * mm)
+    story.append(_table(article_rows, [width * scale for width in (22 * mm, 150 * mm)]))
     story += [Spacer(1, 8 * mm), Paragraph("Stopps", heading), Spacer(1, 2 * mm)]
     stop_rows = [["#", "Zeit", "Kunde / Anschrift", "Lieferschein", "Hinweis"]]
     for number, document in enumerate(documents, start=1):
@@ -122,9 +142,9 @@ def _write_loading_list(path: Path, target_date: str, articles: list[tuple[str, 
                 Paragraph(document.delivery_comment or document.customer.delivery_notes or "", normal),
             ]
         )
-    story.append(_table(stop_rows, [8 * mm, 22 * mm, 72 * mm, 32 * mm, 38 * mm]))
+    story.append(_table(stop_rows, [width * scale for width in (8 * mm, 22 * mm, 72 * mm, 32 * mm, 38 * mm)]))
     SimpleDocTemplate(
-        str(path), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=16 * mm,
+        str(path), pagesize=A4, leftMargin=left_margin, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=16 * mm,
         title=f"Ladeliste {target_date}",
     ).build(story)
 

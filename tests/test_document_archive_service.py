@@ -202,7 +202,7 @@ def test_regenerate_document_asset_reads_first_deposit_return_row_from_excel_sna
 
     pdf_text = Path(document.pdf_path).read_bytes().decode("latin-1")
     assert "Leergut Kiste 3,30" in pdf_text
-    assert "-3,30 EUR" in pdf_text
+    assert "-3,30" in pdf_text
 
 
 def test_regenerate_document_asset_recreates_excel_from_stored_snapshot(session, tmp_path: Path):

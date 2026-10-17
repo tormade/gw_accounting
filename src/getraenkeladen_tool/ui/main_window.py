@@ -80,9 +80,11 @@ GENERAL_HELP_TEXT = (
     "Normaler Ablauf: Kunde suchen → Neue Bestellung → speichern → Lieferschein → "
     "Rücklauf abrechnen (Rechnung) → Zahlung erfassen.\n\n"
     "Heute zu klären (Übersicht) zeigt, was ansteht – Doppelklick führt hin.\n\n"
-    "Drucken: Lieferschein oder Rechnung öffnen und „PDF / Drucken“ klicken – das PDF "
-    "geht auf, dort wie gewohnt drucken. Alle Lieferscheine eines Tages auf einmal: "
-    "„Heute drucken“ auf der Übersicht.\n\n"
+    "Drucken: Lieferschein oder Rechnung öffnen und „Drucken“ klicken – das PDF geht "
+    "auf, dort wie gewohnt drucken. Es kommt ohne Briefkopf, weil das Briefbogenpapier "
+    "im Drucker ihn schon hat (umstellbar unter Verwaltung → Einstellungen). „PDF“ "
+    "öffnet die abgelegte Datei mit Briefbogen – die zum Mailen. Alle Lieferscheine eines "
+    "Tages auf einmal: „Heute drucken“ auf der Übersicht.\n\n"
     "Neuer Kunde: unter „Kunden“ oben rechts „Neuer Kunde“. Name und Zahlart reichen, "
     "der Kundenordner wird selbst angelegt.\n\n"
     "Begriffe: Rücklauf = der Lieferschein kommt vom Fahrer zurück, danach wird die "
@@ -807,7 +809,7 @@ class MainWindow(QMainWindow):
         dialog.show()
 
     def _document_created(self, dialog: QDialog, document_id: int) -> None:
-        """Beleg fertig: Dialog schliessen und den neuen Beleg zeigen (mit "PDF / Drucken")."""
+        """Beleg fertig: Dialog schliessen und den neuen Beleg zeigen (mit "Drucken")."""
         dialog.close()
         self.open_created_document(document_id)
 
@@ -821,7 +823,7 @@ class MainWindow(QMainWindow):
         self.open_document_card(document_id)
         card = self.invoice_card if self._shown(self.invoice_card) else self.delivery_note_card
         title = card.banner.title_label.text() if hasattr(card, "banner") else "Beleg"
-        self.message_bar.show_message(f"{title} erstellt. Zum Ausdrucken auf „PDF / Drucken“ klicken.", "ok")
+        self.message_bar.show_message(f"{title} erstellt. Zum Ausdrucken auf „Drucken“ klicken.", "ok")
 
     def _forget_document_dialog(self, dialog: QDialog) -> None:
         if dialog in self.document_dialogs:

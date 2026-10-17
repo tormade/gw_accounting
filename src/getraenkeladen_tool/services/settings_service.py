@@ -238,6 +238,20 @@ def set_girocode_enabled(session: Session, enabled: bool) -> None:
     set_setting(session, GIROCODE_SETTING_KEY, "true" if enabled else "false")
 
 
+LETTERHEAD_PAPER_SETTING_KEY = "druck.briefbogenpapier"
+
+
+def is_letterhead_paper(session: Session) -> bool:
+    """Liegt vorgedrucktes Briefbogenpapier im Drucker? Standard ja - so druckt der
+    Betrieb bisher die Ordner-Excel. Dann wird ohne Briefbogen-Hintergrund gedruckt;
+    die abgelegten PDFs behalten ihn (Mail, Archiv)."""
+    return get_setting(session, LETTERHEAD_PAPER_SETTING_KEY) != "false"
+
+
+def set_letterhead_paper(session: Session, enabled: bool) -> None:
+    set_setting(session, LETTERHEAD_PAPER_SETTING_KEY, "true" if enabled else "false")
+
+
 def is_e_invoice_enabled(session: Session) -> bool:
     return get_setting(session, E_INVOICE_ENABLED_SETTING_KEY) == "true"
 

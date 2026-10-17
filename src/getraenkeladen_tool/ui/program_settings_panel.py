@@ -39,6 +39,7 @@ from ..services.settings_service import (
     get_auto_outputs,
     get_default_rhythm_weeks,
     is_girocode_enabled,
+    is_letterhead_paper,
     get_lock_date,
     get_payment_term_days,
     get_storage_root,
@@ -46,6 +47,7 @@ from ..services.settings_service import (
     set_auto_outputs,
     set_default_rhythm_weeks,
     set_girocode_enabled,
+    set_letterhead_paper,
     set_lock_date,
     set_payment_term_days,
     set_storage_root,
@@ -128,6 +130,9 @@ class ProgramSettingsPanel(QWidget):
         girocode_column.addWidget(self.girocode_box)
         girocode_column.addWidget(self.girocode_hint)
         form.addRow("Rechnung", girocode_column)
+        # Druckpapier: Die abgelegten PDFs tragen immer den Briefbogen (Mail, Archiv).
+        self.letterhead_paper_box = QCheckBox("Im Drucker liegt Briefbogenpapier – ohne Briefkopf drucken")
+        form.addRow("Drucken", self.letterhead_paper_box)
         # Automationen (Vorschlag 2026-10-17) - Standardwerte, hier aenderbar.
         self.auto_fee_box = QCheckBox("Lieferpauschale automatisch vorschlagen – entfällt ab")
         self.fee_threshold = QSpinBox()
@@ -218,6 +223,7 @@ class ProgramSettingsPanel(QWidget):
             self.payment_term.setValue(get_payment_term_days(session))
             self._storage_root = get_storage_root(session)
             self.girocode_box.setChecked(is_girocode_enabled(session))
+            self.letterhead_paper_box.setChecked(is_letterhead_paper(session))
             self.auto_fee_box.setChecked(is_auto_fee_enabled(session))
             self.fee_threshold.setValue(get_fee_threshold(session))
             self.calls_per_day.setValue(get_calls_per_day(session))
@@ -285,6 +291,7 @@ class ProgramSettingsPanel(QWidget):
                 set_storage_root(session, self._storage_root)
             set_lock_date(session, self.lock_date.iso_date() if self.lock_enabled_box.isChecked() else None)
             set_girocode_enabled(session, self.girocode_box.isChecked())
+            set_letterhead_paper(session, self.letterhead_paper_box.isChecked())
             set_auto_fee_enabled(session, self.auto_fee_box.isChecked())
             set_fee_threshold(session, self.fee_threshold.value())
             set_calls_per_day(session, self.calls_per_day.value())

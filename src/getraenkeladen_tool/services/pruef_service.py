@@ -105,7 +105,7 @@ def monatsabschluss_pruefungen(session: Session, month: str) -> list[str]:
         if not (document.document_date or document.delivery_date or "").startswith(month):
             continue
         if "pdf" in get_auto_outputs(session, document.document_type) and not file_state(document)["pdf"]:
-            checks.append(f"{document.document_number}: PDF fehlt – auf der Belegkarte „PDF / Drucken“ (erzeugt auch die DATEV-Kopie).")
+            checks.append(f"{document.document_number}: PDF fehlt – auf der Belegkarte „PDF“ oder „Drucken“ (erzeugt auch die DATEV-Kopie).")
         elif document.document_type == "Rechnung" and file_state(document)["pdf"] and not document.datev_export_path:
             checks.append(f"{document.document_number}: DATEV-Kopie fehlt.")
     for note in session.scalars(
@@ -202,7 +202,7 @@ def _invoices_without_pdf(session: Session) -> list[Klaerpunkt]:
                         "rechnung_ohne_pdf",
                         f"{document_type} ohne PDF",
                         f"{document.document_number} · {document.customer_name or document.customer.name} – "
-                        "„PDF / Drucken“ erzeugt sie (auch die DATEV-Kopie).",
+                        "„PDF“ oder „Drucken“ erzeugt sie (auch die DATEV-Kopie).",
                         "document",
                         document.id,
                         "error",
