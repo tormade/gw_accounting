@@ -10,6 +10,7 @@ from ..kern.regeln.betrag import parse_euro_cents
 from ..models import Customer, MasterDataChange, Product
 from ..schemas import CustomerCreate, ProductCreate
 from .customer_service import create_customer, update_customer
+from .file_naming_service import default_customer_folder
 from .product_service import create_product, update_product
 from .settings_service import get_setting, set_setting
 
@@ -304,7 +305,7 @@ def _customer_payload_from_row(path: Path, row_number: int, row: dict, name: str
     # Spaltenkoepfe sind beim Einlesen schon ohne Randleerzeichen ("ABO ", "Festnetz ").
     return CustomerCreate(
         name=name,
-        folder_path=f"Kunden/{name}",
+        folder_path=default_customer_folder(name),
         address=_address_from_customer_row(row),
         phone=_phone_from_customer_row(row),
         contact_name=_clean_text(row.get("Ansprechpartner")),

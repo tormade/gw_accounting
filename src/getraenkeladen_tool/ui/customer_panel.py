@@ -22,6 +22,7 @@ from .components.search import passt
 from .components.message_bar import report
 from ..models import Customer
 from ..schemas import CustomerCreate
+from ..services.file_naming_service import default_customer_folder
 from ..services.customer_service import (
     similar_customers,
     suggest_customer_number,
@@ -87,12 +88,6 @@ CUSTOMER_BUTTON_ROLES = {
     "restoreCustomerButton": "secondary",
     "chooseCustomerFolderButton": "secondary",
 }
-
-
-def default_customer_folder(name: str) -> str:
-    """Kundenordner-Vorschlag relativ zum Ablageordner, z. B. "Kunden/Cafe Nord"."""
-    cleaned = " ".join(name.replace("/", "-").replace("\\", "-").split()).strip(" .")
-    return f"Kunden/{cleaned}"
 
 
 class CustomerPanel(QWidget):

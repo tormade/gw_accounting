@@ -3,7 +3,7 @@ from datetime import date, datetime
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QRect, Qt, QTimer
+from PySide6.QtCore import QMargins, QRect, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QDialog,
@@ -124,6 +124,21 @@ def initial_window_geometry(available: QRect, size_option: str = "automatisch") 
     return QRect(left, top, width, height)
 
 
+def window_geometry_with_frame(wanted: QRect, frame: QMargins, available: QRect) -> QRect:
+    """Fensterflaeche so, dass auch Titelleiste und Rand auf den Bildschirm passen.
+
+    Qt rechnet die Groesse ohne Rahmen. Bei "so gross wie moeglich" laege der untere
+    Fensterrand sonst um die Titelleiste hoeher als der Bildschirm: hinter der Taskleiste.
+    """
+    free_width = available.width() - frame.left() - frame.right()
+    free_height = available.height() - frame.top() - frame.bottom()
+    width = min(wanted.width(), free_width)
+    height = min(wanted.height(), free_height)
+    left = available.x() + frame.left() + (free_width - width) // 2
+    top = available.y() + frame.top() + (free_height - height) // 2
+    return QRect(left, top, width, height)
+
+
 def window_minimum_size(available: QRect) -> tuple[int, int]:
     """Mindestgroesse, begrenzt auf den Bildschirm.
 
@@ -156,6 +171,7 @@ class MainWindow(QMainWindow):
         # "Ganzer Bildschirm" wird beim Anzeigen maximiert (siehe app.main).
         self.start_maximized = self.window_size_option == "maximiert"
         self.setGeometry(initial_window_geometry(available, self.window_size_option))
+        self._frame_fitted = False
         self.document_dialogs: list[QDialog] = []
 
         root = QWidget()
@@ -864,6 +880,24 @@ class MainWindow(QMainWindow):
         finally:
             session.close()
 
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt-Name)
+        super().showEvent(event)
+        # Der Rahmen ist erst bekannt, wenn das Fenster existiert.
+        if not self._frame_fitted:
+            self._frame_fitted = True
+            self._fit_frame_to_screen()
+
+    def _fit_frame_to_screen(self) -> None:
+        handle = self.windowHandle()
+        if handle is None or self.isMaximized() or self.isFullScreen():
+            return
+        geometry = window_geometry_with_frame(self.geometry(), handle.frameMargins(), _available_screen_geometry())
+        self.setMinimumSize(
+            min(self.minimumWidth(), geometry.width()),
+            min(self.minimumHeight(), geometry.height()),
+        )
+        self.setGeometry(geometry)
+
     def apply_window_size(self, option: str) -> None:
         """Gewaehlte Startgroesse sofort uebernehmen (Verwaltung -> Einstellungen)."""
         self.window_size_option = option
@@ -874,6 +908,7 @@ class MainWindow(QMainWindow):
         if self.isMaximized():
             self.showNormal()
         self.setGeometry(initial_window_geometry(_available_screen_geometry(), option))
+        self._fit_frame_to_screen()
 
     def refresh_active_management_panel(self, _index: int | None = None) -> None:
         current_panel = self.management_workspace.currentWidget()

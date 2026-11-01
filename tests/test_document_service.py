@@ -1,3 +1,4 @@
+import pytest
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -214,6 +215,7 @@ def test_create_invoice_reduces_open_item_by_deposit_returns(session, tmp_path: 
     assert sheet["F43"].value == 10.3
 
 
+@pytest.mark.echte_daten
 def test_create_document_uses_latest_customer_excel_as_working_template(session, tmp_path: Path):
     customer_folder = tmp_path / "Kunden" / "Metzgerei Karl"
     customer_folder.mkdir(parents=True)

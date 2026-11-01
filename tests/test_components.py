@@ -260,7 +260,7 @@ def test_stylesheet_arrow_image_points_to_an_existing_file():
     from getraenkeladen_tool.ui.theme import APP_STYLESHEET
 
     assert "@ICONS@" not in APP_STYLESHEET
-    paths = re.findall(r"image: url\(([^)]+)\)", APP_STYLESHEET)
+    paths = re.findall(r'image: url\("([^")]+)"\)', APP_STYLESHEET)
     assert paths
     assert all(Path(path).is_file() for path in paths)
 
@@ -298,3 +298,11 @@ def test_field_grid_keeps_natural_row_height_when_given_extra_space():
     grid.layout().activate()
     first, second = grid.value_labels["Preis"], grid.value_labels["Pfand"]
     assert second.geometry().top() - first.geometry().bottom() <= 12
+
+
+def test_stylesheet_icon_urls_are_quoted_for_paths_with_spaces():
+    # Unter Windows liegt das Programm im Benutzerordner, und der darf Leerzeichen enthalten.
+    from getraenkeladen_tool.ui import theme
+
+    assert "url(/" not in theme.APP_STYLESHEET
+    assert 'url("' in theme.APP_STYLESHEET

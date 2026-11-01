@@ -8,6 +8,8 @@ migriert ist; ``bootstrap_database`` fuehrt nur die fehlenden aus.
 
 from sqlalchemy import inspect, text
 
+from .services.file_naming_service import windows_taugliche_pfadangabe
+
 
 def migration_1_bisherige_spalten(connection) -> None:
     """Alle Spaltenergaenzungen aus der Zeit vor der Schema-Version (idempotent)."""
@@ -361,6 +363,23 @@ def migration_14_selbstmelder_und_abo(connection) -> None:
     )
 
 
+def migration_15_kundenordner_windowstauglich(connection) -> None:
+    """Gespeicherte Kundenordner ohne Zeichen, die Windows nicht zulaesst (">", "*" ...).
+
+    Sonst scheitert nach dem Zurueckholen einer Mac-Sicherung jeder Beleg dieses Kunden.
+    """
+    if "customers" not in set(inspect(connection).get_table_names()):
+        return
+    rows = connection.execute(text("SELECT id, folder_path FROM customers")).fetchall()
+    for customer_id, folder_path in rows:
+        cleaned = windows_taugliche_pfadangabe(folder_path or "")
+        if cleaned != (folder_path or ""):
+            connection.execute(
+                text("UPDATE customers SET folder_path = :folder WHERE id = :id"),
+                {"folder": cleaned, "id": customer_id},
+            )
+
+
 def _add_columns(connection, table: str, columns: dict[str, str]) -> None:
     if table not in set(inspect(connection).get_table_names()):
         return
@@ -385,6 +404,7 @@ MIGRATIONS = (
     migration_12_artikelbezug_belegzeilen,
     migration_13_teilbezahlt_ohne_zahlung,
     migration_14_selbstmelder_und_abo,
+    migration_15_kundenordner_windowstauglich,
 )
 
 

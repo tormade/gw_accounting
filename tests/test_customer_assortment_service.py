@@ -1,3 +1,4 @@
+import pytest
 from pathlib import Path
 
 from sqlalchemy import select
@@ -16,6 +17,7 @@ from getraenkeladen_tool.services.onboarding_service import onboard_customer_fro
 INPUT_DIR = Path("/Users/thomasrumel/Documents/Codex/2026-06-20/Input")
 
 
+@pytest.mark.echte_daten
 def test_list_customer_assortment_returns_last_quantities_and_current_product_prices(session):
     import_master_data_from_folder(session, INPUT_DIR)
     result = onboard_customer_from_sources(
@@ -49,6 +51,7 @@ def test_list_customer_assortment_returns_last_quantities_and_current_product_pr
     assert unresolved.needs_review is True
 
 
+@pytest.mark.echte_daten
 def test_customer_assortment_uses_resolved_excel_price_decision(session):
     import_master_data_from_folder(session, INPUT_DIR)
     result = onboard_customer_from_sources(
@@ -75,6 +78,7 @@ def test_customer_assortment_uses_resolved_excel_price_decision(session):
     assert item.price_decision == "excel_preis"
 
 
+@pytest.mark.echte_daten
 def test_build_reorder_template_marks_empty_lines_and_price_review_rows(session):
     import_master_data_from_folder(session, INPUT_DIR)
     result = onboard_customer_from_sources(

@@ -1,3 +1,4 @@
+import pytest
 from pathlib import Path
 
 from sqlalchemy import select
@@ -25,6 +26,7 @@ def test_agent_instructions_and_progress_queue_capture_onboarding_loop():
     assert "Golden-File-Tests" in progress
 
 
+@pytest.mark.echte_daten
 def test_customer_workbook_parser_reads_metzgerei_karl_by_content_not_position():
     snapshot = analyze_customer_workbook(INPUT_DIR / "_ RE 0525 Metzgerei Karl .xlsx")
 
@@ -50,6 +52,7 @@ def test_customer_workbook_parser_reads_metzgerei_karl_by_content_not_position()
     assert snapshot.lines[1].total_cents == 4074
 
 
+@pytest.mark.echte_daten
 def test_customer_workbook_parser_reads_lieferschein_comment_and_footer_text():
     snapshot = analyze_customer_workbook(INPUT_DIR / "_ LS 0525 Metzgerei Karl .xlsx")
 
@@ -62,6 +65,7 @@ def test_customer_workbook_parser_reads_lieferschein_comment_and_footer_text():
     assert snapshot.delivery_total_cents == 19870
 
 
+@pytest.mark.echte_daten
 def test_customer_workbook_parser_reads_overweisung_due_date_from_footer():
     snapshot = analyze_customer_workbook(INPUT_DIR / "Privat Rechnung überweiser.xlsx")
 
@@ -77,6 +81,7 @@ def test_customer_workbook_parser_reads_overweisung_due_date_from_footer():
     assert snapshot.delivery_total_cents == 15720
 
 
+@pytest.mark.echte_daten
 def test_onboarding_merges_folder_operational_truth_with_customer_list_and_keeps_conflicts(session):
     import_master_data_from_folder(session, INPUT_DIR)
 
@@ -105,6 +110,7 @@ def test_onboarding_merges_folder_operational_truth_with_customer_list_and_keeps
     assert all(issue.status == "offen" for issue in issues)
 
 
+@pytest.mark.echte_daten
 def test_onboarding_builds_customer_assortment_and_product_aliases(session):
     import_master_data_from_folder(session, INPUT_DIR)
 
@@ -159,6 +165,7 @@ def test_onboarding_builds_customer_assortment_and_product_aliases(session):
     assert any("10,48" in issue.folder_value and "11,90" in issue.list_value for issue in price_issues)
 
 
+@pytest.mark.echte_daten
 def test_re_onboarding_keeps_resolved_price_decisions_and_does_not_duplicate_issues(session):
     import_master_data_from_folder(session, INPUT_DIR)
     first_result = onboard_customer_from_sources(
@@ -199,6 +206,7 @@ def test_re_onboarding_keeps_resolved_price_decisions_and_does_not_duplicate_iss
     assert frucade_issues[0].status == "erledigt"
 
 
+@pytest.mark.echte_daten
 def test_folder_onboarding_reports_readable_customers_and_skips_outliers(session, tmp_path):
     import_master_data_from_folder(session, INPUT_DIR)
 
@@ -260,6 +268,7 @@ def test_delivery_fee_keeps_zero_when_it_is_waived():
     assert _delivery_fee_cents(sheet) == 0
 
 
+@pytest.mark.echte_daten
 def test_metzgerei_karl_delivery_fee_stays_zero():
     """Golden-Wert aus AGENTS.md: Lieferpauschale 0."""
     snapshot = analyze_customer_workbook(INPUT_DIR / "_ RE 0525 Metzgerei Karl .xlsx")

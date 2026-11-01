@@ -157,3 +157,15 @@ def test_restore_refuses_files_that_are_not_a_program_database(tmp_path: Path):
         with pytest.raises(BackupError):
             restore_backup(config.database_path, source)
     assert _read_probe(config.database_path) == "bleibt"
+
+
+def test_backup_and_restore_work_in_a_folder_with_special_characters(tmp_path: Path):
+    # Benutzerordner duerfen Leerzeichen, Umlaute, "#" und "%" enthalten; die Pruefung
+    # oeffnet die Datenbank als URI, dort haben diese Zeichen eine eigene Bedeutung.
+    folder = tmp_path / "Müller & Söhne #1 100%"
+    config = AppConfig(base_dir=folder)
+    bootstrap_database(config)
+
+    archive = create_manual_backup(config.database_path, folder / "ziel")
+
+    assert restore_backup(config.database_path, archive).exists()

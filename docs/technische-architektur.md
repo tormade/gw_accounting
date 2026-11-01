@@ -57,7 +57,7 @@ Prueffaelle fuer unsichere Treffer.
 | PDF | aktuell reportlab, spaeter HTML/CSS-PDF pruefen |
 | E-Rechnung | spaeter ZUGFeRD/Factur-X als Adapter |
 | Tests | pytest mit Kern- und Golden-File-Tests |
-| Paketierung | PyInstaller fuer Windows |
+| Paketierung | Setup aus Embedded Python und NSIS (`scripts/windows/build_setup.py`), baubar auch auf dem Mac |
 
 ## Zielstruktur
 

@@ -1110,3 +1110,31 @@ def test_sidebar_help_button_is_reachable_from_every_area():
     args = info.call_args[0]
     assert "Übersicht" in args[2]
     assert "Verwaltung" in args[2]
+
+
+def test_window_with_title_bar_stays_above_the_taskbar():
+    """Windows-Test 2026-11-01: Die Titelleiste kommt zur Fenstergroesse hinzu; ohne
+    Abzug verschwand der untere Fensterrand samt "Hilfe" hinter der Taskleiste."""
+    from PySide6.QtCore import QMargins, QRect
+
+    from getraenkeladen_tool.ui.main_window import window_geometry_with_frame
+
+    bildschirm = QRect(0, 0, 1920, 1040)
+    rahmen = QMargins(8, 31, 8, 8)
+
+    geometry = window_geometry_with_frame(QRect(110, 0, 1700, 1040), rahmen, bildschirm)
+
+    assert bildschirm.contains(geometry.adjusted(-8, -31, 8, 8))
+    assert geometry.width() == 1700  # Breite passt, sie bleibt
+    assert geometry.height() == 1040 - 31 - 8
+
+
+def test_window_smaller_than_the_screen_keeps_its_size_and_stays_centered():
+    from PySide6.QtCore import QMargins, QRect
+
+    from getraenkeladen_tool.ui.main_window import window_geometry_with_frame
+
+    geometry = window_geometry_with_frame(QRect(320, 120, 1280, 800), QMargins(8, 31, 8, 8), QRect(0, 0, 1920, 1040))
+
+    assert geometry.size().toTuple() == (1280, 800)
+    assert geometry.center().x() == QRect(0, 0, 1920, 1040).center().x()

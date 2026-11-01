@@ -526,7 +526,7 @@ QDateEdit::drop-down:hover {
 QComboBox::down-arrow,
 QDateEdit::down-arrow {
     /* Qt zeichnet keine CSS-Rahmendreiecke (ergab einen dunklen Balken) - daher ein SVG. */
-    image: url(@ICONS@/pfeil-unten.svg);
+    image: url("@ICONS@/pfeil-unten.svg");
     border: 0;
     width: 12px;
     height: 12px;

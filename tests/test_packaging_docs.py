@@ -2,23 +2,40 @@ from pathlib import Path
 import json
 import tomllib
 
+from PIL import Image
+
 
 def test_readme_mentions_windows_packaging():
     readme = Path("README.md").read_text(encoding="utf-8")
 
-    assert "pyinstaller" in readme.lower()
     assert "windows" in readme.lower()
-    assert "scripts/package_windows.ps1" in readme
+    assert "scripts/windows/build_setup.py" in readme
+    assert "docs/windows-installation.md" in readme
 
 
-def test_windows_packaging_script_includes_required_assets():
-    script = Path("scripts/package_windows.ps1").read_text(encoding="utf-8")
+def test_windows_setup_ships_everything_the_app_loads_at_runtime():
+    build = Path("scripts/windows/build_setup.py").read_text(encoding="utf-8")
+    nsi = Path("scripts/windows/setup.nsi").read_text(encoding="utf-8")
 
-    assert "--name GetraenkeladenTool" in script
-    assert "--windowed" in script
-    assert "templates" in script
-    assert "assets/brand" in script
-    assert Path("assets/app-icon.ico").exists()
+    for ordner in ('ROOT / "assets"', 'ROOT / "templates"', 'ROOT / "src" / "getraenkeladen_tool"'):
+        assert ordner in build
+    assert Path("scripts/windows/start_winklmeier.pyw").exists()
+    assert "start_winklmeier.pyw" in nsi
+    assert "Bedienungsanleitung.pdf" in nsi
+
+
+def test_windows_setup_keeps_user_data_and_needs_no_admin_rights():
+    nsi = Path("scripts/windows/setup.nsi").read_text(encoding="utf-8")
+
+    assert "RequestExecutionLevel user" in nsi
+    # Die Verknuepfung startet im Ablageordner; das Programm schreibt ihn beim ersten Start fest.
+    assert nsi.index('SetOutPath "${ABLAGE}"') < nsi.index("CreateShortCut")
+    assert "getraenkeladen_tool" not in nsi.split('Section "Uninstall"')[1]
+
+
+def test_app_icon_is_a_real_windows_icon():
+    with Image.open("assets/app-icon.ico") as icon:
+        assert {(16, 16), (32, 32), (48, 48), (256, 256)} <= icon.info["sizes"]
 
 
 def test_pyside_dependency_is_pinned_below_known_bad_cocoa_plugin_version():

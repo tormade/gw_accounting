@@ -1,3 +1,4 @@
+import pytest
 from datetime import date
 from pathlib import Path
 
@@ -223,6 +224,7 @@ def test_build_invoice_workbook_writes_deposit_returns_into_return_block(tmp_pat
     assert value_sheet["F43"].value == 10.3
 
 
+@pytest.mark.echte_daten
 def test_build_invoice_workbook_continues_last_customer_excel_without_removing_article_rows(tmp_path: Path):
     output_path = tmp_path / "Kunden" / "Metzgerei Karl" / "RE-NEU.xlsx"
 

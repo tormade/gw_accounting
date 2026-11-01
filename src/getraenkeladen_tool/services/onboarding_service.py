@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from ..models import Customer, CustomerAssortmentItem, OnboardingIssue, Product, ProductAlias
 from ..schemas import CustomerCreate
 from .customer_service import create_customer, update_customer
+from .file_naming_service import default_customer_folder
 from .master_data_import_service import _clean_text, _date_to_iso, _sheet_rows
 
 
@@ -165,7 +166,7 @@ def onboard_customer_from_sources(
 
     payload = CustomerCreate(
         name=list_snapshot.name,
-        folder_path=f"Kunden/{list_snapshot.name}",
+        folder_path=default_customer_folder(list_snapshot.name),
         address=list_snapshot.address,
         phone=folder_snapshot.phone or list_snapshot.phone,
         contact_email=folder_snapshot.contact_email or list_snapshot.contact_email,

@@ -1,3 +1,5 @@
+import sys
+import pytest
 from getraenkeladen_tool.app import configure_qt_plugin_path, create_app, create_runtime
 
 
@@ -45,6 +47,7 @@ def test_create_app_returns_qapplication(monkeypatch):
     assert app._stylesheet
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="Prueft das Qt-Plugin von macOS.")
 def test_configure_qt_plugin_path_sets_existing_pyside_plugin_root(monkeypatch):
     monkeypatch.delenv("QT_QPA_PLATFORM_PLUGIN_PATH", raising=False)
     monkeypatch.delenv("QT_PLUGIN_PATH", raising=False)

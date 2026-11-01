@@ -309,6 +309,16 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
   - Einstellung "Drucken: Im Drucker liegt Briefbogenpapier" (Standard an); aus = es wird die PDF mit Briefbogen gedruckt.
   - Nachweis: 765 Tests gruen (9 neue in `tests/test_druck_briefbogenpapier.py`).
   - Hinweis: Das Briefbogen-Bild hat nur ca. 110 dpi. Fuer schaerfere PDFs (Mail) die Druckvorlage vom Grafiker besorgen und `assets/brand/briefbogen.png` ersetzen.
+- Windows-Setup (2026-11-01, Wunsch Thomas: "Version, die ich auf einem Windows-Rechner installieren kann"): `dist/Getraenke_Winklmeier_Setup_0.1.0.exe` (59 MB), Installation ohne Administratorrechte, Anleitung in `docs/windows-installation.md`.
+  - Bau mit `scripts/windows/build_setup.py`, auch auf dem Mac: offizielles Embedded Python 3.11.9, Windows-Pakete in den hier getesteten Versionen, NSIS. Der bisherige PyInstaller-Weg (`package_windows.ps1`) entfaellt: Er liess sich nur auf Windows bauen und waere am relativen Import und an den Vorlagenpfaden gescheitert.
+  - Der Bau prueft selbst: alle DLL-Abhaengigkeiten vorhanden, Vorlagen und Bilder auffindbar, kein Pfad zu lang fuer Windows.
+  - Windows-Fehler behoben: Kundennamen wie "Design >S<" und "Habermeier Isabella *1933" ergaben unzulaessige Ordner- und Dateinamen (Regel jetzt in `file_naming_service`, Migration 15 bereinigt gespeicherte Ordner); Auswahlpfeil fehlte bei Leerzeichen im Benutzernamen; Pruefung der Sicherung scheiterte an Sonderzeichen im Pfad; `app-icon.ico` war ein 1x1-Platzhalter; Taskleiste haette das Python-Symbol gezeigt; Startfehler blieben ohne Meldung.
+  - Geprueft auf dem Mac: Setup ausgepackt, Programm daraus gestartet, die echte Datenbank als Kopie zurueckgeholt, PDF mit E-Rechnung, Excel und Druckfassung erzeugt.
+  - Geprueft auf echtem Windows (2026-11-01, Windows Server 2025, GitHub Actions im privaten Repo `tormade/gw_accounting_windows_test`, nur erfundene Daten, Workflow `.github/workflows/windows-setup-test.yml`): stille Installation, Verknuepfungen, Start ueber die Verknuepfung, Ablageordner, Update (auch bei offenem Programm), Belege fuer Kunden mit heiklen Namen, E-Rechnung, Tagesdruck, Sicherung, nachgestellte Mac-Sicherung, Deinstallation; Testsuite 770 gruen, 2 uebersprungen, 14 ausgelassen.
+  - Dabei gefunden und behoben: Der untere Fensterrand samt "Hilfe" lag hinter der Taskleiste, weil die Titelleiste nicht mitgerechnet wurde (`window_geometry_with_frame`).
+  - Nicht geprueft: die 14 Tests mit den echten Beispieldateien aus `Input` (Marker `echte_daten`, laufen nur auf dem Mac), echter Kundenordner und Import, Drucker, Windows 10/11 als Arbeitsplatz, Dialoge von Hand bedient, Bildschirmskalierung ueber 100 %.
+  - Nachweis: 786 Tests gruen auf dem Mac (21 neue).
+  - Anwender-Smoke: Thomas meldet die Installation auf seinem Windows-PC als gelungen (2026-11-01).
 - Odoo-Abgleich 2026-10-11 (`docs/odoo-abgleich-2026-10-11.md`): bestaetigt die Gesamtpruefung, neue Ideen O1–O15 (u. a. Anruf erledigt + naechsten planen, Zahlungsdialog mit Differenz, Sperrdatum, Nummernvorschlag mit Datum, Hinweis beim Bestellen, Liste als Excel).
 - Vorschlag Belegausgabe (`docs/vorschlag-belegausgabe-2026-10-11.md`): Belege ohne Dateien speichern, PDF per Knopf bzw. Automatik je Belegart, Rechnungs-PDF festschreiben, Excel nur noch auf Wunsch. Wartet auf Thomas' Freigabe.
 - Echten Windows-Kundenordner fuer den naechsten Anwender-Smoke vorbereiten.
@@ -319,7 +329,7 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
 ## Offen
 
 - Importlauf mit einem echten kompletten Windows-Kundenordner testen.
-- Offene Posten, Tagesliste und spaetere Windows-Verpackung.
+- Offene Posten und Tagesliste.
 - Startbildschirm mit Kennzahlen: heutige Lieferungen, offene Posten, faellige Kontakte.
 - Tagesliste fuer Fahrer mit Adresse, Zeitfenster und Kundenhinweisen.
 - Kontakt-/Wiedervorlage ohne Kunden, die sich selbst melden.
@@ -335,4 +345,4 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
 
 ## Naechste Aufgabe
 
-Den Office-2.0-Bürofluss auf einem Windows-Zielsystem mit echter Kundenordner-Vorlage visuell prüfen. EXE-Paketierung und Windows-Export bleiben bis zu diesem späteren Meilenstein ausdrücklich ausgenommen.
+Den Office-2.0-Bürofluss auf dem Windows-PC mit echter Kundenordner-Vorlage und echten Listen prüfen, einschließlich Drucken.

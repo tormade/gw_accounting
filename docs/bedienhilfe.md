@@ -334,6 +334,7 @@ vergleichen.
 Die App laeuft lokal auf einem Windows-PC. Der erste echte Einsatz sollte auf
 einem einzelnen Rechner mit lokalen Daten erfolgen; ein NAS-Pfad oder ein
 gemeinsam genutzter Ordner ist erst danach sinnvoll auszuprobieren.
+Installation und Datenuebernahme: `docs/windows-installation.md`.
 
 
 ## Datensicherung

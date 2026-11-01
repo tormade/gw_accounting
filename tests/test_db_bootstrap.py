@@ -320,3 +320,23 @@ def test_existing_duplicates_create_a_check_item_instead_of_failing(tmp_path: Pa
     messages = [row[0] for row in connection.execute("SELECT message FROM onboarding_issues").fetchall()]
     connection.close()
     assert any("RE-9" in message for message in messages)
+
+
+def test_migration_makes_stored_customer_folders_valid_on_windows(tmp_path: Path):
+    config = AppConfig(base_dir=tmp_path)
+    bootstrap_database(config)
+    connection = sqlite3.connect(config.database_path)
+    connection.execute(
+        "INSERT INTO customers (name, folder_path, is_active) VALUES "
+        "('Design >S<', 'Kunden/Design >S<', 1), ('Cafe Nord', 'Kunden/Cafe Nord', 1)"
+    )
+    connection.execute("UPDATE schema_version SET version = 14")
+    connection.commit()
+    connection.close()
+
+    bootstrap_database(config)
+
+    connection = sqlite3.connect(config.database_path)
+    folders = dict(connection.execute("SELECT name, folder_path FROM customers").fetchall())
+    connection.close()
+    assert folders == {"Design >S<": "Kunden/Design -S-", "Cafe Nord": "Kunden/Cafe Nord"}

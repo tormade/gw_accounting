@@ -24,11 +24,15 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "pytest>=8.3,<9",
-  "pyinstaller>=6.10,<7",
+  # Prueft beim Bau des Windows-Setups, ob alle DLLs im Paket sind.
+  "pefile>=2024.8.26",
 ]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
+markers = [
+  "echte_daten: braucht die echten Beispieldateien im Mac-Ordner Input (Golden-Werte); im Windows-Test ohne Kundendaten ausgelassen",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -2,6 +2,7 @@ from dataclasses import dataclass
 import logging
 import os
 from pathlib import Path
+import sys
 
 from PySide6.QtCore import QCoreApplication, QLocale, QLockFile, QTimer, QTranslator
 from PySide6.QtCore import QLibraryInfo
@@ -116,8 +117,17 @@ def install_german_translation(app: QApplication) -> None:
         app._german_translator = translator  # Referenz halten, sonst raeumt Python sie weg
 
 
+def set_windows_app_id() -> None:
+    """Eigenes Symbol in der Taskleiste; ohne Kennung zeigt Windows das von Python."""
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Winklmeier.GetraenkeladenTool")
+
+
 def create_app() -> QApplication:
     configure_qt_plugin_path()
+    set_windows_app_id()
     app = QApplication.instance() or QApplication([])
     install_german_translation(app)
     app.setApplicationName("Getraenkeladen Tool")

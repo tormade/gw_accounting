@@ -2,7 +2,6 @@
 
 from functools import lru_cache
 from pathlib import Path
-import sys
 
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
@@ -12,10 +11,6 @@ DEFAULT_COLOR = "#3a3a3c"
 
 
 def icons_dir() -> Path:
-    # Im gepackten Programm (PyInstaller) liegen die Assets unter sys._MEIPASS.
-    bundle_root = getattr(sys, "_MEIPASS", None)
-    if bundle_root:
-        return Path(bundle_root) / "assets" / "icons"
     return Path(__file__).resolve().parents[4] / "assets" / "icons"
 
 

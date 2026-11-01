@@ -1,3 +1,4 @@
+import pytest
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -14,6 +15,7 @@ from getraenkeladen_tool.services.order_service import create_order, create_orde
 INPUT_DIR = Path("/Users/thomasrumel/Documents/Codex/2026-06-20/Input")
 
 
+@pytest.mark.echte_daten
 def test_daily_customer_folder_workflow_updates_old_excel_with_central_prices_and_exports_documents(session, tmp_path):
     import_master_data_from_folder(session, INPUT_DIR)
     onboarding = onboard_customer_from_sources(

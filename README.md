@@ -44,13 +44,26 @@ pytest
 
 ## Windows Packaging
 
-Use `pyinstaller` on a Windows machine to build the operator executable:
+Build the installer, also on macOS (no Windows machine needed):
 
-```powershell
-pwsh -File scripts/package_windows.ps1
+```bash
+brew install makensis
+.venv/bin/python scripts/windows/build_setup.py
 ```
 
-The resulting executable should be tested against:
+The result is `dist/Getraenke_Winklmeier_Setup_<version>.exe`. It bundles the official
+embeddable Python and the Windows wheels of the exact package versions the tests run
+against, checks that no DLL is missing and no path is too long for Windows, and packs
+everything with NSIS. Installing needs no administrator rights. Installation and data
+transfer for the operator: `docs/windows-installation.md`.
+
+`.github/workflows/windows-setup-test.yml` tests the built installer on a real Windows
+machine (silent install, start via shortcut, update, documents, backup, uninstall) and
+runs the test suite there, skipping the tests marked `echte_daten`, which need the real
+sample files. Run it in a private repository with the installer attached to the release
+`setup-test`; customer data does not belong there.
+
+The first installation on a Windows machine should be tested against:
 
 - local SQLite storage creation
 - customer-folder document output
