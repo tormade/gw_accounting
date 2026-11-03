@@ -409,8 +409,11 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
     def _zeige_neue_version(self, version: str) -> None:
+        # Bleibt stehen: Nach 6 Sekunden war der Hinweis weg, bevor man ihn bemerkt hatte.
         self.message_bar.show_message(
-            f"Neue Programmversion {version} verfügbar – unter Verwaltung → Einstellungen installieren.", "info"
+            f"Neue Programmversion {version} verfügbar – unter Verwaltung → Einstellungen installieren.",
+            "info",
+            persistent=True,
         )
 
     def installiere_update(self, setup: Path) -> None:

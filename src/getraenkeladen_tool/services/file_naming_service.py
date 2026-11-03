@@ -30,11 +30,14 @@ def build_document_paths(
     document_date: str,
 ) -> DocumentPaths:
     prefix = DOCUMENT_TYPE_PREFIXES[document_type]
+    number = _safe_filename_part(document_number)
+    # Vorgeschlagene Nummern tragen das Kuerzel schon ("RE-20261017-2"); doppelt waere "RE_RE-...".
+    traegt_kuerzel = re.match(rf"{prefix}(?![A-Za-z])", number, re.IGNORECASE) is not None
     filename_stem = "_".join(
         [
             _safe_filename_part(document_date),
-            prefix,
-            _safe_filename_part(document_number),
+            *([] if traegt_kuerzel else [prefix]),
+            number,
             _safe_filename_part(customer_name),
         ]
     )

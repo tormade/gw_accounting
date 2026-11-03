@@ -15,7 +15,7 @@ from ..kern.regeln.zahlung import faelligkeitsdatum, fusstext
 from ..models import Customer, DEFAULT_VAT_RATE_PERCENT, Document, DocumentLine, OpenItem, Order, Payment
 from ..schemas import DepositReturnCreate, DocumentCreate, DocumentLineItem
 from .company_profile_service import get_company_profile
-from .file_naming_service import build_document_paths
+from .file_naming_service import DocumentPaths, build_document_paths
 from .file_service import ensure_parent_folder, locked_file_message
 from .document_event_service import log_document_event
 from .girocode_service import girocode_konto
@@ -62,6 +62,10 @@ def create_document(
         customer_name=customer.name,
         document_date=document_date,
     )
+    if document is not None and document.excel_path and document.pdf_path:
+        # Ein gespeicherter Beleg behaelt seine Dateinamen (auch aus dem alten Schema "RE_RE-..."),
+        # sonst zeigte die Datenbank auf eine schon erzeugte Datei unter anderem Namen nicht mehr.
+        paths = DocumentPaths(excel_path=Path(document.excel_path), pdf_path=Path(document.pdf_path))
     source_workbook_path = _latest_customer_excel(Path(customer.folder_path), exclude_path=paths.excel_path)
     line_items = [item.model_dump() for item in payload.line_items]
     deposit_returns = [item.model_dump() for item in payload.deposit_returns]

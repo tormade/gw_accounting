@@ -1264,3 +1264,7 @@ def test_einstellungen_zeigen_den_update_bereich_und_melden_neue_versionen(monke
     window.program_settings_panel.update_bereich.neue_version_gefunden.emit("0.1.3")
 
     assert "0.1.3" in window.message_bar.text_label.text()
+    # Der Hinweis bleibt stehen, bis man ihn wegklickt (verschwand frueher nach 6 Sekunden).
+    assert not window.message_bar._timer.isActive()
+    window.message_bar.show_message("Gespeichert.", "info")
+    assert window.message_bar._timer.isActive()

@@ -390,6 +390,32 @@ def test_create_document_can_generate_pdf_later_without_duplicate_invoice(sessio
     assert session.query(OpenItem).count() == 1
 
 
+def test_document_from_the_old_naming_scheme_keeps_its_file_names(session, tmp_path: Path):
+    """Vor 0.1.3 hiessen Dateien "..._RE_RE-...". Ein solcher Beleg bekommt seine PDF
+    unter demselben Namen wie seine Excel, und die gespeicherte Excel bleibt verknuepft."""
+    folder = tmp_path / "Kunden" / "Alt Kunde"
+    customer = create_customer(session, CustomerCreate(name="Alt Kunde", folder_path=str(folder)))
+    payload = DocumentCreate(
+        customer_id=customer.id,
+        document_type="Rechnung",
+        document_number="RE-20261017-1",
+        delivery_date="2026-10-17",
+        line_items=[DocumentLineItem(name="Wasser", quantity=1, unit_price_cents=1299, deposit_cents=330)],
+    )
+    document = create_document(session, payload, assets={"excel"})
+    alt_excel = folder / "2026-10-17_RE_RE-20261017-1_Alt_Kunde.xlsx"
+    Path(document.excel_path).rename(alt_excel)
+    document.excel_path = str(alt_excel)
+    document.pdf_path = str(alt_excel.with_suffix(".pdf"))
+    session.commit()
+
+    document = create_document(session, payload, assets={"pdf"})
+
+    assert Path(document.excel_path) == alt_excel and alt_excel.exists()
+    assert Path(document.pdf_path) == alt_excel.with_suffix(".pdf")
+    assert Path(document.pdf_path).exists()
+
+
 def test_invoice_for_bank_transfer_customer_gets_due_footer_and_open_item_due_date(session, tmp_path: Path):
     customer = create_customer(
         session,

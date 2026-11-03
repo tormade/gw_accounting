@@ -51,7 +51,8 @@ class MessageBar(QWidget):
         self.close_button.clicked.connect(self.dismiss)
         self.setVisible(False)
 
-    def show_message(self, text: str, kind: str = "ok") -> None:
+    def show_message(self, text: str, kind: str = "ok", persistent: bool = False) -> None:
+        """``persistent``: auch ein Hinweis bleibt stehen, bis man ihn schliesst."""
         icon_name, _color = KINDS.get(kind, KINDS["info"])
         self.kind = kind
         self.setProperty("kind", kind)
@@ -62,7 +63,7 @@ class MessageBar(QWidget):
         self._place()
         self.setVisible(True)
         self.raise_()
-        if kind in ("ok", "info"):
+        if kind in ("ok", "info") and not persistent:
             self._timer.start(AUTO_HIDE_MS)
         else:
             self._timer.stop()

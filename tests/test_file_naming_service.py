@@ -26,12 +26,39 @@ def test_build_document_paths_uses_delivery_order_ls_prefix():
     paths = build_document_paths(
         customer_folder=Path("Kunden/Gasthof Sued"),
         document_type="Lieferauftrag",
-        document_number="LS 42",
+        document_number="42",
         customer_name="Gasthof Sued",
         document_date="2026-06-21",
     )
 
-    assert paths.excel_path.name == "2026-06-21_LS_LS_42_Gasthof_Sued.xlsx"
+    assert paths.excel_path.name == "2026-06-21_LS_42_Gasthof_Sued.xlsx"
+
+
+@pytest.mark.parametrize(
+    ("document_type", "document_number", "expected"),
+    [
+        # Die vorgeschlagenen Nummern tragen das Kuerzel schon: kein "RE_RE" / "LS_LS".
+        ("Rechnung", "RE-20261017-2", "2026-10-17_RE-20261017-2_Cafe_Nord.pdf"),
+        ("Lieferschein", "LS-20261017-1", "2026-10-17_LS-20261017-1_Cafe_Nord.pdf"),
+        ("Lieferauftrag", "LS 42", "2026-10-17_LS_42_Cafe_Nord.pdf"),
+        ("Gutschrift", "GS-1", "2026-10-17_GS-1_Cafe_Nord.pdf"),
+        ("Rechnung", "re-7", "2026-10-17_re-7_Cafe_Nord.pdf"),
+        # Ohne eigenes Kuerzel bleibt die Belegart im Namen erkennbar.
+        ("Rechnung", "12345", "2026-10-17_RE_12345_Cafe_Nord.pdf"),
+        ("Rechnung", "REWE-7", "2026-10-17_RE_REWE-7_Cafe_Nord.pdf"),
+        ("Lieferschein", "RE-20261017-2", "2026-10-17_LS_RE-20261017-2_Cafe_Nord.pdf"),
+    ],
+)
+def test_document_type_prefix_is_not_repeated_when_the_number_carries_it(document_type, document_number, expected):
+    paths = build_document_paths(
+        customer_folder=Path("Kunden/Cafe Nord"),
+        document_type=document_type,
+        document_number=document_number,
+        customer_name="Cafe Nord",
+        document_date="2026-10-17",
+    )
+
+    assert paths.pdf_path.name == expected
 
 
 def test_build_document_paths_removes_characters_windows_forbids():

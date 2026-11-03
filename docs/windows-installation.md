@@ -5,7 +5,7 @@ sind nicht nötig. Internet braucht das Programm nur für Updates aus dem Progra
 
 ## Installieren
 
-1. `Getraenke_Winklmeier_Setup_0.1.0.exe` auf den PC kopieren (USB-Stick) und doppelklicken.
+1. `Getraenke_Winklmeier_Setup_<Version>.exe` auf den PC holen und doppelklicken.
 2. Windows warnt: „Der Computer wurde durch Windows geschützt“. Das liegt daran, dass das
    Setup nicht digital signiert ist. Auf **Weitere Informationen** und dann
    **Trotzdem ausführen** klicken.

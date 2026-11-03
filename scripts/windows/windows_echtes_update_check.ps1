@@ -144,7 +144,7 @@ foreach ($versuch in 1..60) {
 }
 if (-not $fenster) { Abbruch "Programmfenster erscheint" }
 $altePid = $fenster.Id
-# Der Hinweis verschwindet nach 6 Sekunden; massgeblich ist danach der Bereich in den Einstellungen.
+# Bis 0.1.2 verschwindet der Hinweis nach 6 Sekunden; massgeblich ist der Bereich in den Einstellungen.
 $hinweis = Element @("Neue Programmversion $Erwartet*") 40
 Foto "1_start"
 Baum "1_bedienelemente_start"

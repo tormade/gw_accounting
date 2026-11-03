@@ -63,7 +63,7 @@ def test_cancel_creates_credit_note_and_reopens_order(session, tmp_path):
     assert credit_total == invoice_total
     assert "RE-ST" in credit.footer_text
     assert Path(credit.pdf_path).exists() and Path(credit.excel_path).exists()
-    assert "_GS_" in Path(credit.pdf_path).name
+    assert "_GS-1_" in Path(credit.pdf_path).name and "GS_GS" not in Path(credit.pdf_path).name
 
     assert session.query(OpenItem).filter_by(document_id=invoice_id).one().status == "storniert"
     assert session.query(OpenItem).filter_by(document_id=credit.id).count() == 0
