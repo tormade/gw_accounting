@@ -57,6 +57,7 @@ from ..services.company_profile_service import get_company_profile
 from ..services.girocode_service import konto_aus_firmendaten
 from .components.message_bar import report
 from .date_input import DateInput
+from .update_bereich import UpdateBereich
 from .layouts import ContentSurface, PageHeader, configure_form_layout, set_button_role
 
 
@@ -82,6 +83,8 @@ class ProgramSettingsPanel(QWidget):
         set_button_role(self.back_button, "quiet")
         self.back_button.clicked.connect(lambda _checked=False: self.back_requested.emit())
         layout.addWidget(PageHeader("Einstellungen", "", self.back_button))
+        self.update_bereich = UpdateBereich()
+        layout.addWidget(self.update_bereich)
 
         self.window_size = QComboBox()
         for key, label, _size in WINDOW_SIZE_OPTIONS:

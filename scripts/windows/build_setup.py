@@ -186,7 +186,7 @@ def installiere_pakete(site_packages: Path, pakete: list[str]) -> None:
         [
             sys.executable, "-m", "pip", "install", "--quiet", "--no-deps", "--no-compile",
             "--target", str(site_packages),
-            "--platform", "win_amd64", "--implementation", "cp", "--python-version", "3.11", "--abi", "cp311",
+            "--platform", "win_amd64", "--implementation", "cp", "--python-version", "3.11", "--abi", "cp311", "--abi", "abi3",
             "--only-binary=:all:",
             *pakete,
         ],
@@ -223,6 +223,10 @@ def kopiere_programm(app_dir: Path) -> None:
     shutil.copytree(ROOT / "templates", app_dir / "templates", ignore=ignorieren)
     shutil.copy2(ROOT / "scripts" / "windows" / "start_winklmeier.pyw", app_dir / "start_winklmeier.pyw")
     shutil.copy2(ROOT / "docs" / "Bedienungsanleitung_Getraenke_Winklmeier.pdf", app_dir / "Bedienungsanleitung.pdf")
+    # Lesezugang fuer einen privaten Update-Speicher; liegt nur auf dem Bau-Rechner.
+    zugang = Path.home() / ".getraenkeladen_release" / "update_zugang.txt"
+    if zugang.is_file():
+        shutil.copy2(zugang, app_dir / "update_zugang.txt")
 
 
 def vorkompilieren(*ordner: Path) -> None:

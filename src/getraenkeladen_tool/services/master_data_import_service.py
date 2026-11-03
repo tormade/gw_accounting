@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
 
@@ -51,6 +51,8 @@ class MasterDataPreviewItem:
 class MasterDataImportPreview:
     items: tuple[MasterDataPreviewItem, ...]
     missing_required_files: tuple[str, ...] = ()
+    products_in_program: int = 0
+    customers_in_program: int = 0
 
     @property
     def can_import(self) -> bool:
@@ -74,7 +76,7 @@ class MasterDataImportPreview:
 
     @property
     def unclear_rows(self) -> int:
-        return self._count_any("skip")
+        return self._count_any("skip") + self._count_any("unclear")
 
     @property
     def summary_text(self) -> str:
@@ -94,8 +96,14 @@ class MasterDataImportPreview:
         }
 
     @property
+    def in_program_text(self) -> str:
+        return f"Im Programm schon vorhanden: {self.products_in_program} Artikel, {self.customers_in_program} Kunden."
+
+    @property
     def safety_report_text(self) -> str:
         groups = self.safety_groups
+        listed_twice = ", ".join(item.name for item in self.items if item.action == "unclear")
+        listed_twice_text = f"\n\nMehrfach in der Liste (die letzte Zeile gilt): {listed_twice}" if listed_twice else ""
         missing_files = "\n".join(f"Fehlt: {file_name}" for file_name in self.missing_required_files)
         required_files = f"\n\nBenötigte Dateien fehlen:\n{missing_files}" if missing_files else ""
         return (
@@ -104,7 +112,7 @@ class MasterDataImportPreview:
             f"Geaendert: {groups['geaendert']}\n"
             f"Unsicher: {groups['unsicher']}\n"
             f"Uebersprungen: {groups['uebersprungen']}\n\n"
-            f"{self.summary_text}{required_files}"
+            f"{self.summary_text}\n{self.in_program_text}{listed_twice_text}{required_files}"
         )
 
     def _count(self, entity_type: str, action: str) -> int:
@@ -149,7 +157,20 @@ def preview_master_data(
         items.extend(_preview_products(session, article_path))
     if customer_path is not None and customer_path.exists():
         items.extend(_preview_customers(session, customer_path))
-    return MasterDataImportPreview(tuple(items))
+    products_in_program, customers_in_program = count_master_data(session)
+    return MasterDataImportPreview(
+        tuple(items),
+        products_in_program=products_in_program,
+        customers_in_program=customers_in_program,
+    )
+
+
+def count_master_data(session: Session) -> tuple[int, int]:
+    """Wie viele Artikel und Kunden im Programm sind - die Antwort, die nach einem Import zaehlt."""
+    return (
+        session.scalar(select(func.count(Product.id))) or 0,
+        session.scalar(select(func.count(Customer.id))) or 0,
+    )
 
 
 def import_master_data(
@@ -187,7 +208,7 @@ def preview_master_data_from_folder(session: Session, input_dir: Path) -> Master
         for file_name, path in ((ARTICLE_FILE_NAME, article_path), (CUSTOMER_FILE_NAME, customer_path))
         if not path.exists()
     )
-    return MasterDataImportPreview(preview.items, missing_required_files)
+    return replace(preview, missing_required_files=missing_required_files)
 
 
 def import_master_data_from_folder(session: Session, input_dir: Path) -> MasterDataImportResult:
@@ -204,11 +225,8 @@ def import_master_data_from_folder(session: Session, input_dir: Path) -> MasterD
 
 def _preview_products(session: Session, path: Path) -> list[MasterDataPreviewItem]:
     items: list[MasterDataPreviewItem] = []
-    for row_number, row in _sheet_rows(path):
-        name = _clean_text(row.get("Prudukt Bezeichnung"))
-        if not name:
-            items.append(MasterDataPreviewItem("product", "skip", "", row_number, message="Produktname fehlt."))
-            continue
+    rows, listed_twice, nameless_rows = _article_rows(path)
+    for row_number, row, name in rows:
         payload = _product_payload_from_row(path, row_number, row, name)
         existing = _find_product_by_name(session, name)
         if existing is None:
@@ -217,6 +235,10 @@ def _preview_products(session: Session, path: Path) -> list[MasterDataPreviewIte
             changes = _product_preview_changes(existing, payload)
             if changes:
                 items.append(MasterDataPreviewItem("product", "update", name, row_number, changes))
+    for row_number, name in listed_twice:
+        items.append(MasterDataPreviewItem("product", "unclear", name, row_number, message="Name steht mehrfach in der Liste."))
+    for row_number in nameless_rows:
+        items.append(MasterDataPreviewItem("product", "skip", "", row_number, message="Produktname fehlt."))
     return items
 
 
@@ -239,19 +261,21 @@ def _preview_customers(session: Session, path: Path) -> list[MasterDataPreviewIt
 
 
 def _import_products(session: Session, path: Path, result: MasterDataImportResult) -> None:
-    for row_number, row in _sheet_rows(path):
-        name = _clean_text(row.get("Prudukt Bezeichnung"))
-        if not name:
-            continue
+    rows, _listed_twice, _nameless_rows = _article_rows(path)
+    for row_number, row, name in rows:
         payload = _product_payload_from_row(path, row_number, row, name)
         existing = _find_product_by_name(session, name)
         if existing is None:
             product = create_product(session, payload)
             result.products_created += 1
-        else:
+        elif _product_preview_changes(existing, payload):
+            # Die Liste kennt weder Archiv-Status noch Artikelnummer, beide bleiben wie gepflegt.
             payload.is_active = existing.is_active
+            payload.article_number = existing.article_number
             product = update_product(session, existing.id, payload)
             result.products_updated += 1
+        else:
+            product = existing
         result.products.append(product)
 
 
@@ -266,14 +290,18 @@ def _import_customers(session: Session, path: Path, result: MasterDataImportResu
             customer = create_customer(session, payload)
             result.customers_created += 1
         else:
-            update = {
-                "name": existing.name,
-                "folder_path": existing.folder_path or payload.folder_path,
-                "source_file": payload.source_file,
-                **_customer_list_updates(existing, payload),
-            }
-            customer = update_customer(session, existing.id, CustomerCreate(**update))
-            result.customers_updated += 1
+            list_updates = _customer_list_updates(existing, payload)
+            if list_updates or existing.source_file != payload.source_file:
+                update = {
+                    "name": existing.name,
+                    "folder_path": existing.folder_path or payload.folder_path,
+                    "source_file": payload.source_file,
+                    **list_updates,
+                }
+                customer = update_customer(session, existing.id, CustomerCreate(**update))
+                result.customers_updated += 1
+            else:
+                customer = existing
         result.customers.append(customer)
 
 
@@ -383,7 +411,7 @@ def _product_preview_changes(product: Product, payload: ProductCreate) -> tuple[
     return _preview_changes(
         product,
         payload,
-        ("unit", "standard_price_cents", "default_deposit_cents", "source_file", "source_row"),
+        ("unit", "standard_price_cents", "default_deposit_cents", "vat_rate_percent", "source_file", "source_row"),
     )
 
 
@@ -418,6 +446,27 @@ def _sheet_rows(path: Path):
     headers = [_clean_text(value) for value in rows[0]]
     for row_number, values in enumerate(rows[1:], start=2):
         yield row_number, {header: values[index] if index < len(values) else None for index, header in enumerate(headers) if header}
+
+
+def _article_rows(path: Path) -> tuple[list[tuple[int, dict, str]], list[tuple[int, str]], list[int]]:
+    """Zeilen der Artikelliste: gueltige Zeilen, ueberholte Mehrfach-Zeilen, Zeilen ohne Namen.
+
+    Steht ein Name mehrfach in der Liste, gilt die letzte Zeile. So zaehlt der Artikel
+    einmal, und ein neuer Abgleich meldet keine Aenderung, wo gar keine ist.
+    """
+    last_row_by_name: dict[str, tuple[int, dict]] = {}
+    listed_twice: list[tuple[int, str]] = []
+    nameless_rows: list[int] = []
+    for row_number, row in _sheet_rows(path):
+        name = _clean_text(row.get("Prudukt Bezeichnung"))
+        if not name:
+            nameless_rows.append(row_number)
+            continue
+        if name in last_row_by_name:
+            listed_twice.append((last_row_by_name[name][0], name))
+        last_row_by_name[name] = (row_number, row)
+    rows = [(row_number, row, name) for name, (row_number, row) in last_row_by_name.items()]
+    return rows, listed_twice, nameless_rows
 
 
 def _find_product_by_name(session: Session, name: str) -> Product | None:

@@ -63,6 +63,8 @@ class DataAdminPanel(QWidget):
     """Verwaltungsbereich zum Loeschen von Bestellungen/Belegen und Zuruecksetzen der Datenbank."""
 
     back_requested = Signal()
+
+    master_data_changed = Signal()
     cancel_invoice_requested = Signal(int)
 
     def __init__(self, session_factory=None, config: AppConfig | None = None) -> None:
@@ -520,6 +522,7 @@ class DataAdminPanel(QWidget):
         finally:
             session.close()
         self.refresh()
+        self.master_data_changed.emit()
         if summary and hasattr(result, "orders"):
             success_message = (
                 f"{success_message}\n\n"

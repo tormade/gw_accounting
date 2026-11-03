@@ -103,6 +103,37 @@ Write-Host "== Programmtest mit dem mitgelieferten Python"
 & $python (Join-Path $PSScriptRoot "windows_smoke.py") $Ausgabe
 Pruefe "Programmtest bestanden" ($LASTEXITCODE -eq 0)
 
+if ($env:UPDATE_TEST_REPO) {
+    Write-Host "== Update aus dem laufenden Programm heraus"
+    Start-Process -FilePath $verknuepfung
+    foreach ($versuch in 1..60) {
+        Start-Sleep -Seconds 2
+        if (Get-Process pythonw -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle }) { break }
+    }
+    $alterStand = Join-Path $programm "app\alter_stand.txt"
+    Set-Content -Path $alterStand -Value "alt"
+    & $python (Join-Path $PSScriptRoot "windows_update_check.py")
+    Pruefe "Update geladen, geprueft, Setup gestartet" ($LASTEXITCODE -eq 0)
+    Start-Sleep -Seconds 6
+    Pruefe "Setup wartet, bis das Programm zu ist" (Test-Path $alterStand)
+    Foto "update_wartet"
+    Get-Process pythonw -ErrorAction SilentlyContinue | Stop-Process -Force
+    $fenster = $null
+    foreach ($versuch in 1..90) {
+        Start-Sleep -Seconds 2
+        if ($versuch -eq 3) { Foto "update_laeuft" }
+        if (Test-Path $alterStand) { continue }
+        $fenster = Get-Process pythonw -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1
+        if ($fenster) { break }
+    }
+    Pruefe "Alter Programmstand ersetzt" (-not (Test-Path $alterStand))
+    Pruefe "Programm startet nach dem Update neu" ([bool] $fenster)
+    Foto "nach_update"
+    Pruefe "Daten nach dem Update erhalten" (Test-Path (Join-Path $daten "data\getraenkeladen.db"))
+    Get-Process pythonw -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Seconds 3
+}
+
 Write-Host "== Deinstallation"
 Start-Process -FilePath (Join-Path $programm "Deinstallieren.exe") -ArgumentList "/S" -Wait
 foreach ($versuch in 1..30) {

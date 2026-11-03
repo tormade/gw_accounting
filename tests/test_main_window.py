@@ -1138,3 +1138,129 @@ def test_window_smaller_than_the_screen_keeps_its_size_and_stays_centered():
 
     assert geometry.size().toTuple() == (1280, 800)
     assert geometry.center().x() == QRect(0, 0, 1920, 1040).center().x()
+
+
+def test_imported_articles_show_up_in_a_list_that_was_already_open_and_in_the_order_form(tmp_path):
+    from openpyxl import Workbook
+
+    from getraenkeladen_tool.config import AppConfig
+    from getraenkeladen_tool.db import bootstrap_database, create_session_factory
+    from getraenkeladen_tool.ui.main_window import MainWindow
+
+    _app()
+    config = AppConfig(base_dir=tmp_path / "db")
+    bootstrap_database(config)
+    window = MainWindow(session_factory=create_session_factory(config))
+    window.navigation.setCurrentRow(MAIN_TABS.index("Verwaltung"))
+    # So ist es beim ersten Start: Erst sieht man die leere Liste, dann importiert man.
+    window.open_management_section("Artikel")
+    assert window.product_panel.products_table.rowCount() == 0
+
+    article_path = tmp_path / "Artikel Liste Preise.xlsx"
+    workbook = Workbook()
+    workbook.active.title = "Tabelle1"
+    workbook.active.append(["Prudukt Bezeichnung", "Pfand", "Liefer Preis"])
+    workbook.active.append(["Cola 20x0,5", 3.1, 15.5])
+    workbook.save(article_path)
+
+    window.open_management_section("Import")
+    panel = window.settings_panel
+    panel._link_article_file(article_path)
+    _wait_until(lambda: not panel._article_link_task.is_running)
+    _wait_until(lambda: not panel._auto_sync_task.is_running)
+
+    window.open_management_section("Artikel")
+    assert window.product_panel.products_table.rowCount() == 1
+    assert [product.name for product in window.order_panel.products_by_id.values()] == ["Cola 20x0,5"]
+
+
+
+def test_full_reset_empties_lists_that_were_already_open(tmp_path, monkeypatch):
+    import getraenkeladen_tool.ui.data_admin_panel as data_admin_module
+    from getraenkeladen_tool.config import AppConfig
+    from getraenkeladen_tool.db import bootstrap_database, create_session_factory
+    from getraenkeladen_tool.schemas import ProductCreate
+    from getraenkeladen_tool.services.product_service import create_product
+    from getraenkeladen_tool.ui.main_window import MainWindow
+
+    _app()
+    config = AppConfig(base_dir=tmp_path)
+    bootstrap_database(config)
+    session_factory = create_session_factory(config)
+    session = session_factory()
+    create_product(session, ProductCreate(name="Cola 20x0,5", unit="Kiste", standard_price_cents=1550))
+    session.close()
+    window = MainWindow(session_factory=session_factory)
+    window.navigation.setCurrentRow(MAIN_TABS.index("Verwaltung"))
+    window.open_management_section("Artikel")
+    assert window.product_panel.products_table.rowCount() == 1
+
+    panel = window.data_admin_panel
+    monkeypatch.setattr(panel, "_confirm", lambda *_args: True)
+    monkeypatch.setattr(panel, "_confirm_reset_word", lambda: True)
+    monkeypatch.setattr(data_admin_module, "report", lambda *_args: None)
+    panel.reset_all_data()
+
+    window.open_management_section("Artikel")
+    assert window.product_panel.products_table.rowCount() == 0
+    assert window.order_panel.products_by_id == {}
+
+
+def _fenster_fuer_update(monkeypatch):
+    import getraenkeladen_tool.ui.main_window as modul
+
+    _app()
+    window = modul.MainWindow(session_factory=None)
+    gestartet = []
+    monkeypatch.setattr(modul, "starte_setup", gestartet.append)
+    return modul, window, gestartet
+
+
+def test_update_startet_das_setup_und_schliesst_das_programm_ohne_zweite_nachfrage(monkeypatch, tmp_path):
+    _modul, window, gestartet = _fenster_fuer_update(monkeypatch)
+    nachfragen = []
+    monkeypatch.setattr(window, "confirm_leave_current_work", lambda: nachfragen.append(True) or True)
+    window.show()
+
+    window.installiere_update(tmp_path / "Setup.exe")
+
+    assert gestartet == [tmp_path / "Setup.exe"]
+    assert len(nachfragen) == 1
+    assert window.isVisible() is False
+
+
+def test_update_wartet_wenn_ungespeicherte_arbeit_nicht_verlassen_wird(monkeypatch, tmp_path):
+    _modul, window, gestartet = _fenster_fuer_update(monkeypatch)
+    monkeypatch.setattr(window, "confirm_leave_current_work", lambda: False)
+    window.show()
+
+    window.installiere_update(tmp_path / "Setup.exe")
+
+    assert gestartet == []
+    assert window.isVisible() is True
+    window.hide()
+
+
+def test_programm_bleibt_offen_wenn_das_setup_nicht_startet(monkeypatch, tmp_path):
+    modul, window, _gestartet = _fenster_fuer_update(monkeypatch)
+
+    def scheitert(_setup):
+        raise OSError("gesperrt")
+
+    monkeypatch.setattr(modul, "starte_setup", scheitert)
+    monkeypatch.setattr(window, "confirm_leave_current_work", lambda: True)
+    window.show()
+
+    window.installiere_update(tmp_path / "Setup.exe")
+
+    assert window.isVisible() is True
+    assert "gesperrt" in window.message_bar.text_label.text()
+    window.hide()
+
+
+def test_einstellungen_zeigen_den_update_bereich_und_melden_neue_versionen(monkeypatch):
+    _modul, window, _gestartet = _fenster_fuer_update(monkeypatch)
+
+    window.program_settings_panel.update_bereich.neue_version_gefunden.emit("0.1.3")
+
+    assert "0.1.3" in window.message_bar.text_label.text()

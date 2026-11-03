@@ -17,6 +17,9 @@ from .ui.main_window import MainWindow
 from .ui.components.icons import app_icon
 from .ui.theme import APP_STYLESHEET
 
+# Erst suchen, wenn das Fenster steht.
+UPDATE_SUCHE_NACH_MS = 5000
+
 
 @dataclass(slots=True)
 class AppRuntime:
@@ -174,6 +177,7 @@ def main() -> int:
             ),
         )
     window.instance_lock = instance_lock  # Sperre lebt so lange wie das Fenster
+    QTimer.singleShot(UPDATE_SUCHE_NACH_MS, window.program_settings_panel.update_bereich.suche_beim_start)
     QTimer.singleShot(0, window.raise_)
     QTimer.singleShot(0, window.activateWindow)
     return app.exec()

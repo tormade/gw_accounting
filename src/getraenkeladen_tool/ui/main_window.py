@@ -36,6 +36,7 @@ from .components.icons import app_icon
 from .components.message_bar import MessageBar, notify
 from .order_list_panel import OrderListPanel
 from .order_panel import OrderPanel
+from ..vorgaenge.programm_update import starte_setup
 from .product_panel import ProductPanel
 from .program_settings_panel import ProgramSettingsPanel
 from ..services.backup_service import create_exit_backup
@@ -287,9 +288,15 @@ class MainWindow(QMainWindow):
         self.product_panel.back_requested.connect(self.open_management_home)
         self.checklist_panel.back_requested.connect(self.open_management_home)
         self.settings_panel.back_requested.connect(self.open_management_home)
+        self.settings_panel.master_data_changed.connect(self.refresh_after_master_data_import)
+        self._update_wird_installiert = False
+        update_bereich = self.program_settings_panel.update_bereich
+        update_bereich.neue_version_gefunden.connect(self._zeige_neue_version)
+        update_bereich.installation_angefordert.connect(self.installiere_update)
         self.document_archive_panel.back_requested.connect(self.open_management_home)
         self.company_profile_panel.back_requested.connect(self.open_management_home)
         self.data_admin_panel.back_requested.connect(self.open_management_home)
+        self.data_admin_panel.master_data_changed.connect(self.refresh_after_master_data_import)
         self.program_settings_panel.back_requested.connect(self.open_management_home)
         self.evaluation_panel.back_requested.connect(self.open_management_home)
         self.datenpflege_panel.back_requested.connect(self.open_management_home)
@@ -395,11 +402,28 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt-API
         """Beim Beenden: Ungespeichertes nicht verlieren, Zweitsicherung anlegen."""
-        if not self.confirm_leave_current_work():
+        if not self._update_wird_installiert and not self.confirm_leave_current_work():
             event.ignore()
             return
         self.create_exit_backup()
         super().closeEvent(event)
+
+    def _zeige_neue_version(self, version: str) -> None:
+        self.message_bar.show_message(
+            f"Neue Programmversion {version} verfügbar – unter Verwaltung → Einstellungen installieren.", "info"
+        )
+
+    def installiere_update(self, setup: Path) -> None:
+        """Erst fragen und das Setup starten, dann schliessen: Scheitert der Start, bleibt das Programm offen."""
+        if not self.confirm_leave_current_work():
+            return
+        try:
+            starte_setup(setup)
+        except OSError as fehler:
+            self.message_bar.show_message(f"Das Update konnte nicht gestartet werden: {fehler}", "error")
+            return
+        self._update_wird_installiert = True
+        self.close()
 
     def create_exit_backup(self) -> None:
         """Automatische Zweitkopie (Verwaltung -> Einstellungen); Fehler halten das Beenden nicht auf."""
@@ -909,6 +933,18 @@ class MainWindow(QMainWindow):
             self.showNormal()
         self.setGeometry(initial_window_geometry(_available_screen_geometry(), option))
         self._fit_frame_to_screen()
+
+    def refresh_after_master_data_import(self) -> None:
+        """Nach Import oder Zuruecksetzen den neuen Stand zeigen, wo die alte Liste schon geladen ist."""
+        if self.product_panel.has_loaded:
+            self.product_panel.refresh_products()
+        if self.customer_panel.has_loaded:
+            self.customer_panel.refresh_customers()
+        if self.checklist_panel.has_loaded:
+            self.checklist_panel.refresh_products()
+        # Eine angefangene Bestellung bleibt unberuehrt; dort holt "Daten aktualisieren" nach.
+        if not self.order_panel.has_unsaved_order_changes():
+            self.order_panel.refresh_master_data()
 
     def refresh_active_management_panel(self, _index: int | None = None) -> None:
         current_panel = self.management_workspace.currentWidget()

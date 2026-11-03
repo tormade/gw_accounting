@@ -56,6 +56,31 @@ def test_linking_a_file_persists_it_and_triggers_an_immediate_sync(tmp_path):
     assert other_panel.article_file_field.text() == str(article_path)
 
 
+def test_linking_a_file_reports_the_result_and_signals_only_real_changes(tmp_path):
+    import getraenkeladen_tool.ui.settings_panel as settings_module
+
+    _app()
+    panel = settings_module.SettingsPanel(session_factory=_real_session_factory(tmp_path / "db"))
+    signals = []
+    panel.master_data_changed.connect(lambda: signals.append(True))
+    article_path = tmp_path / "Artikel Liste Preise.xlsx"
+    _write_article_file(article_path, [["Cola 20x0,5", 20, 0.5, 8.0, 3.1, 15.5]])
+
+    panel._link_article_file(article_path)
+    _wait_until(lambda: not panel._article_link_task.is_running)
+    _wait_until(lambda: not panel._auto_sync_task.is_running)
+
+    # Die Statuszeile darf nicht bei "wird verarbeitet" stehen bleiben.
+    assert "Im Programm jetzt: 1 Artikel, 0 Kunden" in panel.status_label.text()
+    assert signals == [True]
+
+    panel._run_auto_sync()
+    _wait_until(lambda: not panel._auto_sync_task.is_running)
+
+    assert "Im Programm jetzt: 1 Artikel, 0 Kunden" in panel.status_label.text()
+    assert signals == [True]
+
+
 def test_auto_sync_is_scheduled_and_stops_when_toggle_is_disabled():
     import getraenkeladen_tool.ui.settings_panel as settings_module
 

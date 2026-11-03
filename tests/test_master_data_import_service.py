@@ -343,6 +343,56 @@ def test_preview_blocks_import_when_a_required_source_file_is_missing(session, t
     assert f"Fehlt: {CUSTOMER_FILE_NAME}" in preview.safety_report_text
 
 
+def test_article_listed_twice_counts_once_and_the_last_row_wins(session, tmp_path):
+    article_path = tmp_path / "Artikel Liste Preise.xlsx"
+    _write_article_file(
+        article_path,
+        [["Cola 20x0,5", 20, 0.5, 8.0, 3.1, 15.5], ["Cola 20x0,5", 20, 0.5, 8.0, 3.1, 16.5]],
+    )
+
+    preview = preview_master_data(session, article_path=article_path, customer_path=None)
+    assert preview.products_created == 1
+    assert preview.safety_groups["unsicher"] == 1
+    assert "Cola 20x0,5" in preview.safety_report_text
+
+    result = import_master_data(session, article_path=article_path, customer_path=None)
+    assert (result.products_created, result.products_updated) == (1, 0)
+    assert result.products[0].standard_price_cents == 1650
+
+    # Ein zweiter Lauf hat nichts zu tun: keine Scheinaenderung durch die doppelte Zeile.
+    preview = preview_master_data(session, article_path=article_path, customer_path=None)
+    assert (preview.products_created, preview.products_updated) == (0, 0)
+    result = import_master_data(session, article_path=article_path, customer_path=None)
+    assert (result.products_created, result.products_updated) == (0, 0)
+    assert result.changes == []
+
+
+def test_preview_says_how_many_articles_are_already_in_the_program(session, tmp_path):
+    article_path = tmp_path / "Artikel Liste Preise.xlsx"
+    _write_article_file(article_path, [["Cola 20x0,5", 20, 0.5, 8.0, 3.1, 15.5]])
+    import_master_data(session, article_path=article_path, customer_path=None)
+
+    preview = preview_master_data(session, article_path=article_path, customer_path=None)
+
+    assert preview.products_created == 0
+    assert "Im Programm schon vorhanden: 1 Artikel, 0 Kunden" in preview.safety_report_text
+
+
+def test_reimport_keeps_a_manually_entered_article_number(session, tmp_path):
+    article_path = tmp_path / "Artikel Liste Preise.xlsx"
+    _write_article_file(article_path, [["Cola 20x0,5", 20, 0.5, 8.0, 3.1, 15.5]])
+    product = create_product(
+        session,
+        ProductCreate(name="Cola 20x0,5", unit="Kiste", standard_price_cents=1000, article_number="A-17"),
+    )
+
+    import_master_data(session, article_path=article_path, customer_path=None)
+
+    session.refresh(product)
+    assert product.standard_price_cents == 1550
+    assert product.article_number == "A-17"
+
+
 def _write_article_file(path, rows):
     workbook = Workbook()
     sheet = workbook.active

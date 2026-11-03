@@ -11,6 +11,7 @@ RequestExecutionLevel user
 ManifestDPIAware true
 
 !include "MUI2.nsh"
+!include "FileFunc.nsh"
 
 !define PRODUCT "Getränke Winklmeier"
 !define REG_UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\GetraenkeWinklmeier"
@@ -32,8 +33,13 @@ BrandingText "${PRODUCT} ${APP_VERSION}"
 !define MUI_FINISHPAGE_RUN_TEXT "${PRODUCT} jetzt starten"
 !define MUI_FINISHPAGE_RUN_FUNCTION StarteProgramm
 
+; Update aus dem Programm heraus (/NEUSTART): nur der Fortschritt, keine Klicks.
+Var NEUSTART
+
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SeiteBeimUpdateUeberspringen
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SeiteBeimUpdateUeberspringen
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -44,6 +50,42 @@ BrandingText "${PRODUCT} ${APP_VERSION}"
 Function StarteProgramm
   ExecShell "open" "$SMPROGRAMS\${PRODUCT}\${PRODUCT}.lnk"
 FunctionEnd
+
+Function .onInit
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/NEUSTART" $R1
+  IfErrors +2
+  StrCpy $NEUSTART 1
+FunctionEnd
+
+Function SeiteBeimUpdateUeberspringen
+  StrCmp $NEUSTART 1 0 +2
+  Abort
+FunctionEnd
+
+Function .onInstSuccess
+  StrCmp $NEUSTART 1 0 +2
+  Call StarteProgramm
+FunctionEnd
+
+; Das Programm hat das Setup gestartet und schliesst sich gerade. Bis zu 60 Sekunden warten.
+!macro WarteAufProgrammende
+  StrCmp $NEUSTART 1 0 fertig_gewartet
+  IfFileExists "$INSTDIR\python\python311.dll" 0 fertig_gewartet
+  StrCpy $1 0
+  noch_gesperrt:
+    ClearErrors
+    FileOpen $0 "$INSTDIR\python\python311.dll" a
+    IfErrors 0 geschlossen
+    IntOp $1 $1 + 1
+    IntCmp $1 120 fertig_gewartet
+    Sleep 500
+    Goto noch_gesperrt
+  geschlossen:
+    FileClose $0
+  fertig_gewartet:
+!macroend
 
 ; Ein laufendes Programm sperrt seine DLLs; ein Update wuerde halb durchlaufen.
 !macro WarteBisGeschlossen
@@ -61,6 +103,7 @@ FunctionEnd
 !macroend
 
 Section "Programm"
+  !insertmacro WarteAufProgrammende
   !insertmacro WarteBisGeschlossen
 
   ; Alte Programmdateien vollstaendig ersetzen; die Daten liegen nicht in diesem Ordner.

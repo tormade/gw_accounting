@@ -169,6 +169,36 @@ def belege() -> None:
 
 
 @schritt
+def artikelimport() -> None:
+    """Artikelliste einlesen, wie sie beim Auswaehlen der Datei eingelesen wird"""
+    import openpyxl
+
+    from getraenkeladen_tool.services.master_data_import_service import (
+        count_master_data,
+        import_master_data,
+        preview_master_data,
+    )
+
+    liste = wurzel / "Artikel Liste Preise.xlsx"
+    mappe = openpyxl.Workbook()
+    mappe.active.title = "Tabelle1"
+    mappe.active.append(["Prudukt Bezeichnung", "Fl.", "Menge", "Pfand", "Liefer Preis"])
+    mappe.active.append(["Testwasser still 12x1,0", 12, 1, 4.8, 10.3])
+    mappe.active.append(["Testwasser still 12x1,0", 12, 1, 4.8, 10.5])
+    mappe.active.append(["Testsaft Äpfel 12x0,5", 12, 0.5, 3.3, 11.3])
+    mappe.save(liste)
+
+    sitzung = laufzeit.session_factory()
+    vorher, _kunden = count_master_data(sitzung)
+    ergebnis = import_master_data(sitzung, article_path=liste, customer_path=None)
+    pruefe("Artikel angelegt", ergebnis.products_created == 2, ergebnis.products_created)
+    pruefe("Artikel in der Datenbank", count_master_data(sitzung)[0] == vorher + 2)
+    vorschau = preview_master_data(sitzung, article_path=liste, customer_path=None)
+    pruefe("Zweite Pruefung meldet nichts Neues", vorschau.products_created + vorschau.products_updated == 0)
+    sitzung.close()
+
+
+@schritt
 def sicherung() -> None:
     """Sicherung mit Kundenordnern, Mac-Sicherung zurueckholen"""
     import zipfile

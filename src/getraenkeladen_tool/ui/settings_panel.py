@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from ..services.master_data_import_service import (
     MasterDataImportPreview,
+    count_master_data,
     get_linked_article_path,
     get_linked_customer_path,
     import_master_data,
@@ -46,14 +47,20 @@ SETTINGS_BUTTON_ROLES = {
 SETTINGS_PANEL_SECTIONS = ("Excel-Stammdaten importieren",)
 AUTO_SYNC_DEFAULT_MINUTES = 30
 SETTINGS_HELP_TEXT = (
-    "Kundenliste und Artikelliste (die zwei führenden Excel-Dateien) hier einmal verlinken - "
-    "die App liest sie danach regelmäßig automatisch neu ein, aktuellste Preise und neue "
-    "Kunden/Artikel eingeschlossen.\n\n"
-    "\"Import prüfen\" zeigt vorher eine Vorschau der Änderungen, \"Import starten\" übernimmt "
-    "sie erst dann wirklich in die Datenbank.\n\n"
+    "Kundenliste und Artikelliste (die zwei führenden Excel-Dateien) hier einmal auswählen - "
+    "die App liest sie sofort ein und danach regelmäßig automatisch neu, aktuellste Preise und "
+    "neue Kunden/Artikel eingeschlossen.\n\n"
+    "\"Import prüfen\" zeigt, was sich seit dem letzten Einlesen in den Listen geändert hat, "
+    "\"Import starten\" übernimmt es von Hand, ohne auf den nächsten Abgleich zu warten.\n\n"
     "Die Originaldateien werden dabei nur gelesen, nie verändert. Bereits vorhandene Kunden/"
     "Artikel werden anhand des Namens aktualisiert, nicht doppelt angelegt."
 )
+PREVIEW_ACTION_LABELS = {
+    "create": "neu",
+    "update": "geändert",
+    "unclear": "mehrfach in der Liste",
+    "skip": "übersprungen",
+}
 AUTO_SYNC_MIN_MINUTES = 5
 AUTO_SYNC_MAX_MINUTES = 240
 
@@ -64,6 +71,16 @@ class MasterDataImportSummary:
     products_updated: int
     customers_created: int
     customers_updated: int
+    products_total: int = 0
+    customers_total: int = 0
+
+    @property
+    def has_changes(self) -> bool:
+        return any((self.products_created, self.products_updated, self.customers_created, self.customers_updated))
+
+    @property
+    def in_program_text(self) -> str:
+        return f"Im Programm jetzt: {self.products_total} Artikel, {self.customers_total} Kunden."
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,7 +105,10 @@ def _import_master_data_in_background(
     session = session_factory()
     try:
         result = import_master_data(session, article_path=article_path, customer_path=customer_path)
+        products_total, customers_total = count_master_data(session)
         return MasterDataImportSummary(
+            products_total=products_total,
+            customers_total=customers_total,
             products_created=result.products_created,
             products_updated=result.products_updated,
             customers_created=result.customers_created,
@@ -137,6 +157,7 @@ class SettingsPanel(QWidget):
     """
 
     back_requested = Signal()
+    master_data_changed = Signal()
 
     def __init__(self, session_factory=None) -> None:
         super().__init__()
@@ -153,7 +174,7 @@ class SettingsPanel(QWidget):
         self._auto_sync_timer = QTimer(self)
         self._auto_sync_timer.timeout.connect(self._run_auto_sync)
 
-        self.status_label = QLabel("Kunden- und Artikelliste verknüpfen, dann Import prüfen.")
+        self.status_label = QLabel("Kunden- und Artikelliste auswählen, sie werden dann sofort eingelesen.")
         self.status_label.setObjectName("muted")
         self.preview_label = QLabel("Nach „Import prüfen“ erscheint hier eine kurze Vorschau der Änderungen.")
         self.preview_label.setObjectName("sectionSubtitle")
@@ -386,10 +407,13 @@ class SettingsPanel(QWidget):
         if not isinstance(preview, MasterDataImportPreview):
             self._show_import_error("Import-Vorschau konnte nicht gelesen werden.")
             return
-        examples = "\n".join(f"- {item.name or 'Zeile ' + str(item.source_row)}: {item.action}" for item in preview.items[:8])
+        examples = "\n".join(
+            f"- {item.name or 'Zeile ' + str(item.source_row)}: {PREVIEW_ACTION_LABELS[item.action]}"
+            for item in preview.items[:8]
+        )
         details = f"\n\nBeispiele:\n{examples}" if examples else ""
         self.preview_label.setText(preview.safety_report_text + details)
-        self.status_label.setText(f"Import-Vorschau: {preview.summary_text}")
+        self.status_label.setText(f"Import-Vorschau: {preview.summary_text} {preview.in_program_text}")
         if not confirm_import:
             return
         answer = QMessageBox.question(
@@ -427,8 +451,11 @@ class SettingsPanel(QWidget):
         self.status_label.setText(
             "Import abgeschlossen: "
             f"{result.customers_created} Kunden neu, {result.customers_updated} Kunden aktualisiert, "
-            f"{result.products_created} Produkte neu, {result.products_updated} Produkte aktualisiert."
+            f"{result.products_created} Produkte neu, {result.products_updated} Produkte aktualisiert. "
+            f"{result.in_program_text}"
         )
+        if result.has_changes:
+            self.master_data_changed.emit()
 
     def _show_import_error(self, error: Exception | str) -> None:
         self.status_label.setText(f"Excel-Vorgang fehlgeschlagen: {str(error).strip() or type(error).__name__}")
@@ -476,8 +503,11 @@ class SettingsPanel(QWidget):
             f"{result.products_created} Artikel neu, {result.products_updated} Artikel/Preise aktualisiert, "
             f"{result.customers_created} Kunden neu, {result.customers_updated} Kunden aktualisiert."
         )
+        self.status_label.setText(f"Eingelesen. {result.in_program_text}")
+        if result.has_changes:
+            self.master_data_changed.emit()
 
     def _show_auto_sync_error(self, error: Exception | str) -> None:
-        self.auto_sync_status_label.setText(
-            f"Automatischer Abgleich fehlgeschlagen: {str(error).strip() or type(error).__name__}"
-        )
+        message = f"Automatischer Abgleich fehlgeschlagen: {str(error).strip() or type(error).__name__}"
+        self.auto_sync_status_label.setText(message)
+        self.status_label.setText(message)

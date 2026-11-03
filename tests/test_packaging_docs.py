@@ -124,3 +124,19 @@ def test_project_docs_include_technical_architecture_reference():
     assert "kern` -> `vorgaenge` -> `adapter` -> `ui" in agents
     assert "Technische Architektur" in roadmap
     assert "dieselben geprueften Belegdaten" in roadmap
+
+
+def test_program_version_matches_the_package_version():
+    import getraenkeladen_tool
+
+    project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert getraenkeladen_tool.__version__ == project["version"]
+
+
+def test_setup_supports_updates_from_inside_the_program():
+    nsi = Path("scripts/windows/setup.nsi").read_text(encoding="utf-8")
+    build = Path("scripts/windows/build_setup.py").read_text(encoding="utf-8")
+
+    assert '"/NEUSTART"' in nsi
+    assert "update_zugang.txt" in build
+    assert '"--abi", "abi3"' in build
