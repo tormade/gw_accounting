@@ -12,7 +12,7 @@ def _app():
     return QApplication.instance() or QApplication([])
 
 
-def _wait_until(predicate, timeout_seconds: float = 2.0) -> None:
+def _wait_until(predicate, timeout_seconds: float = 15.0) -> None:  # Obergrenze fuer langsame Testrechner
     app = _app()
     deadline = time.monotonic() + timeout_seconds
     while not predicate() and time.monotonic() < deadline:

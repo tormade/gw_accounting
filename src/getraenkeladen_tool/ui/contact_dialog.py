@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QComboBox, QDialog, QFormLayout, QHBoxLayout, QLab
 
 from ..kern.regeln.wiedervorlage import ERGEBNISSE
 from .date_input import DateInput
+from .components.screen_fit import keep_on_screen
 from .layouts import configure_form_layout, set_button_role
 
 
@@ -20,6 +21,8 @@ def ask_contact_result(
     """Liefert (Ergebnis, naechster Kontakt ISO, Notiz) oder None bei Abbruch."""
     dialog = QDialog(parent)
     dialog.setWindowTitle(f"Anruf erledigt – {customer_name}")
+    # Breit genug fuer den Beispieltext im Notizfeld (war abgeschnitten).
+    dialog.setMinimumWidth(500)
     layout = QVBoxLayout(dialog)
     form = QFormLayout()
     configure_form_layout(form)
@@ -50,6 +53,7 @@ def ask_contact_result(
     layout.addLayout(buttons)
     save.clicked.connect(dialog.accept)
     cancel.clicked.connect(dialog.reject)
+    keep_on_screen(dialog)
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None
     return result.currentData(), next_contact.iso_date() or None, note.text().strip() or None

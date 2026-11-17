@@ -49,9 +49,11 @@ from ..services.settings_service import get_auto_outputs, get_payment_term_days,
 from .background_task import BackgroundTask
 from .components.message_bar import report
 from .date_input import DateInput, to_display_date
+from ..kern.regeln import begriffe
 from ..kern.regeln.lieferpauschale import lieferpauschale_vorschlag, traeger
-from ..services.settings_service import get_deposit_stages, get_fee_threshold, is_auto_fee_enabled
-from .deposit_return_presets import DEPOSIT_RETURN_PRESETS, fill_deposit_choices
+from ..services.settings_service import get_fee_threshold, is_auto_fee_enabled
+from .components.leergut import LeergutErfassung
+from ..services.deposit_service import lieferschein_pfandstufen
 from .file_open import open_in_file_manager
 from .layouts import LinkedDocumentsLabel, NumberSuggestionHint, bind_table_height, ContentSurface, PageHeader, ResponsiveSplitter, WorkspaceCard, configure_form_layout, set_button_role
 from .searchable_select import SearchableSelect
@@ -59,18 +61,13 @@ from .searchable_select import SearchableSelect
 
 DOCUMENT_WORKFLOW_ACTIONS = {
     "suggestDocumentNumberButton": "Nummer vorschlagen",
-    "removeDocumentLineButton": "Position entfernen",
-    "addDocumentDepositReturnButton": "Pfand-Rückgabe eintragen",
-    "removeDocumentDepositReturnButton": "Pfand-Rückgabe entfernen",
+    "removeDocumentLineButton": "Markierten Artikel entfernen",
 }
 DOCUMENT_WORKFLOW_BUTTON_ROLES = {
     "suggestDocumentNumberButton": "quiet",
     "removeDocumentLineButton": "danger",
-    "addDocumentDepositReturnButton": "secondary",
-    "removeDocumentDepositReturnButton": "danger",
 }
-DOCUMENT_LINE_COLUMNS = ("Artikel", "Menge", "Preis je Einheit €", "Pfand je Einheit €", "Summe €")
-DOCUMENT_RETURN_COLUMNS = ("Pfandart", "Menge", "Pfand €", "Gutschrift €")
+DOCUMENT_LINE_COLUMNS = ("Artikel", "Menge", "Preis je Stück €", "Pfand je Stück €", "Summe €")
 # Vorbelegung des Betragsfelds; ueber die Haekchen-Checkbox bleibt die Pauschale
 # an/aus, der Betrag selbst ist danach frei aenderbar (z. B. 4,50 EUR).
 DEFAULT_DELIVERY_FEE_CENTS = 390
@@ -156,6 +153,9 @@ class DocumentWorkflowPanel(QWidget):
     create_both_button_text = ""
     show_work_overview_button = False
     creation_action = status_regeln.LIEFERSCHEIN_ERSTELLEN
+    # Kommt die Seite aus einer bestimmten Bestellung (Dialog, Ruecklauf), gibt es
+    # nichts zu wechseln - der Knopf "Andere Bestellung waehlen" lenkte dort nur ab.
+    allow_order_change = True
     page_subtitle = "Mengen, Preise und Pfand aus der Bestellung prüfen, dann den Beleg erstellen."
 
     def __init__(self, session_factory=None, datev_upload_dir: Path | None = None) -> None:
@@ -203,21 +203,17 @@ class DocumentWorkflowPanel(QWidget):
         self.lines_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.lines_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         bind_table_height(self.lines_table, min_rows=4, max_rows=14)
-        self.returns_table = QTableWidget(0, len(DOCUMENT_RETURN_COLUMNS))
-        self.returns_table.setHorizontalHeaderLabels(DOCUMENT_RETURN_COLUMNS)
-        self.returns_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        bind_table_height(self.returns_table, min_rows=2, max_rows=6)
-        self.deposit_return_select = QComboBox()
-        for label, cents in DEPOSIT_RETURN_PRESETS:
-            self.deposit_return_select.addItem(label, cents)
-        self.deposit_return_quantity = QLineEdit()
-        self.deposit_return_quantity.setPlaceholderText("z. B. 1")
-        self.deposit_return_eur = QLineEdit()
-        self.deposit_return_eur.setPlaceholderText("z. B. 4,80")
+        # Leergut getrennt vom Vollgut: je Pfandstufe eine Zeile, nur Anzahl eintippen.
+        self.leergut = LeergutErfassung()
+        self.returns_table = self.leergut.table
         self.total_label = QLabel("Gesamtsumme: 0,00 €")
         self.total_label.setObjectName("stepTitle")
+        self.total_breakdown_label = QLabel("")
+        self.total_breakdown_label.setObjectName("totalBreakdown")
         self.status_label = QLabel("Bestellung auswählen, Artikel prüfen, dann als Excel oder PDF erstellen.")
         self.status_label.setObjectName("muted")
+        # Lange Hinweise umbrechen statt die Seite zu verbreitern (150 % Skalierung).
+        self.status_label.setWordWrap(True)
         self.result_label = QLabel("Noch keine Datei erstellt.")
         self.result_label.setObjectName("sectionSubtitle")
         self.result_label.setWordWrap(True)
@@ -285,54 +281,43 @@ class DocumentWorkflowPanel(QWidget):
         self.create_both_button.setObjectName("primaryAction")
         set_button_role(self.create_both_button, "primary")
 
-        self.document_tabs = QTabWidget()
-        self.document_tabs.setUsesScrollButtons(False)
-        document_layout.addWidget(self.document_tabs)
-
-        positions_tab = QWidget()
-        positions_layout = QVBoxLayout(positions_tab)
-        positions_layout.setContentsMargins(10, 10, 10, 10)
-        positions_layout.addWidget(self.lines_table)
+        # Artikel und Leergut stehen untereinander statt in Reitern: Im Reiter "Pfand"
+        # wurde die Rueckgabe leicht uebersehen (Rueckmeldung 2026-11-08).
+        articles_title = QLabel("Artikel (Vollgut)")
+        articles_title.setObjectName("subsectionTitle")
+        document_layout.addWidget(articles_title)
+        document_layout.addWidget(self.lines_table)
         line_action_row = QHBoxLayout()
         self.remove_line_button = QPushButton(DOCUMENT_WORKFLOW_ACTIONS["removeDocumentLineButton"])
         self.remove_line_button.setObjectName("dangerAction")
         set_button_role(self.remove_line_button, "danger")
-        line_action_row.addWidget(self.remove_line_button)
         line_action_row.addStretch()
-        positions_layout.addLayout(line_action_row)
+        line_action_row.addWidget(self.remove_line_button)
+        document_layout.addLayout(line_action_row)
+
+        self.leergut_box = WorkspaceCard("↩ Leergut zurück", tone="leergut")
+        self.leergut_box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        leergut_hint = QLabel(
+            "Leere Kisten, die der Kunde zurückgegeben hat – ihr Pfand wird abgezogen. "
+            "Je Pfandstufe nur die Anzahl eintippen."
+        )
+        leergut_hint.setObjectName("sectionSubtitle")
+        leergut_hint.setWordWrap(True)
+        self.leergut_box.layout.addWidget(leergut_hint)
+        self.leergut_box.layout.addWidget(self.leergut)
+        document_layout.addWidget(self.leergut_box)
+
         total_bar = QWidget()
         total_bar.setObjectName("totalBar")
+        self.total_bar = total_bar
         total_layout = QHBoxLayout(total_bar)
-        total_layout.setContentsMargins(0, 0, 0, 0)
+        # Innenabstand im Layout: Das Stylesheet-Padding wirkt bei einem schlichten
+        # QWidget nicht, die Summe stand sonst halb auf dem Rahmen.
+        total_layout.setContentsMargins(14, 8, 14, 8)
+        total_layout.addWidget(self.total_breakdown_label)
         total_layout.addStretch()
         total_layout.addWidget(self.total_label)
-        self.document_tabs.addTab(positions_tab, "Artikel prüfen")
 
-        deposit_tab = QWidget()
-        deposit_layout = QVBoxLayout(deposit_tab)
-        deposit_layout.setContentsMargins(10, 10, 10, 10)
-        return_form = QFormLayout()
-        configure_form_layout(return_form)
-        return_form.addRow("Pfandart", self.deposit_return_select)
-        return_form.addRow("Menge", self.deposit_return_quantity)
-        return_form.addRow("Pfandwert €", self.deposit_return_eur)
-        deposit_layout.addLayout(return_form)
-        return_action_row = QHBoxLayout()
-        self.add_return_button = QPushButton(DOCUMENT_WORKFLOW_ACTIONS["addDocumentDepositReturnButton"])
-        self.remove_return_button = QPushButton(DOCUMENT_WORKFLOW_ACTIONS["removeDocumentDepositReturnButton"])
-        self.remove_return_button.setObjectName("dangerAction")
-        set_button_role(self.add_return_button, "secondary")
-        set_button_role(self.remove_return_button, "danger")
-        return_action_row.addWidget(self.add_return_button)
-        return_action_row.addWidget(self.remove_return_button)
-        return_action_row.addStretch()
-        deposit_layout.addLayout(return_action_row)
-        deposit_layout.addWidget(self.returns_table)
-        self.document_tabs.addTab(deposit_tab, "Pfand")
-
-        output_tab = QWidget()
-        output_layout = QVBoxLayout(output_tab)
-        output_layout.setContentsMargins(10, 10, 10, 10)
         self.create_excel_button = QPushButton(self.create_excel_button_text)
         self.create_pdf_button = QPushButton(self.create_pdf_button_text)
         self.open_excel_button = QPushButton("Excel öffnen")
@@ -343,14 +328,17 @@ class DocumentWorkflowPanel(QWidget):
         set_button_role(self.open_pdf_button, "quiet")
         self.open_excel_button.setEnabled(False)
         self.open_pdf_button.setEnabled(False)
+        self.more_output_box = QGroupBox("Dateien (normalerweise nicht nötig)")
+        self.more_output_box.setCheckable(True)
+        self.more_output_box.setChecked(False)
+        # Zugeklappt nur die Titelzeile, kein leerer Rahmen.
+        self.more_output_box.setFlat(True)
+        self.more_output_box.toggled.connect(lambda checked: self.more_output_box.setFlat(not checked))
+        more_output_layout = QVBoxLayout(self.more_output_box)
         normal_hint = QLabel("Normalerweise reicht der Hauptknopf. Welche Dateien entstehen, steht unter Verwaltung → Einstellungen.")
         normal_hint.setObjectName("sectionSubtitle")
         normal_hint.setWordWrap(True)
-        output_layout.addWidget(normal_hint)
-        self.more_output_box = QGroupBox("Weitere Optionen")
-        self.more_output_box.setCheckable(True)
-        self.more_output_box.setChecked(False)
-        more_output_layout = QVBoxLayout(self.more_output_box)
+        more_output_layout.addWidget(normal_hint)
         secondary_action_row = QHBoxLayout()
         secondary_action_row.addWidget(self.create_excel_button)
         secondary_action_row.addWidget(self.create_pdf_button)
@@ -363,16 +351,23 @@ class DocumentWorkflowPanel(QWidget):
         secondary_action_row.addWidget(self.open_pdf_button)
         secondary_action_row.addStretch()
         more_output_layout.addLayout(secondary_action_row)
-        output_layout.addWidget(self.more_output_box)
-        output_layout.addWidget(self.result_label)
-        output_layout.addStretch()
-        self.document_tabs.addTab(output_tab, "Ausgabe")
+        more_output_layout.addWidget(self.result_label)
+        # Inhalt nur zeigen, wenn aufgeklappt (Haken im Titel).
+        for child in (normal_hint, self.result_label, self.open_excel_button, self.open_pdf_button):
+            child.setVisible(False)
+            self.more_output_box.toggled.connect(child.setVisible)
+        document_layout.addWidget(self.more_output_box)
         document_layout.addWidget(total_bar)
 
         finish_bar = QWidget()
         finish_bar.setObjectName("documentFinishBar")
-        finish_layout = QHBoxLayout(finish_bar)
-        finish_layout.setContentsMargins(0, 0, 0, 0)
+        self.finish_bar = finish_bar
+        self.document_layout = document_layout
+        finish_outer = QVBoxLayout(finish_bar)
+        finish_outer.setContentsMargins(14, 10, 14, 10)
+        finish_outer.setSpacing(8)
+        finish_layout = QHBoxLayout()
+        finish_outer.addLayout(finish_layout)
         finish_form = QFormLayout()
         configure_form_layout(finish_form)
         document_number_row = QHBoxLayout()
@@ -395,14 +390,23 @@ class DocumentWorkflowPanel(QWidget):
         # Automatischer Vorschlag (Vorschlag Automationen 3.4 a): sichtbar, ueberschreibbar.
         self.delivery_fee_hint = QLabel("")
         self.delivery_fee_hint.setObjectName("muted")
-        delivery_fee_row.addWidget(self.delivery_fee_hint)
+        # Eigene Zeile mit Umbruch: Neben Haken und Betrag machte der ganze Satz die
+        # Seite bei 150 % Skalierung breiter als das Fenster.
+        self.delivery_fee_hint.setWordWrap(True)
         delivery_fee_row.addStretch()
         finish_form.addRow("Lieferpauschale", delivery_fee_row)
+        finish_form.addRow("", self.delivery_fee_hint)
         # Ein Klick auf den Haken ist eine Entscheidung - dann schlaegt das Programm nichts mehr vor.
         self.delivery_fee_checkbox.clicked.connect(self._fee_decided_by_user)
-        finish_form.addRow(self.note_label, self.document_note)
         finish_layout.addLayout(finish_form, 1)
         finish_layout.addWidget(self.create_both_button)
+        # Der Hinweistext bekommt die ganze Breite unter Formular und Knopf: Neben dem
+        # Knopf war der vorbelegte Zahlungshinweis bei 150 % Skalierung abgeschnitten.
+        note_row = QHBoxLayout()
+        note_row.setSpacing(10)
+        note_row.addWidget(QLabel(self.note_label))
+        note_row.addWidget(self.document_note, 1)
+        finish_outer.addLayout(note_row)
         document_layout.addWidget(finish_bar)
 
         body.addWidget(document_box)
@@ -416,24 +420,39 @@ class DocumentWorkflowPanel(QWidget):
         self.reset_order_button.clicked.connect(self.reset_order_selection)
         self.change_order_button.clicked.connect(self.reset_order_selection)
         self.suggest_document_number_button.clicked.connect(self.apply_suggested_document_number)
+        self.document_number.textChanged.connect(self._update_suggest_button)
+        self._update_suggest_button()
         self.remove_line_button.clicked.connect(self.remove_selected_line)
-        self.add_return_button.clicked.connect(self.add_deposit_return)
-        self.remove_return_button.clicked.connect(self.remove_selected_deposit_return)
-        self.deposit_return_select.currentIndexChanged.connect(self.apply_selected_deposit_return)
         self.create_both_button.clicked.connect(self.create_complete_document)
         self.create_excel_button.clicked.connect(self.create_excel_document)
         self.create_pdf_button.clicked.connect(self.create_pdf_document)
         self.open_excel_button.clicked.connect(lambda: self._open_local_file(self.last_excel_path))
         self.open_pdf_button.clicked.connect(lambda: self._open_local_file(self.last_pdf_path))
         self.lines_table.itemChanged.connect(self.update_total)
-        self.returns_table.itemChanged.connect(self.update_total)
+        self.leergut.changed.connect(self.update_total)
         self.delivery_fee_checkbox.toggled.connect(self.delivery_fee_amount.setEnabled)
         # Umschalten rechnet nur neu - die Automatik darf eine Hand-Entscheidung nicht kippen.
         self.delivery_fee_checkbox.toggled.connect(lambda _checked: self.update_total(apply_automatic=False))
         self.delivery_fee_amount.textChanged.connect(self.update_total)
         self.refresh_master_data()
         self.refresh_orders()
-        self.apply_selected_deposit_return()
+
+    def detach_footer(self) -> QWidget:
+        """Summe und Abschlussleiste herausloesen, damit ein Dialog sie fest unten zeigt.
+
+        Im Dialog rollt der restliche Inhalt; Belegnummer, Summe und der Knopf
+        zum Erstellen bleiben so auch auf kleinen oder skalierten Bildschirmen
+        immer sichtbar (vorher lagen sie unter der Windows-Taskleiste).
+        """
+        footer = QWidget()
+        footer.setObjectName("documentDialogFooter")
+        footer_layout = QVBoxLayout(footer)
+        footer_layout.setContentsMargins(16, 8, 16, 12)
+        footer_layout.setSpacing(8)
+        for part in (self.total_bar, self.finish_bar):
+            self.document_layout.removeWidget(part)
+            footer_layout.addWidget(part)
+        return footer
 
     def _button(self, object_name: str) -> QPushButton:
         return set_button_role(
@@ -454,7 +473,8 @@ class DocumentWorkflowPanel(QWidget):
             return
         session = self.session_factory()
         try:
-            fill_deposit_choices(self.deposit_return_select, get_deposit_stages(session))
+            # Gleiche Reihenfolge wie auf dem Lieferschein: haeufigste Pfandstufe zuerst.
+            self.leergut.set_stages(lieferschein_pfandstufen(session))
             orders = list_active_orders(session)
         finally:
             session.close()
@@ -485,7 +505,7 @@ class DocumentWorkflowPanel(QWidget):
         self.order_select.clear_selection()
         self.order_summary.setText("Noch keine Bestellung ausgewählt.")
         self.lines_table.setRowCount(0)
-        self.returns_table.setRowCount(0)
+        self.leergut.clear()
         self.document_number.clear()
         self.number_hint.set_suggestion(None)
         self.document_note.clear()
@@ -493,14 +513,12 @@ class DocumentWorkflowPanel(QWidget):
         self.delivery_fee_amount.setText(_format_euro_amount(DEFAULT_DELIVERY_FEE_CENTS))
         self._fee_auto = None  # (ab_traegern) solange das Programm vorschlagen darf
         self.delivery_fee_hint.setText("")
-        self.deposit_return_quantity.clear()
         self.last_excel_path = None
         self.last_pdf_path = None
         self.open_excel_button.setEnabled(False)
         self.open_pdf_button.setEnabled(False)
         self.result_label.setText("Noch keine Datei erstellt.")
         self.total_label.setText("Gesamtsumme: 0,00 €")
-        self.document_tabs.setCurrentIndex(0)
         self.status_label.setText("Bitte Kundenbestellung suchen und verwenden.")
         self._apply_creation_block(None)
         self.linked_documents_label.set_links(None, [])
@@ -513,14 +531,14 @@ class DocumentWorkflowPanel(QWidget):
             order = get_order(session, order_id)
             self.current_order_id = order.id
             self.order_box.setVisible(False)
-            self.change_order_button.setVisible(True)
+            self.change_order_button.setVisible(self.allow_order_change)
             self.order_summary.setText(
                 "Ausgewählte Bestellung: "
                 f"{order.order_number} | {order.customer.name} | Lieferung {to_display_date(order.delivery_date)} | "
                 f"{len(order.lines)} Positionen"
             )
             self.lines_table.setRowCount(0)
-            self.returns_table.setRowCount(0)
+            self.leergut.clear()
             self.document_note.setText(self._default_note_for_order(order))
             source_hint = self._fill_from_delivery_note(session, order)
             if source_hint is None:
@@ -658,7 +676,7 @@ class DocumentWorkflowPanel(QWidget):
         )
         lines = [
             f"{self.document_singular} {request.document_number} für {customer_name}",
-            f"{delivered} Positionen mit Menge, {len(request.deposit_returns)} Pfand-Rückgaben, {fee}",
+            f"{delivered} Positionen mit Menge, {len(request.deposit_returns)} Zeilen Leergut zurück, {fee}",
             f"Gesamt: {self._format_euro_cents(totals.brutto_cents)}",
         ]
         return "\n".join(lines)
@@ -720,16 +738,11 @@ class DocumentWorkflowPanel(QWidget):
             self.change_order_button,
             self.suggest_document_number_button,
             self.remove_line_button,
-            self.add_return_button,
-            self.remove_return_button,
             self.document_number,
             self.delivery_fee_checkbox,
             self.document_note,
-            self.deposit_return_select,
-            self.deposit_return_quantity,
-            self.deposit_return_eur,
             self.lines_table,
-            self.returns_table,
+            self.leergut,
         ):
             control.setEnabled(enabled)
         for button in (self.create_both_button, self.create_excel_button, self.create_pdf_button):
@@ -827,40 +840,11 @@ class DocumentWorkflowPanel(QWidget):
         return items
 
     def _deposit_returns_from_table(self) -> list[DepositReturnCreate]:
-        returns = []
-        for row in range(self.returns_table.rowCount()):
-            name_item = self.returns_table.item(row, 0)
-            quantity_item = self.returns_table.item(row, 1)
-            deposit_item = self.returns_table.item(row, 2)
-            if name_item is None or not name_item.text().strip():
-                continue
-            returns.append(
-                DepositReturnCreate(
-                    name=name_item.text().strip(),
-                    quantity=int(quantity_item.text()) if quantity_item is not None else 1,
-                    deposit_cents=self._parse_euro_cents(deposit_item.text() if deposit_item is not None else "0"),
-                )
-            )
-        return returns
-
-    def add_deposit_return(self) -> None:
-        name = self.deposit_return_select.currentText().strip()
-        if not name:
-            self.status_label.setText("Bitte eine Pfandart eintragen.")
-            return
-        quantity = self._parse_quantity(self.deposit_return_quantity.text())
-        deposit_cents = self._parse_euro_cents_or_zero(self.deposit_return_eur.text())
-        if quantity <= 0 or deposit_cents <= 0:
-            self.status_label.setText("Bitte Menge und Pfandwert größer 0 eintragen.")
-            return
-        self._append_return(name, quantity, deposit_cents)
-        self.status_label.setText("Pfandrückgabe für diese Ausgabe hinzugefügt.")
-
-    def apply_selected_deposit_return(self) -> None:
-        cents = self.deposit_return_select.currentData()
-        if cents is None:
-            return
-        self.deposit_return_eur.setText(f"{int(cents) / 100:.2f}".replace(".", ","))
+        """Nur Leergut-Zeilen mit Anzahl > 0 (die festen Pfandstufen-Zeilen stehen immer da)."""
+        return [
+            DepositReturnCreate(name=name, quantity=quantity, deposit_cents=cents)
+            for name, quantity, cents in self.leergut.returns()
+        ]
 
     def apply_suggested_document_number(self) -> None:
         if self.session_factory is None:
@@ -877,7 +861,17 @@ class DocumentWorkflowPanel(QWidget):
     def _number_suggestion(self, session) -> str:
         suggestion = suggest_document_number(session, self.document_singular, fallback_date=date.today().isoformat())
         self.number_hint.set_suggestion(suggestion)
+        self._update_suggest_button()
         return suggestion
+
+    def _update_suggest_button(self, _text: str = "") -> None:
+        """"Nummer vorschlagen" nur zeigen, wenn es etwas vorzuschlagen gibt.
+
+        Die Nummer ist vorbelegt; der Knopf stand trotzdem immer neben dem Feld. Er
+        erscheint, sobald das Feld leer ist oder vom Vorschlag abweicht.
+        """
+        entered = self.document_number.text().strip()
+        self.suggest_document_number_button.setVisible(not entered or entered != (self.number_hint.suggestion or ""))
 
     def _prefill_document_number(self, session) -> None:
         """Vorschlag direkt ins leere Feld - bleibt frei ueberschreibbar."""
@@ -892,12 +886,6 @@ class DocumentWorkflowPanel(QWidget):
         row = self.lines_table.currentRow()
         if row >= 0:
             self.lines_table.removeRow(row)
-            self.update_total()
-
-    def remove_selected_deposit_return(self) -> None:
-        row = self.returns_table.currentRow()
-        if row >= 0:
-            self.returns_table.removeRow(row)
             self.update_total()
 
     def _append_line(
@@ -932,28 +920,12 @@ class DocumentWorkflowPanel(QWidget):
         self.update_total()
 
     def _append_return(self, name: str, quantity: int, deposit_cents: int) -> None:
-        row = self.returns_table.rowCount()
-        self.returns_table.blockSignals(True)
-        self.returns_table.insertRow(row)
-        values = (
-            name,
-            str(quantity),
-            f"{deposit_cents / 100:.2f}".replace(".", ","),
-            self._format_euro_cents(-deposit_cents * quantity),
-        )
-        for column, value in enumerate(values):
-            item = QTableWidgetItem(value)
-            if column == 3:
-                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            self.returns_table.setItem(row, column, item)
-        self.returns_table.blockSignals(False)
-        self.update_total()
+        self.leergut.add_return(name, quantity, deposit_cents)
 
     def update_total(self, _item=None, apply_automatic: bool = True) -> None:
         if apply_automatic:
             self._apply_automatic_fee()
         self.lines_table.blockSignals(True)
-        self.returns_table.blockSignals(True)
         try:
             result = berechne_beleg(
                 positionen=[
@@ -968,13 +940,7 @@ class DocumentWorkflowPanel(QWidget):
                     if self._item_text(self.lines_table.item(row, 0)).strip()
                 ],
                 ruecknahmen=[
-                    PfandRueckgabe(
-                        self._item_text(self.returns_table.item(row, 0)),
-                        self._parse_int(self.returns_table.item(row, 1)),
-                        self._parse_euro_cents_or_zero(self._item_text(self.returns_table.item(row, 2))),
-                    )
-                    for row in range(self.returns_table.rowCount())
-                    if self._item_text(self.returns_table.item(row, 0)).strip()
+                    PfandRueckgabe(name, quantity, cents) for name, quantity, cents in self.leergut.returns()
                 ],
                 parameter=BelegParameter(
                     lieferpauschale_aktiv=self._delivery_fee_enabled(),
@@ -984,13 +950,18 @@ class DocumentWorkflowPanel(QWidget):
             for row in range(self.lines_table.rowCount()):
                 total = result.positionssummen_cents[row] if row < len(result.positionssummen_cents) else 0
                 self._set_total_item(self.lines_table, row, 4, total)
-            for row in range(self.returns_table.rowCount()):
-                total = result.ruecknahme_summen_cents[row] if row < len(result.ruecknahme_summen_cents) else 0
-                self._set_total_item(self.returns_table, row, 3, total)
         finally:
             self.lines_table.blockSignals(False)
-            self.returns_table.blockSignals(False)
         self.total_label.setText(f"Gesamtsumme: {self._format_euro_cents(result.brutto_cents)}")
+        # Aufschluesselung aus derselben Kernberechnung wie Beleg und PDF.
+        parts = [f"Artikel inkl. Pfand {self._format_euro_cents(result.lieferwert_cents)}"]
+        if result.pfand_rueckgabe_cents:
+            parts.append(f"Leergut zurück {self._format_euro_cents(-result.pfand_rueckgabe_cents)}")
+        if result.lieferpauschale_cents:
+            parts.append(f"Lieferpauschale {self._format_euro_cents(result.lieferpauschale_cents)}")
+        self.total_breakdown_label.setText(
+            parts[0] + "".join(("   −   " if part.startswith("Leergut") else "   +   ") + part for part in parts[1:])
+        )
 
     def _set_total_item(self, table: QTableWidget, row: int, column: int, cents: int) -> None:
         item = table.item(row, column)
@@ -1005,11 +976,6 @@ class DocumentWorkflowPanel(QWidget):
         price = self._parse_euro_cents_or_zero(self._item_text(self.lines_table.item(row, 2)))
         deposit = self._parse_euro_cents_or_zero(self._item_text(self.lines_table.item(row, 3)))
         return (price + deposit) * quantity
-
-    def _return_total_cents(self, row: int) -> int:
-        quantity = self._parse_int(self.returns_table.item(row, 1))
-        deposit = self._parse_euro_cents_or_zero(self._item_text(self.returns_table.item(row, 2)))
-        return deposit * quantity
 
     def _open_local_file(self, path: Path | None) -> None:
         if path is None or not path.exists():
@@ -1091,9 +1057,7 @@ class DocumentWorkflowPanel(QWidget):
             self.delivery_fee_checkbox.setChecked(charge)
             self.delivery_fee_checkbox.blockSignals(False)
             self.delivery_fee_amount.setEnabled(charge)
-        self.delivery_fee_hint.setText(
-            f"automatisch: {count} Träger – {'unter' if charge else 'ab'} {threshold}"
-        )
+        self.delivery_fee_hint.setText(begriffe.lieferpauschale_hinweis(count, threshold, charge))
 
     def _fee_decided_by_user(self, _checked: bool = False) -> None:
         self._fee_auto = None
@@ -1189,7 +1153,10 @@ class InvoicePanel(DocumentWorkflowPanel):
             self.document_date.iso_date() or date.today().isoformat(),
             self._payment_term_days(),
         )
-        self.document_note.setPlaceholderText(f"Automatisch: {text}" if text else "Kein Zahlungshinweis (Zahlart fehlt)")
+        placeholder = f"Automatisch: {text}" if text else "Kein Zahlungshinweis (Zahlart fehlt)"
+        self.document_note.setPlaceholderText(placeholder)
+        # Ganzer Text auch als Tooltip, falls das Feld einmal schmaler ist.
+        self.document_note.setToolTip(placeholder)
 
     @staticmethod
     def _automatic_payment_hint(payment_method: str | None, invoice_date: str, payment_term_days: int) -> str:
@@ -1229,7 +1196,8 @@ class InvoicePanel(DocumentWorkflowPanel):
         fee_hint = " Die Lieferpauschale vom Lieferschein wurde übernommen." if content.delivery_fee_enabled else ""
         return (
             f"Positionen aus Lieferschein {content.document_number} übernommen. "
-            "Rücklauf-Mengen prüfen und danach die Rechnung erstellen." + fee_hint
+            "Mengen und Leergut mit dem zurückgebrachten Lieferschein vergleichen, dann die Rechnung erstellen."
+            + fee_hint
         )
 
     def use_delivery_note_for_invoice(self, delivery_note_number: str) -> bool:
@@ -1269,7 +1237,9 @@ class InvoicePanel(DocumentWorkflowPanel):
 
 
 class ReturnInvoicePanel(InvoicePanel):
-    page_title = "Rücklauf bearbeiten und Rechnung erstellen"
+    # Ein Name fuer den Schritt, ueberall: Knopf, Seitentitel, Hilfe.
+    page_title = begriffe.RUECKLAUF_ABRECHNEN
     page_subtitle = "Mengen vom zurückgebrachten Lieferschein prüfen und die Rechnung erstellen."
-    create_both_button_text = "Rechnung aus Rücklauf erstellen"
+    create_both_button_text = begriffe.RECHNUNG_ERSTELLEN
+    allow_order_change = False
     show_work_overview_button = True

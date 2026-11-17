@@ -19,6 +19,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import tempfile
+import uuid
 import zipfile
 
 BACKUP_PREFIX = "getraenkeladen-"
@@ -35,13 +36,40 @@ class BackupError(ValueError):
     """Sicherung oder Wiederherstellung nicht moeglich; Text ist fuer den Anwender."""
 
 
-def create_startup_backup(db_path: Path) -> Path | None:
+# Wartezeit, wenn ein anderer Arbeitsplatz gerade schreibt (Mehrplatzbetrieb auf der NAS).
+SQLITE_TIMEOUT_SECONDS = 30
+
+
+def create_startup_backup(db_path: Path, local_copy_dir: Path | None = None) -> Path | None:
+    """Kopie vor jedem Start; im Mehrplatzbetrieb zusaetzlich eine Tageskopie auf diesem PC.
+
+    Die Tageskopie schuetzt vor dem Ausfall der NAS: Jeder PC hat dann mindestens
+    den Stand seines letzten Programmstarts.
+    """
     if not db_path.exists():
         return None
     backup_dir = db_path.parent / "backups"
     target = _copy_database(db_path, backup_dir)
     prune_backups(backup_dir)
+    if local_copy_dir is not None:
+        today = datetime.now().strftime("%Y-%m-%d")
+        local_copy_dir.mkdir(parents=True, exist_ok=True)
+        if not any(local_copy_dir.glob(f"{BACKUP_PREFIX}{today}*.db")):
+            shutil.copyfile(target, local_copy_dir / target.name)
+        prune_backups(local_copy_dir)
     return target
+
+
+def copy_database(db_path: Path, target: Path) -> Path:
+    """Konsistente Kopie (SQLite-Backup-API) an genau diesen Ort, danach geprueft."""
+    _copy_database(db_path, target.parent, name=target.name)
+    _check_database(target)
+    return target
+
+
+def check_database(path: Path) -> None:
+    """Wirft ``BackupError``, wenn ``path`` keine intakte Datenbank dieses Programms ist."""
+    _check_database(path)
 
 
 def prune_backups(backup_dir: Path, today: datetime | None = None) -> None:
@@ -133,7 +161,7 @@ def restore_backup(db_path: Path, source: Path) -> Path:
         _check_database(candidate)
         safety_copy = _copy_database(db_path, db_path.parent / "backups", suffix="vor-wiederherstellung")
         source_connection = sqlite3.connect(candidate)
-        destination = sqlite3.connect(db_path)
+        destination = sqlite3.connect(db_path, timeout=SQLITE_TIMEOUT_SECONDS)
         try:
             source_connection.backup(destination)
         finally:
@@ -155,7 +183,7 @@ def _database_from_source(source: Path, temp_dir: Path) -> Path:
 
 def _check_database(path: Path) -> None:
     try:
-        connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+        connection = _connect_readonly(path)
         try:
             result = connection.execute("PRAGMA integrity_check").fetchone()[0]
             tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -169,14 +197,32 @@ def _check_database(path: Path) -> None:
         raise BackupError("Die Datei ist keine Datenbank dieses Programms.")
 
 
+def _connect_readonly(path: Path) -> sqlite3.Connection:
+    """Nur lesend oeffnen. Netzwerkpfade (\\\\NAS\\...) gehen nicht als file:-URI mit Rechnername."""
+    text = str(path)
+    if text.startswith("\\\\") or text.startswith("//"):
+        return sqlite3.connect(text, timeout=SQLITE_TIMEOUT_SECONDS)
+    return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=SQLITE_TIMEOUT_SECONDS)
+
+
 def _copy_database(db_path: Path, target_dir: Path, name: str | None = None, suffix: str = "") -> Path:
     target_dir.mkdir(parents=True, exist_ok=True)
     if name is None:
         stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S_%f")
         name = f"{BACKUP_PREFIX}{stamp}{'-' + suffix if suffix else ''}.db"
+        # Unter Windows tickt die Uhr nur alle ~15 ms: Starten zwei PCs gleichzeitig,
+        # haetten beide Sicherungen denselben Namen (Mehrplatzbetrieb). Den Namen darum
+        # exklusiv belegen; ist er schon vergeben, kommt ein Zusatz dazu.
+        while True:
+            try:
+                with open(target_dir / name, "x"):
+                    pass
+                break
+            except FileExistsError:
+                name = f"{BACKUP_PREFIX}{stamp}-{uuid.uuid4().hex[:6]}{'-' + suffix if suffix else ''}.db"
     target = target_dir / name
-    source = sqlite3.connect(db_path)
-    destination = sqlite3.connect(target)
+    source = sqlite3.connect(db_path, timeout=SQLITE_TIMEOUT_SECONDS)
+    destination = sqlite3.connect(target, timeout=SQLITE_TIMEOUT_SECONDS)
     try:
         source.backup(destination)
     finally:

@@ -378,34 +378,28 @@ def test_b6_phone_and_payment_method_are_in_the_main_form(session):
     assert not panel.additional_details_content.isAncestorOf(panel.payment_method)
 
 
-def test_b7_opening_an_entry_scrolls_to_it_and_only_one_quantity_label(session, monkeypatch):
+def test_b7_article_entry_always_visible_and_only_one_quantity_label(session):
+    # B7 (2026-10-17): Eingabe lag unterhalb des Bildschirmrands, zwei "Menge" untereinander.
+    # Seit 2026-11-08: Artikel-Eingabe ist eine immer sichtbare Zeile, Leergut ein eigener
+    # Bereich mit "Anzahl zurück" - kein zweites "Menge".
     app = _app()
-    from PySide6.QtWidgets import QFormLayout, QLabel, QScrollArea
+    from PySide6.QtWidgets import QLabel
 
-    from getraenkeladen_tool.ui import order_panel as order_panel_module
     from getraenkeladen_tool.ui.order_panel import OrderPanel
 
     panel = OrderPanel(session_factory=lambda: session)
-    area = QScrollArea()
-    area.setWidgetResizable(True)
-    area.setWidget(panel)
-    area.resize(1100, 500)
-    area.show()
+    panel.resize(1100, 1400)
+    panel.show()
     app.processEvents()
-    scrolled = []
-    monkeypatch.setattr(order_panel_module, "_scroll_into_view", lambda widget: scrolled.append(widget))
 
-    panel.add_product_toggle.click()
-    app.processEvents()
-    assert scrolled and scrolled[-1] is panel.add_product_content
-
-    panel.deposit_return_toggle.click()
-    app.processEvents()
-    assert scrolled[-1] is panel.deposit_return_content
-    assert not panel.add_product_toggle.isChecked(), "Artikel-Eingabe schliesst, wenn Pfand erfasst wird"
-    labels = [label.text() for label in panel.deposit_return_content.findChildren(QLabel)]
-    assert "Menge" not in labels and "Kisten zurück" in labels
-    area.close()
+    assert panel.add_product_content.isVisible()
+    add_labels = [label.text() for label in panel.add_product_content.findChildren(QLabel)]
+    assert add_labels.count("Menge") == 1
+    leergut_labels = [label.text() for label in panel.leergut_box.findChildren(QLabel)]
+    assert "Menge" not in leergut_labels
+    headers = [panel.deposit_returns_table.horizontalHeaderItem(column).text() for column in range(4)]
+    assert "Anzahl zurück" in headers
+    panel.close()
 
 
 def test_b9_new_order_from_the_list_asks_for_the_customer_with_an_empty_search(session, tmp_path):

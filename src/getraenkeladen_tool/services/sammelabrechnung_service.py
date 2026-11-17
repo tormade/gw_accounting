@@ -17,6 +17,7 @@ from .belegausgabe_service import beleg_ausgeben
 from .document_archive_service import document_totals
 from .number_suggestion_service import suggest_document_number
 from .order_service import create_order_invoice, delivery_note_content, delivery_note_matches_order
+from .schreibsperre import schreibsperre
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +42,7 @@ def sammel_vorschau(session: Session, delivery_note_ids: list[int]) -> list[Samm
         if note.document_type != "Lieferschein" or order is None:
             reason = "kein Lieferschein zu einer Bestellung"
         elif order.status != status_regeln.LIEFERSCHEIN_RAUS:
-            reason = "schon abgerechnet" if order.status == status_regeln.BERECHNET else "Bestellung nicht im Rücklauf"
+            reason = "schon berechnet" if order.status == status_regeln.BERECHNET else "kein Lieferschein zum Abrechnen"
         else:
             content = delivery_note_content(session, order.id)
             if content is None or content.document_number != note.document_number:
@@ -67,6 +68,8 @@ def sammel_abrechnen(
     for proposal in proposals:
         if not proposal.ok or proposal.order_id is None:
             continue
+        # Erst sperren, dann die naechste Nummer lesen: sonst vergeben zwei PCs dieselbe.
+        schreibsperre(session)
         content = delivery_note_content(session, proposal.order_id)
         number = suggest_document_number(session, "Rechnung", fallback_date=document_date)
         invoice = create_order_invoice(

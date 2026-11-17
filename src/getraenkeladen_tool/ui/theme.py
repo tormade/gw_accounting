@@ -1,3 +1,4 @@
+import re
 from .components.icons import icons_dir
 
 APP_STYLESHEET = """
@@ -177,6 +178,11 @@ QListWidget#sidebarNavigation::item:hover:!selected {
     color: #000000;
 }
 
+QLabel#selectionHint {
+    color: #6e6e73;
+    font-size: 13px;
+}
+
 QLabel#statusPill {
     border-radius: 11px;
     font-size: 13px;
@@ -287,11 +293,63 @@ QWidget#actionCard:hover {
     border-color: #b9b9bf;
 }
 
+/* Leergut zurueck: eigener, gruenlicher Bereich - klar getrennt vom Vollgut
+   (Rueckmeldung 2026-11-08: Artikel und Pfand waren optisch nicht abgrenzbar). */
+QWidget#workspaceCard[tone="leergut"],
+QWidget#workspaceCard[tone="leergut"]:hover {
+    background: #f1f8f4;
+    border: 1px solid #a9d3b9;
+}
+
+QWidget#workspaceCard[tone="leergut"] QLabel#sectionTitle {
+    color: #1e6b3c;
+}
+
+QLabel#leergutTotal {
+    color: #1e6b3c;
+    font-size: 14px;
+    font-weight: 750;
+}
+
+QLabel#subsectionTitle {
+    color: #1d1d1f;
+    font-size: 13px;
+    font-weight: 750;
+}
+
+QLabel#totalBreakdown {
+    color: #6e6e73;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+/* Artikel hinzufuegen: hellgrauer Kasten unter der Artikeltabelle. */
+QWidget#disclosurePanel {
+    background: #f7f7f9;
+}
+
 QWidget#pageToolbar {
     background: #ffffff;
     border: 1px solid #d2d2d7;
     border-radius: 10px;
     padding: 10px;
+}
+
+/* Belegdialog: fester Fuss mit Summe und "Erstellen" unter dem rollenden Inhalt. */
+QWidget#documentDialogFooter {
+    background: #f5f5f7;
+    border-top: 1px solid #d2d2d7;
+}
+
+/* Seiten mit langem Formular: feste Fussleiste mit Summe und Hauptaktion. */
+QWidget#pageFooter {
+    background: #ffffff;
+    border-top: 1px solid #d2d2d7;
+}
+
+QScrollArea#dialogScrollArea,
+QScrollArea#dialogScrollArea > QWidget > QWidget {
+    background: transparent;
 }
 
 QWidget#totalBar,
@@ -455,6 +513,10 @@ QLabel#metricHint {
     color: #6e6e73;
     font-size: 13px;
     font-weight: 650;
+}
+
+QLabel#metricHint[tone="kritisch"] {
+    color: #98211f;
 }
 
 QLineEdit,
@@ -744,6 +806,28 @@ QPushButton#managementRouteButton[tone="critical"] {
     color: #7a1811;
 }
 
+QLabel#managementRouteTitle {
+    color: #1d1d1f;
+    font-size: 14px;
+    font-weight: 750;
+    background: transparent;
+}
+
+QLabel#managementRouteSubtitle {
+    color: #6e6e73;
+    font-size: 13px;
+    font-weight: 500;
+    background: transparent;
+}
+
+QLabel#managementRouteIcon {
+    background: transparent;
+}
+
+QPushButton#managementRouteButton[tone="critical"] QLabel#managementRouteTitle {
+    color: #7a1811;
+}
+
 QPushButton#managementRouteButton[tone="critical"]:hover {
     background: #ffeded;
     border-color: #98060b;
@@ -875,6 +959,72 @@ QWidget#cardSection {
     border-radius: 10px;
 }
 
+QWidget#progressSteps {
+    background: #ffffff;
+    border: 1px solid #d2d2d7;
+    border-radius: 10px;
+}
+
+QLabel#progressMarker {
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 700;
+    min-width: 24px;
+    max-width: 24px;
+    min-height: 24px;
+    max-height: 24px;
+}
+
+QLabel#progressMarker[state="erledigt"] {
+    background: #1d5a30;
+    color: #ffffff;
+}
+
+QLabel#progressMarker[state="naechster"] {
+    background: #ffffff;
+    border: 2px solid #d1050c;
+    color: #d1050c;
+}
+
+QLabel#progressMarker[state="spaeter"] {
+    background: #ececea;
+    color: #6e6e73;
+}
+
+QLabel#progressName {
+    font-size: 14px;
+    font-weight: 600;
+}
+
+QLabel#progressName[state="erledigt"] {
+    color: #1d5a30;
+}
+
+QLabel#progressName[state="naechster"] {
+    color: #1d1d1f;
+    font-weight: 750;
+}
+
+QLabel#progressName[state="spaeter"] {
+    color: #8e8e93;
+}
+
+QFrame#progressLine {
+    background: #d2d2d7;
+    border: 0;
+    max-height: 2px;
+    min-height: 2px;
+}
+
+QFrame#progressLine[state="erledigt"] {
+    background: #1d5a30;
+}
+
+QLabel#progressNext {
+    color: #515154;
+    font-size: 13px;
+}
+
 QLabel#bannerTitle {
     color: #000000;
     font-size: 22px;
@@ -960,6 +1110,11 @@ QPushButton[actionButton="true"] {
     padding: 4px 12px;
 }
 
+QFrame#actionSeparator {
+    background: #d2d2d7;
+    border: none;
+}
+
 QPushButton[refused="true"] {
     background: #f5f5f7;
     border: 1px dashed #c7c7cc;
@@ -984,3 +1139,16 @@ QLabel#tableFooter {
 
 # Bilder im Stylesheet brauchen einen absoluten Pfad (auch im gepackten Programm).
 APP_STYLESHEET = APP_STYLESHEET.replace("@ICONS@", icons_dir().as_posix())
+
+_FONT_SIZE = re.compile(r"font-size: (\d+)px")
+
+
+def stylesheet_for_scale(scale: float) -> str:
+    """Stylesheet mit groesserer Schrift (Einstellung "Schriftgroesse").
+
+    Nur die Schriftgroessen wachsen; Abstaende, Rahmen und Farben bleiben, damit
+    die Seiten ihren Aufbau behalten.
+    """
+    if abs(scale - 1.0) < 0.001:
+        return APP_STYLESHEET
+    return _FONT_SIZE.sub(lambda match: f"font-size: {round(int(match.group(1)) * scale)}px", APP_STYLESHEET)

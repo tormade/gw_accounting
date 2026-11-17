@@ -42,7 +42,8 @@ STATUS_TONES = (
     ("storniert", "storniert"),
     ("teilbezahlt", "warnung"),
     ("heute fällig", "warnung"),
-    ("lieferschein raus", "offen"),
+    ("bestellt", "neutral"),
+    ("geliefert", "offen"),
     ("offen", "offen"),
     ("berechnet", "erledigt"),
     ("bezahlt", "erledigt"),
@@ -177,6 +178,7 @@ class DataTable(QTableWidget):
         self._schedule_footer()
 
     def setRowCount(self, rows: int) -> None:  # noqa: N802 - Qt-Name
+        self.order_rows_by_relevance(None)
         super().setRowCount(rows)
         if self._sort_column is not None:
             # Nach dem Neuaufbau die gewaehlte Sortierung wiederherstellen (Q3.2).
@@ -197,7 +199,9 @@ class DataTable(QTableWidget):
     def visible_rows(self) -> list[list[str]]:
         """Was die Liste gerade zeigt: sichtbare Zeilen in angezeigter Reihenfolge."""
         rows = []
-        for row in range(self.rowCount()):
+        header = self.verticalHeader()
+        for visual in range(self.rowCount()):
+            row = header.logicalIndex(visual)
             if self.isRowHidden(row):
                 continue
             rows.append(
@@ -227,7 +231,33 @@ class DataTable(QTableWidget):
             order = Qt.SortOrder.AscendingOrder
         self.sort_by(column, order)
 
+    def order_rows_by_relevance(self, keys: dict[int, tuple] | None) -> None:
+        """Angezeigte Reihenfolge nach Suchtreffer (z. B. "Ver" -> was mit "Ver" beginnt oben).
+
+        Nur die Anzeige wird umgestellt (Zeilenkopf-Abschnitte); die Zeilennummern
+        bleiben, damit Zuordnungen "Zeile -> Kunde/Artikel" weiter stimmen.
+        ``None`` stellt die normale Reihenfolge wieder her.
+        """
+        header = self.verticalHeader()
+        count = self.rowCount()
+        if keys is None:
+            order = list(range(count))
+        else:
+            order = sorted(range(count), key=lambda row: (*keys.get(row, (99, "")), row))
+        if all(header.visualIndex(logical) == visual for visual, logical in enumerate(order)):
+            return
+        self.setUpdatesEnabled(False)
+        try:
+            for visual, logical in enumerate(order):
+                current = header.visualIndex(logical)
+                if current != visual:
+                    header.moveSection(current, visual)
+        finally:
+            self.setUpdatesEnabled(True)
+
     def sort_by(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder) -> None:
+        # Klick auf einen Spaltenkopf sortiert die Zeilen selbst - Suchreihenfolge zuruecksetzen.
+        self.order_rows_by_relevance(None)
         self._sort_column = column
         self._sort_order = order
         header = self.horizontalHeader()

@@ -147,14 +147,14 @@ for months_back, cust in [(3, "Bäckerei Sonnenschein"), (3, "Gasthof Zur Linde"
                           (1, "Grundschule Am Bach"), (1, "Hotel Bergblick")]:
     day = d(-30 * months_back - 2)
     method = "Lastschrift" if "Bäckerei" in cust or "Gasthof" in cust else "Überweisung"
-    full(cust, day, [line(W, 6), line(A, 3), line(H, 2), line(MI, 1)], [("Kiste 3,30", 4, 330)], pay="full", method=method)
+    full(cust, day, [line(W, 6), line(A, 3), line(H, 2), line(MI, 1)], [("Pfand 3,30 EUR", 4, 330)], pay="full", method=method)
 
 # Oktober: bezahlt, teilbezahlt, offen, ueberfaellig
-full("Bäckerei Sonnenschein", d(-11), [line(W, 5), line(S, 2), line(O, 2), line(MI, 2)], [("Kiste 3,30", 5, 330)],
+full("Bäckerei Sonnenschein", d(-11), [line(W, 5), line(S, 2), line(O, 2), line(MI, 2)], [("Pfand 3,30 EUR", 5, 330)],
      pay="full", method="Lastschrift")
-full("Gasthof Zur Linde", d(-11), [line(H, 8), line(WB, 4), line(C, 3), line(F, 1)], [("Kiste 3,10", 10, 310)],
+full("Gasthof Zur Linde", d(-11), [line(H, 8), line(WB, 4), line(C, 3), line(F, 1)], [("Pfand 3,10 EUR", 10, 310)],
      pay=10000, method="Lastschrift")
-full("Café am Markt", d(-36), [line(W, 3), line(C, 2), line(Z, 2), line(O, 1)], [("Kiste 3,10", 3, 310)], fee=True)
+full("Café am Markt", d(-36), [line(W, 3), line(C, 2), line(Z, 2), line(O, 1)], [("Pfand 3,10 EUR", 3, 310)], fee=True)
 full("Kanzlei Weber & Partner", d(-9), [line(W, 4), line(M, 2), line(A, 1)], fee=True)
 full("Blumen Rosa", d(-8), [line(S, 2), line(A, 1)], fee=True)
 
@@ -164,20 +164,20 @@ cancel_invoice(session, inv_storno.id, num("GS", d(-12)), datev_upload_dir=datev
 
 # Offene Ruecklaeufe (Lieferschein raus, noch keine Rechnung)
 for cust, delivery, lines, returns in [
-    ("Grundschule Am Bach", d(-10), [line(W, 6), line(A, 4), line(O, 2)], [("Kiste 3,30", 6, 330)]),
+    ("Grundschule Am Bach", d(-10), [line(W, 6), line(A, 4), line(O, 2)], [("Pfand 3,30 EUR", 6, 330)]),
     ("Kanzlei Weber & Partner", d(-2), [line(W, 3), line(M, 2)], []),
-    ("Hotel Bergblick", d(-2), [line(W, 6), line(A, 2), line(H, 2)], [("Kiste 3,30", 6, 330)]),
-    ("Familie Muster", d(-2), [line(S, 2), line(C, 1)], [("Kiste 3,30", 2, 330)]),
+    ("Hotel Bergblick", d(-2), [line(W, 6), line(A, 2), line(H, 2)], [("Pfand 3,30 EUR", 6, 330)]),
+    ("Familie Muster", d(-2), [line(S, 2), line(C, 1)], [("Pfand 3,30 EUR", 2, 330)]),
 ]:
     o = order(num("AUF", delivery), cust, delivery, lines, returns)
     create_order_delivery_order(session, o.id, num("LS", delivery), delivery_fee_enabled=len(lines) < 3)
 
 # Heute zu liefern: einer mit Lieferschein, zwei nur gespeichert
 o = order(num("AUF", d(0)), "Bäckerei Sonnenschein", d(0), [line(W, 5), line(S, 2), line(O, 2), line(MI, 2)],
-          [("Kiste 3,30", 5, 330)])
+          [("Pfand 3,30 EUR", 5, 330)])
 create_order_delivery_order(session, o.id, num("LS", d(0)))
 order(num("AUF", d(0)), "Gasthof Zur Linde", d(0), [line(H, 8), line(WB, 4), line(WA, 2), line(C, 3)],
-      [("Kiste 3,10", 12, 310)], slot="nachmittag")
+      [("Pfand 3,10 EUR", 12, 310)], slot="nachmittag")
 order(num("AUF", d(0)), "Autohaus Sommer", d(0), [line(W, 4), line(C, 2)], slot="nachmittag")
 order(num("AUF", d(1)), "Sportverein Eintracht", d(1), [line(H, 10), line(Z, 4), line(F, 2)])
 

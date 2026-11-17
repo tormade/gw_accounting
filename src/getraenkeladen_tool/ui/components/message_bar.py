@@ -8,6 +8,7 @@ Popup, das man wegklicken muss.
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
+from ...services.fehlertexte import mit_verstaendlichem_text
 from .icons import pixmap
 
 KINDS = {
@@ -108,6 +109,9 @@ def notify(source: QWidget | None, text: str, kind: str = "ok") -> bool:
 
 def report(panel: QWidget, text: str, kind: str = "ok") -> None:
     """Statuszeile des Panels setzen und die Meldung oben anzeigen."""
+    if kind == "error":
+        # "database is locked [SQL: ...]" -> verstaendlicher Satz (Mehrplatzbetrieb auf der NAS).
+        text = mit_verstaendlichem_text(text)
     status_label = getattr(panel, "status_label", None)
     if status_label is not None:
         # Lange Meldungen (z. B. mit Dateipfad) duerfen die Seite nicht verbreitern

@@ -48,7 +48,7 @@ def test_document_workflow_offers_visible_change_order_action_after_selection(mo
     assert panel.order_box.isHidden() is True
     assert panel.change_order_button.isHidden() is False
     assert panel.lines_table.rowCount() == 1
-    assert panel.returns_table.rowCount() == 1
+    assert panel.leergut.returns() == [("Pfand 3,10 EUR", 1, 310)]
 
     panel.reset_order_selection()
 
@@ -57,7 +57,7 @@ def test_document_workflow_offers_visible_change_order_action_after_selection(mo
     assert panel.change_order_button.isHidden() is True
     assert panel.order_summary.text() == "Noch keine Bestellung ausgewählt."
     assert panel.lines_table.rowCount() == 0
-    assert panel.returns_table.rowCount() == 0
+    assert panel.leergut.returns() == []
     assert panel.total_label.text() == "Gesamtsumme: 0,00 €"
 
 

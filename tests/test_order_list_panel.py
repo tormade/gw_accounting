@@ -112,7 +112,7 @@ def test_delivery_note_list_shows_return_status_and_offers_return(session, tmp_p
         panel.document_table.item(row, 1).text(): panel.document_table.item(row, 4).text()
         for row in range(panel.document_table.rowCount())
     }
-    assert rows == {"LS-2": "offen", "LS-3": "abgerechnet (RE-3)"}
+    assert rows == {"LS-2": "Geliefert", "LS-3": "Berechnet (RE-3)"}
 
     panel.document_filter.setCurrentIndex(panel.document_filter.findData("return_open"))
     visible = [row for row in range(panel.document_table.rowCount()) if not panel.document_table.isRowHidden(row)]

@@ -51,6 +51,7 @@ from .date_input import DateInput, to_display_date
 from .layouts import (
     ContentSurface,
     PageHeader,
+    SelectionHint,
     WorkspaceCard,
     bind_table_height,
     configure_form_layout,
@@ -178,6 +179,10 @@ class ReportPanel(QWidget):
         list_footer.addWidget(self.list_footer)
         list_footer.addStretch()
         self.export_list_button = export_list_button(self, self.open_items_table, "Rechnungen")
+        self.selection_hint = SelectionHint(
+            "Rechnung anklicken, dann „Öffnen“ – oder Doppelklick.", self.open_items_table, (self.open_invoice_button,)
+        )
+        list_footer.addWidget(self.selection_hint)
         list_footer.addWidget(self.export_list_button)
         list_footer.addWidget(self.export_open_items_button)
         list_footer.addWidget(self.open_invoice_button)
@@ -189,52 +194,44 @@ class ReportPanel(QWidget):
         self.deliveries_table.setHorizontalHeaderLabels(DELIVERY_COLUMNS)
         configure_columns(self.deliveries_table, 3)
         self.deliveries_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        deliveries_box = WorkspaceCard("Tageslieferungen")
-        deliveries_box.layout.addWidget(self.deliveries_table)
+        deliveries_box, deliveries_layout = self._plain_box()
+        deliveries_layout.addWidget(self.deliveries_table)
         self.contacts_table = DataTable(0, len(CONTACT_COLUMNS))
         self.contacts_table.setHorizontalHeaderLabels(CONTACT_COLUMNS)
         configure_columns(self.contacts_table, 1)
-        contacts_box = WorkspaceCard("Kontaktliste")
-        contacts_box.layout.addWidget(self.contacts_table)
+        contacts_box, contacts_layout = self._plain_box()
+        contacts_layout.addWidget(self.contacts_table)
         self.seed_button = self._button("seedDemoDataButton")
         self.seed_button.setVisible(False)
         self.refresh_deliveries_button = self._button("refreshDeliveriesButton")
         self.refresh_contacts_button = self._button("refreshContactsButton")
         self.export_deliveries_button = self._button("exportDeliveriesButton")
         self.export_contacts_button = self._button("exportContactsButton")
-        for box, buttons in (
-            (deliveries_box, (self.refresh_deliveries_button, self.export_deliveries_button)),
-            (contacts_box, (self.refresh_contacts_button, self.export_contacts_button)),
+        for box_layout, buttons in (
+            (deliveries_layout, (self.refresh_deliveries_button, self.export_deliveries_button)),
+            (contacts_layout, (self.refresh_contacts_button, self.export_contacts_button)),
         ):
             row = QHBoxLayout()
             for button in buttons:
                 row.addWidget(button)
             row.addStretch()
-            box.layout.addLayout(row)
+            box_layout.addLayout(row)
         self.secondary_lists_tabs.addTab(deliveries_box, "Tageslieferungen")
         self.secondary_lists_tabs.addTab(contacts_box, "Kontaktliste")
 
-        # Die Nebenlisten sind optional; zugeklappt bleibt die Rechnungsliste im Blick.
-        self.secondary_lists_toggle = QPushButton("Tageslieferungen und Kontaktliste anzeigen")
-        set_button_role(self.secondary_lists_toggle, "quiet")
-        self.secondary_lists_toggle.setObjectName("disclosureButton")
-        self.secondary_lists_toggle.setCheckable(True)
-        self.secondary_lists_toggle.setChecked(False)
-        toggle_row = QHBoxLayout()
-        toggle_row.addWidget(self.secondary_lists_toggle)
-        toggle_row.addStretch()
-        layout.addLayout(toggle_row)
+        # Die Listen zum Stichtag stehen nicht mehr auf der Rechnungsseite: Dort wirkte
+        # der Knopf fehl am Platz (Pruefung 2026-11-14). Das Hauptfenster haengt den
+        # Abschnitt unter Verwaltung -> Auswertungen ein; die Logik bleibt hier.
+        self.day_lists_section = WorkspaceCard(
+            "Listen zum Stichtag",
+            "Lieferungen und fällige Kontakte eines Tages – zum Nachsehen oder als CSV-Datei.",
+        )
         date_form = QFormLayout()
         configure_form_layout(date_form)
+        self.target_date.setMaximumWidth(320)
         date_form.addRow("Stichtag", self.target_date)
-        self.secondary_date_row = QWidget()
-        self.secondary_date_row.setLayout(date_form)
-        self.secondary_date_row.setVisible(False)
-        self.secondary_lists_tabs.setVisible(False)
-        self.secondary_lists_toggle.toggled.connect(self.secondary_date_row.setVisible)
-        self.secondary_lists_toggle.toggled.connect(self.secondary_lists_tabs.setVisible)
-        layout.addWidget(self.secondary_date_row)
-        layout.addWidget(self.secondary_lists_tabs)
+        self.day_lists_section.layout.addLayout(date_form)
+        self.day_lists_section.layout.addWidget(self.secondary_lists_tabs)
 
         self.status_label = QLabel("")
         self.status_label.setObjectName("muted")
@@ -248,6 +245,8 @@ class ReportPanel(QWidget):
             lambda: self.open_invoice_button.setEnabled(self.selected_document_id() is not None)
         )
         self.refresh_deliveries_button.clicked.connect(self.refresh_deliveries)
+        # Neuer Stichtag: beide Listen sofort neu laden, ohne Extra-Klick.
+        self.target_date.dateChanged.connect(lambda _date: (self.refresh_deliveries(), self.refresh_contacts()))
         self.refresh_contacts_button.clicked.connect(self.refresh_contacts)
         self.export_open_items_button.clicked.connect(self.export_open_items)
         self.export_deliveries_button.clicked.connect(self.export_deliveries)
@@ -256,6 +255,13 @@ class ReportPanel(QWidget):
         self.search_field.textChanged.connect(lambda _text: self.apply_search())
         connect_search_enter(self.search_field, self.open_items_table, self.open_selected_invoice)
         self.refresh_all_lists()
+
+    @staticmethod
+    def _plain_box() -> tuple[QWidget, QVBoxLayout]:
+        box = QWidget()
+        box_layout = QVBoxLayout(box)
+        box_layout.setContentsMargins(0, 10, 0, 0)
+        return box, box_layout
 
     def _button(self, object_name: str) -> QPushButton:
         button = QPushButton(REPORT_PANEL_ACTIONS[object_name])

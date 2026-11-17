@@ -22,6 +22,8 @@ from PySide6.QtWidgets import (
 from ..services.kontoauszug_service import STATUS_TEXT
 from .components.data_table import DataTable, configure_columns
 from .components.format import euro
+from .components.screen_fit import fit_to_screen
+from .layouts import set_button_role
 from .date_input import to_display_date
 
 BANK_COLUMNS = ("Übernehmen", "Datum", "Von", "Verwendungszweck", "Betrag", "Rechnung", "Ergebnis")
@@ -35,7 +37,7 @@ class BankImportDialog(QDialog):
         super().__init__(parent)
         self.matches = matches
         self.setWindowTitle("Kontoauszug – Zahlungen zuordnen")
-        self.resize(1080, 560)
+        fit_to_screen(self, 1080, 560)
         layout = QVBoxLayout(self)
         found = sum(1 for match in matches if match.open_item_id is not None and match.status not in UNSELECTABLE)
         intro = QLabel(
@@ -48,6 +50,9 @@ class BankImportDialog(QDialog):
         self.table.setHorizontalHeaderLabels(BANK_COLUMNS)
         configure_columns(self.table, 3)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        # Ohne Zeilenmarkierung: Sie zeichnete neben dem Haken ein leeres Kaestchen, das wie
+        # ein Darstellungsfehler aussah. Angehakt wird direkt im Kaestchen.
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         for row, match in enumerate(matches):
             check = QTableWidgetItem("")
             if match.status in UNSELECTABLE or match.open_item_id is None:
@@ -72,7 +77,8 @@ class BankImportDialog(QDialog):
         layout.addWidget(self.table, 1)
         buttons = QDialogButtonBox()
         self.apply_button = buttons.addButton("Ausgewählte übernehmen", QDialogButtonBox.ButtonRole.AcceptRole)
-        buttons.addButton("Abbrechen", QDialogButtonBox.ButtonRole.RejectRole)
+        set_button_role(self.apply_button, "primary")
+        set_button_role(buttons.addButton("Abbrechen", QDialogButtonBox.ButtonRole.RejectRole), "quiet")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -92,7 +98,7 @@ class MonthEndDialog(QDialog):
     def __init__(self, parent, month: str, month_name: str, checks: list[str], open_register, lock_month) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"{month_name} abschließen")
-        self.resize(720, 480)
+        fit_to_screen(self, 720, 480)
         year, number = int(month[:4]), int(month[5:7])
         last_day = (date(year + number // 12, number % 12 + 1, 1) - timedelta(days=1)).isoformat()
         layout = QVBoxLayout(self)
@@ -104,16 +110,19 @@ class MonthEndDialog(QDialog):
         layout.addWidget(check_text)
         layout.addWidget(QLabel("<b>2. Rechnungsausgangsbuch</b> – für den Steuerberater oder die Voranmeldung."))
         self.register_button = QPushButton(f"Rechnungsausgangsbuch {month_name} öffnen")
+        set_button_role(self.register_button, "secondary")
         self.register_button.clicked.connect(lambda _checked=False: open_register(year, number))
         layout.addWidget(self.register_button, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(
             QLabel(f"<b>3. Festschreiben</b> – Rechnungen bis {to_display_date(last_day)} lassen sich danach nur noch stornieren.")
         )
         self.lock_button = QPushButton(f"Festschreiben bis {to_display_date(last_day)}")
+        set_button_role(self.lock_button, "primary")
         self.lock_button.clicked.connect(lambda _checked=False: (lock_month(last_day), self.accept()))
         layout.addWidget(self.lock_button, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addStretch()
         close = QPushButton("Schließen")
+        set_button_role(close, "quiet")
         close.clicked.connect(self.reject)
         row = QHBoxLayout()
         row.addStretch()

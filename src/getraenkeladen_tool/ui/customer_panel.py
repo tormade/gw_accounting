@@ -18,12 +18,13 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal
 
-from .components.search import passt
+from .components.search import passt, such_schluessel, trefferguete
 from .components.message_bar import report
 from ..models import Customer
 from ..schemas import CustomerCreate
 from ..services.file_naming_service import default_customer_folder
 from ..services.customer_service import (
+    CUSTOMER_FIELD_LABELS,
     similar_customers,
     suggest_customer_number,
     archive_customer,
@@ -34,12 +35,16 @@ from ..services.customer_service import (
     restore_customer,
     update_customer,
 )
+from ..services.kunden_zusammenfuehren_service import merge_customers
+from .kunden_zusammenfuehren_dialog import ask_merge_target
 from .date_input import DateInput, to_display_date
 from .components.data_table import DataTable, configure_columns, connect_search_enter
 from .components.choice_field import ChoiceField
 from .components.list_export import export_list_button
 from .components.object_card import CardSection
-from .layouts import AdaptiveStack, ask_unsaved_changes, bind_table_height, ContentSurface, PageHeader, WorkspaceCard, configure_form_layout, set_button_role, set_equal_button_widths
+from .components.flow_layout import FlowLayout
+from ..kern.regeln.konflikt import geaenderte_felder
+from .layouts import AdaptiveStack, ask_overwrite_foreign_change, ask_unsaved_changes, bind_table_height, ContentSurface, PageHeader, WorkspaceCard, configure_form_layout, set_button_role, set_equal_button_widths
 
 
 CUSTOMER_PANEL_ACTIONS = {
@@ -51,6 +56,7 @@ CUSTOMER_PANEL_ACTIONS = {
     "loadCustomerButton": "Auswahl bearbeiten",
     "archiveCustomerButton": "Kunde archivieren",
     "restoreCustomerButton": "Kunde wiederherstellen",
+    "mergeCustomerButton": "Zusammenführen …",
     "chooseCustomerFolderButton": "Ordner wählen",
 }
 CUSTOMER_COLUMNS = ("Name", "Adresse", "Nächster Kontakt", "Status")
@@ -64,7 +70,9 @@ CUSTOMER_PANEL_HELP_TEXT = (
     "bearbeiten\" wählen - lädt ihn zurück ins Formular. Vor dem Speichern lassen sich "
     "Eingaben mit \"Verwerfen\" zurücknehmen.\n\n"
     "Kunden werden nie hart gelöscht, sondern über \"Kunde archivieren\" aus dem Alltag "
-    "entfernt - über \"Wiederherstellen\" jederzeit zurückholbar."
+    "entfernt - über \"Wiederherstellen\" jederzeit zurückholbar.\n\n"
+    "Doppelt angelegt? Den überzähligen Kunden anklicken und \"Zusammenführen …\" wählen: "
+    "Bestellungen, Belege und Kontakte wandern zum bleibenden Kunden, der doppelte wird archiviert."
 )
 CUSTOMER_GUIDANCE_STEPS = (
     "Neuen Kunden links eintragen oder unten einen Kunden auswählen.",
@@ -86,6 +94,7 @@ CUSTOMER_BUTTON_ROLES = {
     "loadCustomerButton": "secondary",
     "archiveCustomerButton": "danger",
     "restoreCustomerButton": "secondary",
+    "mergeCustomerButton": "quiet",
     "chooseCustomerFolderButton": "secondary",
 }
 
@@ -93,6 +102,8 @@ CUSTOMER_BUTTON_ROLES = {
 class CustomerPanel(QWidget):
     back_requested = Signal()
     customer_card_requested = Signal(int)
+    # Kundenbestand hat sich geaendert (z. B. zusammengefuehrt): andere Seiten laden neu.
+    customers_changed = Signal()
 
     def __init__(self, session_factory=None) -> None:
         super().__init__()
@@ -100,6 +111,7 @@ class CustomerPanel(QWidget):
         self.current_customer_id = None
         self.customer_ids_by_row = {}
         self.loaded_form_snapshot = None
+        self.loaded_record_state = None
         self.has_loaded = False
 
         self.customer_name = QLineEdit()
@@ -248,14 +260,25 @@ class CustomerPanel(QWidget):
         self.refresh_button = self._button("refreshCustomersButton")
         self.archive_button = self._button("archiveCustomerButton")
         self.restore_button = self._button("restoreCustomerButton")
+        self.merge_button = self._button("mergeCustomerButton")
+        self.merge_button.setToolTip("Doppelt angelegten Kunden in einen anderen überführen und archivieren")
         self.list_footer = QLabel("")
         self.customers_table.attach_footer(self.list_footer, ("Kunde", "Kunden"))
-        list_actions.addWidget(self.list_footer)
-        list_actions.addStretch()
+        list_actions.addWidget(self.list_footer, 0, Qt.AlignmentFlag.AlignTop)
         self.export_list_button = export_list_button(self, self.customers_table, "Kunden")
-        list_actions.addWidget(self.export_list_button)
-        for button in (self.refresh_button, self.load_button, self.archive_button, self.restore_button):
-            list_actions.addWidget(button)
+        # Die Knoepfe brechen bei wenig Platz um (grosse Schrift, 150 % Skalierung).
+        list_buttons = QWidget()
+        list_button_flow = FlowLayout(list_buttons, spacing=8, align_right=True)
+        for button in (
+            self.export_list_button,
+            self.refresh_button,
+            self.merge_button,
+            self.load_button,
+            self.archive_button,
+            self.restore_button,
+        ):
+            list_button_flow.addWidget(button)
+        list_actions.addWidget(list_buttons, 1)
         self.search_field = QLineEdit()
         self.search_field.setObjectName("tableSearchField")
         self.search_field.setPlaceholderText("Name oder Adresse suchen")
@@ -272,6 +295,8 @@ class CustomerPanel(QWidget):
         list_layout.addWidget(self.search_field)
         list_layout.addWidget(self.customers_table)
         list_layout.addLayout(list_actions)
+        # Freier Platz bleibt unten, statt Reiter, Suche und Tabelle auseinanderzuziehen.
+        list_layout.addStretch()
         form_page = QWidget()
         form_page_layout = QVBoxLayout(form_page)
         form_page_layout.setContentsMargins(0, 0, 0, 0)
@@ -291,6 +316,7 @@ class CustomerPanel(QWidget):
         self.load_button.clicked.connect(self.load_selected_customer)
         self.archive_button.clicked.connect(self.archive_selected_customer)
         self.restore_button.clicked.connect(self.restore_selected_customer)
+        self.merge_button.clicked.connect(self.merge_selected_customer)
         self.additional_details_button.toggled.connect(self.additional_details_content.setVisible)
         self.customers_table.itemDoubleClicked.connect(lambda _item: self.request_card_for_selected())
         self.cancel_edit_button.clicked.connect(self.cancel_edit)
@@ -376,9 +402,14 @@ class CustomerPanel(QWidget):
                     return
                 customer = create_customer(session, payload)
             else:
+                changed = self._foreign_changes(session)
+                if changed and not self.confirm_foreign_change(changed):
+                    report(self, "Nicht gespeichert. Den Kunden neu öffnen, dann steht der aktuelle Stand im Formular.", "info")
+                    return
                 customer = update_customer(session, self.current_customer_id, payload)
             self.current_customer_id = customer.id
             self.loaded_form_snapshot = self._snapshot_from_customer(customer)
+            self.loaded_record_state = self.loaded_form_snapshot
             report(self, f"Kunde gespeichert: {customer.name}")
             self.show_customers(list_customers(session))
             saved_id = customer.id
@@ -427,13 +458,18 @@ class CustomerPanel(QWidget):
     def apply_list_filter(self) -> None:
         query = self.search_field.text()
         status_filter = CUSTOMER_LIST_FILTERS[max(self.filter_bar.currentIndex(), 0)][0]
+        ranks: dict[int, tuple] = {}
         for row in range(self.customers_table.rowCount()):
             name = self.customers_table.item(row, 0).text()
             address = self.customers_table.item(row, 1).text()
             status = self.customers_table.item(row, 3).text().casefold()
             matches_status = status_filter == "alle" or status == status_filter
-            matches_query = passt(query, name, address)
-            self.customers_table.setRowHidden(row, not (matches_status and matches_query))
+            rank = trefferguete(query, name, address)
+            if rank is not None:
+                ranks[row] = (rank, such_schluessel(name))
+            self.customers_table.setRowHidden(row, not (matches_status and rank is not None))
+        # Was mit dem Suchtext beginnt, steht oben (Rueckmeldung 2026-11-08).
+        self.customers_table.order_rows_by_relevance(ranks if query.strip() else None)
 
     def load_customer_by_id(self, customer_id: int) -> None:
         """Springt aus der Kundenakte direkt zum Bearbeiten dieses Kunden."""
@@ -487,6 +523,7 @@ class CustomerPanel(QWidget):
             self.abo_active.setChecked(bool(customer.abo_active))
             self._set_additional_details_expanded(self._has_additional_details(customer))
             self.loaded_form_snapshot = self._snapshot_from_customer(customer)
+            self.loaded_record_state = self.loaded_form_snapshot
             self.status_label.setText(f"Kunde geladen: {customer.name}")
             self.form_title.setText(f"Kunde ändern: {customer.name}")
             self.pages.setCurrentWidget(self.form_page)
@@ -515,6 +552,7 @@ class CustomerPanel(QWidget):
             self.current_customer_id = customer.id
             self.show_customers(list_customers(session))
             self.loaded_form_snapshot = self._snapshot_from_customer(customer)
+            self.loaded_record_state = self.loaded_form_snapshot
             self.status_label.setText(f"Letzte Änderung rückgängig gemacht: {customer.name}")
         finally:
             session.close()
@@ -535,10 +573,44 @@ class CustomerPanel(QWidget):
             customer = restore_customer(session, customer_id) if active else archive_customer(session, customer_id)
             self.show_customers(list_customers(session))
             self.loaded_form_snapshot = self._snapshot_from_customer(customer)
+            self.loaded_record_state = self.loaded_form_snapshot
             action = "wiederhergestellt" if active else "archiviert"
             self.status_label.setText(f"Kunde {action}: {customer.name}")
         finally:
             session.close()
+
+    def merge_selected_customer(self) -> None:
+        """Doppelt angelegten Kunden in einen anderen ueberfuehren (Dolibarr D17)."""
+        customer_id = self._selected_customer_id()
+        if customer_id is None or self.session_factory is None:
+            self.status_label.setText("Bitte zuerst den doppelten Kunden in der Liste anklicken.")
+            return
+        session = self.session_factory()
+        try:
+            remove = session.get(Customer, customer_id)
+            remove_name = remove.name if remove is not None else ""
+        finally:
+            session.close()
+        keep_id = self.ask_merge_target(customer_id, remove_name)
+        if keep_id is None:
+            self.status_label.setText("Zusammenführen abgebrochen.")
+            return
+        session = self.session_factory()
+        try:
+            preview = merge_customers(session, keep_id, customer_id)
+            self.show_customers(list_customers(session))
+        except Exception as error:  # noqa: BLE001 - Meldung statt Absturz
+            report(self, f"Zusammenführen nicht möglich: {error}", "error")
+            return
+        finally:
+            session.close()
+        message = f"„{preview.remove_name}“ wurde mit „{preview.keep_name}“ zusammengeführt und archiviert."
+        report(self, message)
+        self.status_label.setText(message)
+        self.customers_changed.emit()
+
+    def ask_merge_target(self, remove_id: int, remove_name: str) -> int | None:
+        return ask_merge_target(self, self.session_factory, remove_id, remove_name)
 
     def confirm_archive(self, customer_name: str) -> bool:
         answer = QMessageBox.question(
@@ -555,6 +627,22 @@ class CustomerPanel(QWidget):
     def _selected_customer_id(self) -> int | None:
         row = self.customers_table.currentRow()
         return self.customer_ids_by_row.get(row)
+
+    def _foreign_changes(self, session) -> list[str]:
+        """Felder, die ein anderer Arbeitsplatz seit dem Laden dieses Kunden gespeichert hat."""
+        if self.loaded_record_state is None or self.current_customer_id is None:
+            return []
+        current = session.get(Customer, self.current_customer_id)
+        if current is None:
+            return []
+        session.refresh(current)
+        changed = geaenderte_felder(
+            self.loaded_record_state, self._snapshot_from_customer(current), ignorieren=("additional_details_expanded",)
+        )
+        return [CUSTOMER_FIELD_LABELS.get(field, field) for field in changed]
+
+    def confirm_foreign_change(self, fields: list[str]) -> bool:
+        return ask_overwrite_foreign_change(self, "Dieser Kunde", fields)
 
     def _payload_from_form(self) -> CustomerCreate:
         return CustomerCreate(
@@ -625,6 +713,7 @@ class CustomerPanel(QWidget):
         self.abo_active.setChecked(False)
         self._set_additional_details_expanded(False)
         self.loaded_form_snapshot = self._form_snapshot()
+        self.loaded_record_state = None
         self.status_label.setText("Neuer Kunde. Erst Speichern übernimmt die Angaben.")
         self.form_title.setText("Neuer Kunde")
         self.pages.setCurrentWidget(self.form_page)
@@ -639,6 +728,7 @@ class CustomerPanel(QWidget):
         if not self.confirm_leave_form():
             return
         self.loaded_form_snapshot = None
+        self.loaded_record_state = None
         self.customer_name.clear()
         self.pages.setCurrentWidget(self.list_page)
 

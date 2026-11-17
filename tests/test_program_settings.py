@@ -133,3 +133,94 @@ def test_main_switches_to_the_storage_root(tmp_path, monkeypatch):
         assert Path.cwd() == ablage
     finally:
         os.chdir(previous)
+
+
+def test_font_size_setting_roundtrip_and_fallback(session):
+    from getraenkeladen_tool.services.settings_service import (
+        FONT_SIZE_OPTIONS,
+        font_scale_for,
+        get_font_size_option,
+        set_font_size_option,
+    )
+    from getraenkeladen_tool.services.settings_service import set_setting, FONT_SIZE_SETTING_KEY
+
+    assert [key for key, _label, _scale in FONT_SIZE_OPTIONS] == ["normal", "gross", "sehr_gross"]
+    assert get_font_size_option(session) == "normal"
+    set_font_size_option(session, "gross")
+    assert get_font_size_option(session) == "gross"
+    assert font_scale_for("gross") > font_scale_for("normal") == 1.0
+    set_setting(session, FONT_SIZE_SETTING_KEY, "riesig")
+    assert get_font_size_option(session) == "normal"
+    assert font_scale_for("riesig") == 1.0
+
+
+def test_stylesheet_scales_every_font_size_and_leaves_normal_untouched():
+    import re
+
+    from getraenkeladen_tool.ui.theme import APP_STYLESHEET, stylesheet_for_scale
+
+    assert stylesheet_for_scale(1.0) == APP_STYLESHEET
+    bigger = stylesheet_for_scale(1.15)
+    normal_sizes = [int(size) for size in re.findall(r"font-size: (\d+)px", APP_STYLESHEET)]
+    bigger_sizes = [int(size) for size in re.findall(r"font-size: (\d+)px", bigger)]
+    assert len(normal_sizes) == len(bigger_sizes) > 20
+    assert all(big > small for small, big in zip(normal_sizes, bigger_sizes, strict=True))
+    assert "font-size: 15px" in bigger  # 13 px Grundschrift -> 15 px
+    # Nur die Schrift waechst, Abstaende und Rahmen bleiben.
+    assert re.sub(r"font-size: \d+px", "", bigger) == re.sub(r"font-size: \d+px", "", APP_STYLESHEET)
+
+
+def test_program_settings_panel_saves_font_size_and_reports_it(session):
+    _app()
+    from getraenkeladen_tool.services.settings_service import get_font_size_option
+    from getraenkeladen_tool.ui.program_settings_panel import ProgramSettingsPanel
+
+    panel = ProgramSettingsPanel(session_factory=lambda: session)
+    panel.refresh()
+    assert panel.font_size.currentData() == "normal"
+    seen: list[str] = []
+    panel.font_size_changed.connect(seen.append)
+
+    panel.font_size.setCurrentIndex(panel.font_size.findData("gross"))
+    panel.save_button.click()
+
+    assert get_font_size_option(session) == "gross"
+    assert seen == ["gross"]
+
+
+def test_settings_are_grouped_and_save_stays_visible(session):
+    """Pruefung 2026-11-14: eine lange Seite mit 17 Punkten, "Speichern" ganz unten."""
+    _app()
+    from PySide6.QtWidgets import QLabel, QScrollArea
+
+    from getraenkeladen_tool.ui.program_settings_panel import SETTINGS_SECTIONS, ProgramSettingsPanel
+
+    panel = ProgramSettingsPanel(session_factory=lambda: session)
+    titles = [label.text() for label in panel.findChildren(QLabel, "sectionTitle")]
+    for title in SETTINGS_SECTIONS:
+        assert title in titles
+    scroll = panel.findChild(QScrollArea)
+    assert scroll is not None
+    assert scroll.isAncestorOf(panel.window_size)
+    assert not scroll.isAncestorOf(panel.save_button)
+    # Zusammengehoeriges steht im selben Abschnitt.
+    assert panel.section_cards["Ablage und Sicherung"].isAncestorOf(panel.auto_backup_button)
+    assert panel.section_cards["Rechnung und Zahlung"].isAncestorOf(panel.reminder_text)
+
+
+def test_main_window_applies_font_size_to_the_whole_application(session):
+    app = _app()
+    from getraenkeladen_tool.ui.main_window import MainWindow
+    from getraenkeladen_tool.ui.theme import APP_STYLESHEET, stylesheet_for_scale
+
+    before = app.styleSheet()
+    window = MainWindow(session_factory=lambda: session)
+    try:
+        assert app.styleSheet() == before  # "Normal" fasst beim Start nichts an
+        window.program_settings_panel.font_size_changed.emit("gross")
+        assert app.styleSheet() == stylesheet_for_scale(1.15)
+        window.program_settings_panel.font_size_changed.emit("normal")
+        assert app.styleSheet() == APP_STYLESHEET
+    finally:
+        app.setStyleSheet(before)
+        window.close()

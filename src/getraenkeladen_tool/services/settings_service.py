@@ -73,6 +73,28 @@ BACKUP_TARGET_SETTING_KEY = "sicherung.zielordner"
 LAST_BACKUP_SETTING_KEY = "sicherung.letzte"
 
 
+# Schriftgroesse der Oberflaeche: (Schluessel, Anzeige, Faktor auf die Grundschrift).
+FONT_SIZE_SETTING_KEY = "oberflaeche.schriftgroesse"
+FONT_SIZE_OPTIONS: tuple[tuple[str, str, float], ...] = (
+    ("normal", "Normal", 1.0),
+    ("gross", "Groß", 1.15),
+    ("sehr_gross", "Sehr groß", 1.3),
+)
+
+
+def font_scale_for(option: str) -> float:
+    return next((scale for key, _label, scale in FONT_SIZE_OPTIONS if key == option), 1.0)
+
+
+def get_font_size_option(session: Session) -> str:
+    value = get_setting(session, FONT_SIZE_SETTING_KEY)
+    return value if value in {key for key, _label, _scale in FONT_SIZE_OPTIONS} else "normal"
+
+
+def set_font_size_option(session: Session, option: str) -> None:
+    set_setting(session, FONT_SIZE_SETTING_KEY, option)
+
+
 def get_window_size_option(session: Session) -> str:
     value = get_setting(session, WINDOW_SIZE_SETTING_KEY)
     return value if value in {key for key, _label, _size in WINDOW_SIZE_OPTIONS} else "automatisch"
@@ -180,6 +202,20 @@ def get_reminder_text(session: Session) -> str:
 
 def set_reminder_text(session: Session, text: str | None) -> None:
     set_setting(session, REMINDER_TEXT_SETTING_KEY, (text or "").strip() or None)
+
+
+# Ordner, in den jede Rechnungs-/Gutschrift-PDF zusaetzlich fuer den DATEV-Export
+# kopiert wird (Lieferscheine nie). Leer = Standard neben der Datenbank.
+DATEV_FOLDER_SETTING_KEY = "datev.ordner"
+
+
+def get_datev_folder(session: Session) -> Path | None:
+    value = get_setting(session, DATEV_FOLDER_SETTING_KEY)
+    return Path(value) if value else None
+
+
+def set_datev_folder(session: Session, path: Path | None) -> None:
+    set_setting(session, DATEV_FOLDER_SETTING_KEY, str(path) if path else None)
 
 
 def get_auto_backup_target(session: Session) -> Path | None:

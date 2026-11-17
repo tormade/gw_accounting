@@ -50,6 +50,7 @@ def heute_zu_klaeren(session: Session, today: date | None = None) -> list[Klaerp
     points += _overdue_invoices(session, today)
     points += _unassigned_articles(session)
     points += _price_deviations(session)
+    points += _abo_orders(session, today)
     points += _reminders_due(session, today)
     points += _month_end(session, today)
     points += _backup_reminder(session, today)
@@ -121,6 +122,17 @@ def monatsabschluss_pruefungen(session: Session, month: str) -> list[str]:
     return checks
 
 
+def _abo_orders(session: Session, today: date) -> list[Klaerpunkt]:
+    """Abo-Kunden mit faelliger Lieferung: Bestellungen mit den letzten Mengen vorschlagen."""
+    from .abo_service import faellige_abo_vorschlaege
+
+    count = len(faellige_abo_vorschlaege(session, today))
+    if not count:
+        return []
+    title = "1 Abo-Bestellung vorbereiten" if count == 1 else f"{count} Abo-Bestellungen vorbereiten"
+    return [Klaerpunkt("abo", title, "Abo-Kunden mit fälliger Lieferung – Bestellung mit den letzten Mengen anlegen.", "abo", None, "info")]
+
+
 def _reminders_due(session: Session, today: date) -> list[Klaerpunkt]:
     from .erinnerung_service import faellige_erinnerungen
 
@@ -151,7 +163,7 @@ def _backup_reminder(session: Session, today: date) -> list[Klaerpunkt]:
     detail = "Noch nie auf USB-Stick oder anderes Laufwerk gesichert." if last is None else (
         f"Letzte Sicherung von Hand vor {(today - last).days} Tagen."
     )
-    return [Klaerpunkt("sicherung", "Sicherung fällig", detail + " Verwaltung → Datenbank → „Jetzt sichern“.", "backup", None, "info")]
+    return [Klaerpunkt("sicherung", "Sicherung fällig", detail + " Verwaltung → Sicherung → „Jetzt sichern“.", "backup", None, "info")]
 
 
 def _open_checklist(session: Session) -> list[Klaerpunkt]:
@@ -179,7 +191,7 @@ def _old_returns(session: Session, today: date) -> list[Klaerpunkt]:
         points.append(
             Klaerpunkt(
                 "ruecklauf_alt",
-                "Rücklauf fehlt",
+                "Lieferschein ohne Rechnung",
                 f"{note.document_number} · {name} · geliefert {_german(note.delivery_date)}",
                 "document",
                 note.id,

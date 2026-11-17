@@ -33,7 +33,7 @@ def test_unknown_or_missing_status_behaves_like_open():
 
 
 def test_labels_for_display():
-    assert s.anzeige("geplant") == "Offen"
-    assert s.anzeige("lieferauftrag_erstellt") == "Lieferschein raus"
+    assert s.anzeige("geplant") == "Bestellt"
+    assert s.anzeige("lieferauftrag_erstellt") == "Geliefert"
     assert s.anzeige("fakturiert") == "Berechnet"
     assert s.sperrgrund("geplant", s.RUECKLAUF_ABRECHNEN) == "Es gibt noch keinen Lieferschein."

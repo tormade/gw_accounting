@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .components.search import passt
+from .components.search import NAME_BEGINNT, such_schluessel, trefferguete
 
 # Zusaetzliche Datenrolle fuer den sichtbaren Untertext (siehe _TwoLineDelegate).
 # Getrennt von Qt.ItemDataRole.UserRole, das bereits den Auswahlwert traegt.
@@ -34,10 +34,29 @@ class SearchableSelectItem:
     search_extra: str = ""
 
 
+def _rank(item: SearchableSelectItem, search_text: str) -> int | None:
+    return trefferguete(search_text, item.label, item.detail, item.search_extra)
+
+
 def filter_searchable_items(items: Iterable[SearchableSelectItem], search_text: str) -> list[SearchableSelectItem]:
+    """Treffer zur Suche, das Beste zuerst: genau so benannt, beginnt so, Wort beginnt so, enthaelt.
+
+    Gruppen (z. B. "Empfohlen fuer diesen Kunden" vor "Alle Artikel") behalten ihre
+    Reihenfolge; sortiert wird innerhalb der Gruppe (Rueckmeldung 2026-11-08).
+    """
+    items = list(items)
     if not search_text.strip():
-        return list(items)
-    return [item for item in items if passt(search_text, item.label, item.detail, item.search_extra)]
+        return items
+    group_order: dict[str, int] = {}
+    for item in items:
+        group_order.setdefault(item.group, len(group_order))
+    ranked = []
+    for item in items:
+        rank = _rank(item, search_text)
+        if rank is not None:
+            ranked.append((group_order[item.group], rank, such_schluessel(item.label), item))
+    ranked.sort(key=lambda entry: entry[:3])
+    return [entry[3] for entry in ranked]
 
 
 def _alpha_group(label: str) -> str:
@@ -146,8 +165,13 @@ class SearchableSelect(QWidget):
         show_subtitle: bool = False,
         group_alphabetically: bool = False,
         list_height: int | None = None,
+        expand_on_typing: bool = False,
     ) -> None:
         super().__init__()
+        # True: Die Trefferliste klappt erst beim Tippen oder beim Klick ins Feld auf.
+        # Fuer Stellen, an denen die immer offene Liste nur Platz kostet (Artikel
+        # hinzufuegen in der Bestellung, Pruefung 2026-11-14).
+        self.expand_on_typing = expand_on_typing
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         # Standardmaessig aus: Produkt-/Belegsuche sehen und verhalten sich damit
         # exakt wie bisher. Nur Kundenauswahl-Stellen schalten das gezielt ein.
@@ -180,8 +204,12 @@ class SearchableSelect(QWidget):
         self.result_list.itemDoubleClicked.connect(self._select_item)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt-Signatur
+        if obj is self.search_input and self.expand_on_typing and event.type() == QEvent.Type.MouseButtonPress:
+            self.show_all()
         if obj is self.search_input and event.type() == QEvent.Type.KeyPress:
             key = event.key()
+            if key == Qt.Key.Key_Down and self.expand_on_typing and not self._is_expanded():
+                self.show_all()
             if key in (Qt.Key.Key_Down, Qt.Key.Key_Up) and self._is_expanded():
                 self._move_highlight(1 if key == Qt.Key.Key_Down else -1)
                 return True
@@ -317,17 +345,30 @@ class SearchableSelect(QWidget):
             return [(item, item.group) for item in matches]
         if text.strip():
             # Waehrend aktiv gesucht wird, zaehlt Relevanz - keine Buchstaben-
-            # Abschnitte, die die (ohnehin kurze) Trefferliste zerstueckeln wuerden.
-            return [(item, "") for item in matches]
+            # Abschnitte. Gibt es beides, trennt eine Ueberschrift die Namen, die mit
+            # dem Suchtext beginnen, von den weiteren Treffern.
+            starts = [_rank(item, text) <= NAME_BEGINNT for item in matches]
+            if all(starts) or not any(starts):
+                return [(item, "") for item in matches]
+            heading = f"Beginnt mit „{text.strip()}“"
+            return [(item, heading if begins else "Weitere Treffer") for item, begins in zip(matches, starts)]
         # Zum Durchstoebern (leeres Suchfeld) alphabetisch sortieren, damit die
         # Buchstaben-Abschnitte tatsaechlich zusammenhaengend erscheinen - die
         # Reihenfolge von set_items() wird hier bewusst nicht vorausgesetzt.
         ordered = sorted(matches, key=lambda item: item.label.casefold())
         return [(item, _alpha_group(item.label)) for item in ordered]
 
+    def show_all(self) -> None:
+        """Liste aufklappen, auch ohne Suchtext (Klick ins Feld, Pfeil nach unten)."""
+        if self._current_value is None and not self._is_expanded():
+            self._expand_result_list()
+
     def _filter_items(self, text: str) -> None:
         self.result_list.clear()
-        self._expand_result_list()
+        if self.expand_on_typing and not text.strip():
+            self._collapse_result_list()
+        else:
+            self._expand_result_list()
         self.help_label.setText("Treffer in der Liste anklicken." if text.strip() else "Aus Liste wählen oder Namen tippen.")
         matches = filter_searchable_items(self._items, text)
         current_group = None

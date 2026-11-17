@@ -195,12 +195,16 @@ def test_overview_shows_points_and_opens_the_target(session, tmp_path, monkeypat
     panel = window.work_start_panel
     panel.refresh()
     titles = [panel.clarify_table.item(row, 0).text() for row in range(panel.clarify_table.rowCount())]
-    assert "Rücklauf fehlt" in titles
+    # Der lange liegende Lieferschein steht rot in der Liste daneben, nicht ein zweites Mal hier.
+    assert "Lieferschein ohne Rechnung" not in titles
+    assert panel.late_return_rows() == [0]
 
-    panel.open_clarify_point(titles.index("Rücklauf fehlt"))
+    panel.returns_table.selectRow(0)
+    panel.open_return_button.click()
 
     assert window.navigation.currentRow() == MAIN_TABS.index("Lieferscheine")
-    assert window.delivery_note_card.current_id == note.id
+    assert window.return_invoice_panel.current_order_id == order.id
+    assert note.id
     window.close()
 
 

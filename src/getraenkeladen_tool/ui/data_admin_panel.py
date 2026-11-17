@@ -25,6 +25,7 @@ from ..config import AppConfig
 from ..models import Base
 from ..services import data_admin_service
 from ..services.backup_service import BackupError, create_manual_backup, restore_backup
+from ..services.arbeitsplatz_service import MehrplatzFehler, auf_nas_umziehen, mit_nas_verbinden, wieder_lokal
 from ..services.settings_service import (
     BACKUP_TARGET_SETTING_KEY,
     LAST_BACKUP_SETTING_KEY,
@@ -41,6 +42,20 @@ from .layouts import bind_table_height, ContentSurface, PageHeader, WorkspaceCar
 ORDER_COLUMNS = ("Bestellnummer", "Kunde", "Bestelldatum", "Lieferdatum", "Status", "Positionen", "Belege")
 DOCUMENT_COLUMNS = ("Art", "Belegnummer", "Kunde", "Lieferdatum", "Offene Posten")
 RESET_CONFIRM_WORD = "LÖSCHEN"
+# Seitentitel und Untertitel je Ansicht (Kachel "Sicherung" bzw. "Daten löschen").
+MODE_TITLES = {
+    "sicherung": (
+        "Sicherung & mehrere PCs",
+        "Datenbank sichern oder eine Sicherung zurückholen. Darunter: mehrere PCs mit einer "
+        "gemeinsamen Datenbank auf der NAS.",
+    ),
+    "datenbank": (
+        "Daten löschen & zurücksetzen",
+        "Bestellungen, Rechnungen und Lieferscheine direkt aus der Datenbank löschen "
+        "oder die Datenbank vollständig zurücksetzen. Diese Aktionen können nicht "
+        "rückgängig gemacht werden.",
+    ),
+}
 DATA_ADMIN_HELP_TEXT = (
     "Oben: eine einzelne Bestellung oder einen einzelnen Beleg markieren und löschen "
     "(zugehörige Rechnungen/Lieferscheine bzw. offene Posten werden mitgelöscht).\n\n"
@@ -50,7 +65,7 @@ DATA_ADMIN_HELP_TEXT = (
     "Beide sind extra abgesichert: erst eine Rückfrage, dann muss \"LÖSCHEN\" eingetippt "
     "werden. Excel-/PDF-Dateien im Kundenordner bleiben in jedem Fall erhalten - nur die "
     "Datenbank wird geändert.\n\n"
-    "Sicherung: Bei jedem Start legt das Programm selbst eine Kopie an. \"Jetzt sichern …\" "
+    "Sicherung (eigene Kachel „Sicherung & mehrere PCs“): Bei jedem Start legt das Programm selbst eine Kopie an. \"Jetzt sichern …\" "
     "schreibt zusätzlich eine ZIP-Datei an einen Ort Ihrer Wahl, am besten auf einen "
     "USB-Stick oder ein anderes Laufwerk. \"Sicherung zurückholen …\" ersetzt die Datenbank "
     "durch eine solche Sicherung; der aktuelle Stand wird vorher gesichert.\n\n"
@@ -93,18 +108,16 @@ class DataAdminPanel(QWidget):
         header_actions_layout.setSpacing(8)
         header_actions_layout.addWidget(self.back_button)
         header_actions_layout.addWidget(self.help_button)
-        layout.addWidget(
-            PageHeader(
-                "Datenbank & Zurücksetzen",
-                "Bestellungen, Rechnungen und Lieferscheine direkt aus der Datenbank löschen "
-                "oder die Datenbank vollständig zurücksetzen. Diese Aktionen können nicht "
-                "rückgängig gemacht werden.",
-                header_actions,
-            )
-        )
+        self.page_header = PageHeader(*MODE_TITLES["datenbank"], header_actions)
+        layout.addWidget(self.page_header)
 
-        layout.addWidget(self._info_card())
-        layout.addWidget(self._backup_card())
+        self.info_card = self._info_card()
+        self.backup_card = self._backup_card()
+        self.mehrplatz_card = self._mehrplatz_card()
+        layout.addWidget(self.info_card)
+        # Sicherung zuerst: das braucht man regelmaessig, den Umzug auf die NAS einmal.
+        layout.addWidget(self.backup_card)
+        layout.addWidget(self.mehrplatz_card)
 
         refresh_button = QPushButton("Aktualisieren")
         refresh_button.setObjectName("refreshDataAdminButton")
@@ -126,6 +139,7 @@ class DataAdminPanel(QWidget):
         order_actions.addStretch()
         orders_card.layout.addLayout(order_actions)
         layout.addWidget(orders_card)
+        self.orders_card = orders_card
 
         documents_card = WorkspaceCard(
             "Rechnungen & Lieferscheine",
@@ -142,6 +156,7 @@ class DataAdminPanel(QWidget):
         document_actions.addStretch()
         documents_card.layout.addLayout(document_actions)
         layout.addWidget(documents_card)
+        self.documents_card = documents_card
 
         danger_card = WorkspaceCard(
             "Datenbank zurücksetzen",
@@ -169,6 +184,8 @@ class DataAdminPanel(QWidget):
         )
         danger_card.layout.addWidget(self.reset_all_button)
         layout.addWidget(danger_card)
+        self.danger_card = danger_card
+        self.refresh_button = refresh_button
 
         refresh_row = QHBoxLayout()
         refresh_row.addWidget(refresh_button)
@@ -184,12 +201,28 @@ class DataAdminPanel(QWidget):
         self.order_table.itemSelectionChanged.connect(self._update_buttons)
         self.document_table.itemSelectionChanged.connect(self._update_buttons)
         self._update_buttons()
+        self.mode = "datenbank"
+        self.show_mode("datenbank")
+
+    def show_mode(self, mode: str) -> None:
+        """Dieselbe Seite fuer zwei Kacheln: "sicherung" oder "datenbank" (Loeschen).
+
+        Die Sicherung lag hinter der roten Kachel zum Loeschen - wer sichern wollte,
+        musste an den gefaehrlichsten Knoepfen vorbei (Pruefung 2026-11-14).
+        """
+        self.mode = mode if mode in MODE_TITLES else "datenbank"
+        backup = self.mode == "sicherung"
+        self.page_header.set_title(*MODE_TITLES[self.mode])
+        for card in (self.backup_card, self.mehrplatz_card):
+            card.setVisible(backup)
+        for widget in (self.orders_card, self.documents_card, self.danger_card, self.refresh_button):
+            widget.setVisible(not backup)
 
     # -- Aufbau ------------------------------------------------------------
     def _info_card(self) -> WorkspaceCard:
         card = WorkspaceCard(
             "Diese Datenbank wird bearbeitet",
-            "Das Programm arbeitet mit einer lokalen SQLite-Datei. Alle Bestellungen, Belege "
+            "Das Programm arbeitet mit einer SQLite-Datei. Alle Bestellungen, Belege "
             "und Stammdaten liegen dort in Tabellen.",
         )
         db_path = str(self.config.database_path) if self.config is not None else "unbekannt"
@@ -203,6 +236,129 @@ class DataAdminPanel(QWidget):
         tables_label.setWordWrap(True)
         card.layout.addWidget(tables_label)
         return card
+
+    def _mehrplatz_card(self) -> WorkspaceCard:
+        card = WorkspaceCard(
+            "Mehrere Arbeitsplätze (NAS)",
+            "Mehrere PCs arbeiten mit denselben Daten, wenn die Datenbank zentral auf der NAS liegt. "
+            "Am ersten PC einmal „Auf die NAS umziehen“, an jedem weiteren PC „Mit gemeinsamer "
+            "Datenbank verbinden“. Danach startet das Programm neu.",
+        )
+        shared = self.config is not None and self.config.shared
+        self.mehrplatz_status_label = QLabel(
+            "Dieser PC arbeitet mit der <b>gemeinsamen Datenbank</b> auf der NAS."
+            if shared
+            else "Dieser PC arbeitet mit seiner <b>eigenen Datenbank</b> (nur hier)."
+        )
+        self.mehrplatz_status_label.setWordWrap(True)
+        card.layout.addWidget(self.mehrplatz_status_label)
+        self.move_to_nas_button = QPushButton("Auf die NAS umziehen …")
+        set_button_role(self.move_to_nas_button, "primary")
+        self.move_to_nas_button.clicked.connect(self.move_to_nas)
+        self.connect_nas_button = QPushButton("Mit gemeinsamer Datenbank verbinden …")
+        set_button_role(self.connect_nas_button, "secondary")
+        self.connect_nas_button.clicked.connect(self.connect_to_nas)
+        self.back_to_local_button = QPushButton("Wieder nur auf diesem PC arbeiten …")
+        set_button_role(self.back_to_local_button, "quiet")
+        self.back_to_local_button.clicked.connect(self.back_to_local)
+        self.move_to_nas_button.setVisible(not shared)
+        self.connect_nas_button.setVisible(not shared)
+        self.back_to_local_button.setVisible(shared)
+        actions = QHBoxLayout()
+        actions.addWidget(self.move_to_nas_button)
+        actions.addWidget(self.connect_nas_button)
+        actions.addWidget(self.back_to_local_button)
+        actions.addStretch()
+        card.layout.addLayout(actions)
+        card.layout.addWidget(
+            self._hint(
+                "Wichtig: Den Ordner als Netzwerkpfad wählen (z. B. \\\\NAS\\Getraenke\\Daten), nicht über einen "
+                "Laufwerksbuchstaben, der nicht auf jedem PC gleich ist. Auch der Ablageordner mit den "
+                "Kundenordnern (Verwaltung → Einstellungen) muss auf der NAS liegen, damit alle PCs die "
+                "Excel- und PDF-Dateien sehen. Alle PCs immer auf dieselbe Programmversion aktualisieren."
+            )
+        )
+        return card
+
+    def ask_nas_folder(self, title: str) -> Path | None:
+        folder = QFileDialog.getExistingDirectory(self, title, str(Path.home()))
+        return Path(folder) if folder else None
+
+    def move_to_nas(self) -> None:
+        if self.config is None:
+            return
+        folder = self.ask_nas_folder("Leeren Ordner auf der NAS wählen")
+        if folder is None:
+            return
+        message = (
+            f"Die Datenbank dieses PCs wird in diesen Ordner kopiert:\n\n{folder}\n\n"
+            "Danach arbeitet dieser PC nur noch mit der Datenbank dort. Die weiteren PCs anschließend "
+            "mit „Mit gemeinsamer Datenbank verbinden“ auf denselben Ordner zeigen lassen.\n\n"
+            "Das Programm wird danach beendet und muss neu gestartet werden."
+        )
+        if not self._confirm("Auf die NAS umziehen", message):
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            target = auf_nas_umziehen(self.config, folder)
+        except MehrplatzFehler as error:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "Umzug nicht möglich", str(error))
+            return
+        QApplication.restoreOverrideCursor()
+        self._restart_after_switch(f"Die Datenbank liegt jetzt hier:\n{target}")
+
+    def connect_to_nas(self) -> None:
+        if self.config is None:
+            return
+        folder = self.ask_nas_folder("Ordner mit der gemeinsamen Datenbank wählen")
+        if folder is None:
+            return
+        message = (
+            f"Diesen PC mit der gemeinsamen Datenbank verbinden?\n\n{folder}\n\n"
+            "Die eigene Datenbank dieses PCs wird danach nicht mehr benutzt (sie bleibt als Datei erhalten). "
+            "Das Programm wird beendet und muss neu gestartet werden."
+        )
+        if not self._confirm("Mit gemeinsamer Datenbank verbinden", message):
+            return
+        try:
+            target = mit_nas_verbinden(self.config.base_dir, folder)
+        except MehrplatzFehler as error:
+            QMessageBox.warning(self, "Verbinden nicht möglich", str(error))
+            return
+        self._restart_after_switch(f"Dieser PC arbeitet jetzt mit:\n{target}")
+
+    def back_to_local(self) -> None:
+        if self.config is None:
+            return
+        message = (
+            "Den aktuellen Stand der gemeinsamen Datenbank auf diesen PC kopieren und ab dann nur hier arbeiten?\n\n"
+            "Gedacht für den Notfall (NAS defekt) oder zum Rückbau. Die anderen PCs arbeiten weiter mit der NAS – "
+            "was dort danach erfasst wird, fehlt auf diesem PC.\n\n"
+            "Das Programm wird danach beendet und muss neu gestartet werden."
+        )
+        if not self._confirm("Wieder nur auf diesem PC arbeiten", message):
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            target = wieder_lokal(self.config)
+        except MehrplatzFehler as error:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "Nicht möglich", str(error))
+            return
+        QApplication.restoreOverrideCursor()
+        self._restart_after_switch(f"Dieser PC arbeitet jetzt wieder mit seiner eigenen Datenbank:\n{target}")
+
+    def _restart_after_switch(self, text: str) -> None:
+        QMessageBox.information(self, "Neu starten", f"{text}\n\nDas Programm wird jetzt beendet – bitte neu starten.")
+        window = self.window()
+        app = QApplication.instance()
+        # Bricht jemand das Schliessen ab (ungespeicherte Bestellung), nicht hart beenden.
+        if window is not None and window is not self and not window.close():
+            report(self, "Bitte die offene Arbeit speichern und das Programm dann neu starten.", "warning")
+            return
+        if app is not None:
+            app.quit()
 
     def _backup_card(self) -> WorkspaceCard:
         card = WorkspaceCard(
@@ -462,7 +618,7 @@ class DataAdminPanel(QWidget):
         return bool(locked)
 
     def show_help(self) -> None:
-        QMessageBox.information(self, "Hilfe: Datenbank & Zurücksetzen", DATA_ADMIN_HELP_TEXT)
+        QMessageBox.information(self, f"Hilfe: {MODE_TITLES[self.mode][0]}", DATA_ADMIN_HELP_TEXT)
 
     def reset_transactional_data(self) -> None:
         if self._refuse_reset_if_locked():
@@ -600,6 +756,8 @@ class DataAdminPanel(QWidget):
             "Der aktuelle Stand wird vorher automatisch gesichert. Die Dateien in den Kundenordnern "
             "werden nicht verändert.\n\nDanach muss das Programm neu gestartet werden."
         )
+        if self.config.shared:
+            message += "\n\nGemeinsame Datenbank: Vorher das Programm auf allen anderen PCs schließen!"
         if not self._confirm("Sicherung zurückholen", message):
             return
         try:

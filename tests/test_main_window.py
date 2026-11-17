@@ -19,7 +19,9 @@ def _app():
     return QApplication.instance() or QApplication([])
 
 
-def _wait_until(predicate, timeout_seconds: float = 2.0) -> None:
+# Obergrenze, nicht Wartezeit: Auf langsamen Windows-Testrechnern dauerte der
+# Hintergrund-Import laenger als 2 s (Lauf 41869837722).
+def _wait_until(predicate, timeout_seconds: float = 15.0) -> None:
     app = _app()
     deadline = time.monotonic() + timeout_seconds
     while not predicate() and time.monotonic() < deadline:
@@ -314,7 +316,7 @@ def test_order_and_document_workspaces_use_named_layout_regions():
     assert "ContentSurface" in order_source
     assert "WorkspaceCard" in order_source
     assert "orderEditorWorkspace" in order_source
-    assert 'setObjectName("totalBar")' in order_source
+    assert 'setObjectName("pageFooter")' in order_source
     assert "ContentSurface" in document_source
     assert "WorkspaceCard" in document_source
     assert "tableSearchField" in document_source
@@ -482,24 +484,24 @@ def test_order_tab_exposes_guided_order_actions():
         "copyOrderButton": "Als neue Bestellung kopieren",
         "refreshOrderDataButton": "Daten neu laden",
         "suggestOrderNumberButton": "Vorschlagen",
-        "addOrderLineButton": "Position hinzufügen",
-        "removeOrderLineButton": "Position entfernen",
-        "addDepositReturnButton": "Pfand-Rückgabe eintragen",
-        "removeDepositReturnButton": "Pfand-Rückgabe entfernen",
+        "addOrderLineButton": "Hinzufügen",
+        "removeOrderLineButton": "Markierten Artikel entfernen",
         "saveOrderButton": "Bestellung speichern",
-        "createDeliveryNoteFromOrderButton": "Lieferschein erstellen",
+        "createDeliveryNoteFromOrderButton": "Speichern und Lieferschein erstellen",
         "createInvoiceFromOrderButton": "Rechnung erstellen",
     }
+    # Artikel und Leergut als getrennte Bereiche (Rueckmeldung 2026-11-08).
     assert ORDER_PANEL_SECTIONS == (
         "Kunde und Lieferdatum",
-        "Mengen erfassen",
-        "Abschluss",
+        "Artikel (Vollgut)",
+        "↩ Leergut zurück",
     )
     assert "Kunde und Lieferdatum" in ORDER_HELP_TEXT
-    assert "Mengen erfassen" in ORDER_HELP_TEXT
+    assert "Artikel (Vollgut)" in ORDER_HELP_TEXT
+    assert "Leergut zurück" in ORDER_HELP_TEXT
     assert ORDER_GUIDANCE_STEPS == (
         "Kunde suchen und letzte Mengen als Vorlage sehen.",
-        "Neue Mengen, neue Artikel und Pfand-Rückgabe erfassen.",
+        "Neue Mengen und Artikel erfassen, Leergut getrennt darunter.",
         "Bestellung speichern und danach den Lieferschein erstellen.",
     )
     assert ORDER_CONTEXT_ACTIONS == {
@@ -702,6 +704,7 @@ def test_customer_tab_exposes_master_data_actions():
         "loadCustomerButton": "Auswahl bearbeiten",
         "archiveCustomerButton": "Kunde archivieren",
         "restoreCustomerButton": "Kunde wiederherstellen",
+        "mergeCustomerButton": "Zusammenführen …",
         "chooseCustomerFolderButton": "Ordner wählen",
     }
     assert CUSTOMER_PANEL_SECTIONS == ("1. Kunden erfassen", "2. Bestehende Kunden prüfen")
@@ -902,7 +905,7 @@ def test_order_manage_actions_open_delivery_or_invoice_with_selected_order():
 
     assert "delivery_note_requested = Signal(int)" in order_source
     assert "invoice_requested = Signal(int)" in order_source
-    assert '"createDeliveryNoteFromOrderButton": "Lieferschein erstellen"' in order_source
+    assert '"createDeliveryNoteFromOrderButton": begriffe.SPEICHERN_UND_LIEFERSCHEIN' in order_source
     assert '"createInvoiceFromOrderButton": "Rechnung erstellen"' in order_source
     assert "self.create_delivery_note_button.clicked.connect(self.request_delivery_note_for_selected_order)" in order_source
     assert "self.create_invoice_button.clicked.connect(self.request_invoice_for_selected_order)" in order_source

@@ -302,7 +302,8 @@ content_shot("50_verwaltung")
 for key, name in (("Kunden", "51_v_kunden"), ("Artikel", "53_v_artikel"), ("Prüfpunkte", "55_v_pruefpunkte"),
                   ("Import", "56_v_import"), ("Belegarchiv", "57_v_belegarchiv"), ("Firmendaten", "58_v_firmendaten"),
                   ("Datenpflege", "59_v_datenpflege"), ("Auswertungen", "60_v_auswertungen"),
-                  ("Einstellungen", "61_v_einstellungen"), ("Datenbank", "62_v_datenbank")):
+                  ("Einstellungen", "61_v_einstellungen"), ("Datenbank", "62_v_datenbank"),
+                  ("Sicherung", "63_v_sicherung")):
     go("Verwaltung")
     window.open_management_section(key)
     content_shot(name, 1.8)

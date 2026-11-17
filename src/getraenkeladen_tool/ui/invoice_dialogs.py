@@ -24,16 +24,32 @@ from ..kern.regeln.zahlung import ist_sepa, ist_ueberweisung
 from ..services.report_service import PAYMENT_METHODS, WRITE_OFF_REASONS
 from .components.format import euro as _euro
 from .date_input import DateInput
+from .components.screen_fit import keep_on_screen
 from .layouts import configure_form_layout, set_button_role
 
 
 def ask_payment(
-    parent: QWidget, document_number: str, remaining_cents: int, default_method: str | None = None
+    parent: QWidget,
+    document_number: str,
+    remaining_cents: int,
+    default_method: str | None = None,
+    customer_name: str | None = None,
 ) -> tuple[int, str, str | None, str | None, str | None] | None:
     """(Betrag, Datum, Notiz, Zahlungsart, Grund fuer ausgebuchten Rest oder None)."""
     dialog = QDialog(parent)
     dialog.setWindowTitle(f"Zahlung zu {document_number}")
+    # Nicht zu schmal, und oben steht, worum es geht: Rechnung, Kunde, offener Betrag.
+    dialog.setMinimumWidth(440)
     layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(22, 20, 22, 18)
+    layout.setSpacing(12)
+    title = QLabel(f"Zahlung zu Rechnung {document_number}")
+    title.setObjectName("sectionTitle")
+    layout.addWidget(title)
+    context = QLabel(" · ".join(part for part in (customer_name, f"noch offen {_euro(remaining_cents)}") if part))
+    context.setObjectName("sectionSubtitle")
+    context.setWordWrap(True)
+    layout.addWidget(context)
     form = QFormLayout()
     configure_form_layout(form)
     amount = QLineEdit(f"{remaining_cents / 100:.2f}".replace(".", ","))
@@ -50,8 +66,10 @@ def ask_payment(
     form.addRow("Zahlungsart", method)
     form.addRow("Notiz", note)
     layout.addLayout(form)
-    hint = QLabel(f"Noch offen: {_euro(remaining_cents)}")
+    # Zeile fuer Eingabefehler; der offene Betrag steht schon oben.
+    hint = QLabel("")
     hint.setObjectName("muted")
+    hint.setVisible(False)
     layout.addWidget(hint)
     # Differenz-Behandlung wie Odoo: Rest offen lassen oder mit Grund ausbuchen.
     difference_row = QHBoxLayout()
@@ -82,9 +100,11 @@ def ask_payment(
     set_button_role(save, "primary")
     cancel = QPushButton("Abbrechen")
     set_button_role(cancel, "quiet")
+    # Reihenfolge wie in den anderen Dialogen: Hauptaktion links, Abbrechen rechts.
     buttons.addWidget(save)
     buttons.addStretch()
     buttons.addWidget(cancel)
+    save.setDefault(True)
     layout.addLayout(buttons)
     result: list[tuple] = []
 
@@ -93,9 +113,11 @@ def ask_payment(
             cents = parse_euro_cents(amount.text())
         except ValueError as error:
             hint.setText(str(error))
+            hint.setVisible(True)
             return
         if cents <= 0:
             hint.setText("Bitte einen Betrag größer 0 eingeben.")
+            hint.setVisible(True)
             return
         result.append(
             (
@@ -110,6 +132,7 @@ def ask_payment(
 
     save.clicked.connect(accept)
     cancel.clicked.connect(dialog.reject)
+    keep_on_screen(dialog)
     dialog.exec()
     return result[0] if result else None
 
@@ -160,6 +183,7 @@ def ask_credit_note_number(parent: QWidget, invoice_number: str, amount: str, cu
 
     confirm.clicked.connect(accept)
     cancel.clicked.connect(dialog.reject)
+    keep_on_screen(dialog)
     dialog.exec()
     return chosen[0] if chosen else None
 

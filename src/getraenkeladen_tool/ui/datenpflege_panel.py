@@ -38,6 +38,7 @@ from ..services.datenpflege_service import (
 from ..services.settings_service import get_calls_per_day, get_deposit_stages, set_calls_per_day, set_deposit_stages
 from .components.data_table import DataTable, configure_columns
 from .components.message_bar import report
+from .components.screen_fit import fit_to_screen
 from .date_input import to_display_date
 from .layouts import ContentSurface, PageHeader, WorkspaceCard, bind_table_height, set_button_role
 
@@ -51,7 +52,7 @@ class PreviewDialog(QDialog):
     def __init__(self, parent, title: str, intro: str, headers: tuple[str, ...], rows: list[tuple[str, ...]]) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
-        self.resize(760, 520)
+        fit_to_screen(self, 760, 520)
         layout = QVBoxLayout(self)
         label = QLabel(intro)
         label.setWordWrap(True)
@@ -66,7 +67,10 @@ class PreviewDialog(QDialog):
         layout.addWidget(table, 1)
         buttons = QDialogButtonBox()
         self.apply_button = buttons.addButton("Übernehmen", QDialogButtonBox.ButtonRole.AcceptRole)
-        buttons.addButton("Abbrechen", QDialogButtonBox.ButtonRole.RejectRole)
+        cancel_button = buttons.addButton("Abbrechen", QDialogButtonBox.ButtonRole.RejectRole)
+        # Ohne Rolle wirkten die Knoepfe wie reiner Text (Windows-Pruefung 2026-11-04).
+        set_button_role(self.apply_button, "primary")
+        set_button_role(cancel_button, "quiet")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -78,11 +82,11 @@ class DepositStagesDialog(QDialog):
     def __init__(self, parent, candidates: list[tuple[int, int]], current: tuple[int, ...]) -> None:
         super().__init__(parent)
         self.setWindowTitle("Pfandstufen festlegen")
-        self.resize(460, 520)
+        fit_to_screen(self, 460, 520)
         layout = QVBoxLayout(self)
         intro = QLabel(
             "Diese Pfandbeträge kommen im Artikelstamm vor. Angehakte Beträge stehen bei "
-            "„Pfand zurück“ zur Auswahl; ungewöhnliche Werte (z. B. Kiste + Flaschen) besser weglassen."
+            "„Leergut zurück“ zur Auswahl; ungewöhnliche Werte (z. B. Kiste + Flaschen) besser weglassen."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -97,8 +101,8 @@ class DepositStagesDialog(QDialog):
             self.stage_list.addItem(item)
         layout.addWidget(self.stage_list, 1)
         buttons = QDialogButtonBox()
-        buttons.addButton("Speichern", QDialogButtonBox.ButtonRole.AcceptRole)
-        buttons.addButton("Abbrechen", QDialogButtonBox.ButtonRole.RejectRole)
+        set_button_role(buttons.addButton("Speichern", QDialogButtonBox.ButtonRole.AcceptRole), "primary")
+        set_button_role(buttons.addButton("Abbrechen", QDialogButtonBox.ButtonRole.RejectRole), "quiet")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -175,7 +179,7 @@ class DatenpflegePanel(QWidget):
         helpers.layout.addLayout(self._helper_row("Zahlart aus den Kunden-Excel-Dateien", self.payment_label, self.payment_button))
         self.deposit_label = QLabel("–")
         self.deposit_button = self._helper_button("Pfandstufen …", self.choose_deposit_stages)
-        helpers.layout.addLayout(self._helper_row("Pfandstufen für „Pfand zurück“", self.deposit_label, self.deposit_button))
+        helpers.layout.addLayout(self._helper_row("Pfandstufen für „Leergut zurück“", self.deposit_label, self.deposit_button))
         layout.addWidget(helpers)
         layout.addStretch()
 

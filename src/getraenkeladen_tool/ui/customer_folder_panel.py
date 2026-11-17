@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from .components.format import LEER, euro
+from ..kern.regeln import begriffe
 from ..kern.regeln import status as status_regeln
 from ..services.customer_assortment_service import CustomerAssortmentRow, list_customer_assortment_with_order_fallback
 from ..services.automation_service import (
@@ -49,7 +50,10 @@ from .searchable_select import SearchableSelect
 
 FOLDER_FILE_COLUMNS = ("Datei", "Art", "Aktion")
 ORDER_COLUMNS = ("Bestellung", "Lieferdatum", "Status")
-ASSORTMENT_COLUMNS = ("Artikel", "Letzte Menge", "Neuer Preis", "Pfand", "Hinweis")
+# "Preis aktuell" wie in der Bestellerfassung - "Neuer Preis" klang nach einer Preisaenderung.
+ASSORTMENT_COLUMNS = ("Artikel", "Letzte Menge", "Preis aktuell", "Pfand", "Hinweis")
+# Steht fuer alle Zeilen schon in der Zeile ueber der Tabelle.
+HINT_SHOWN_ABOVE = "aus letzter Bestellung"
 CONTACT_COLUMNS = ("Datum", "Ergebnis", "Notiz", "Nächster Kontakt")
 CUSTOMER_FOLDER_HELP_TEXT = (
     "Oben suchen oder aus der Liste wählen - auch nach Adresse, Telefon oder Ansprechpartner.\n\n"
@@ -299,7 +303,7 @@ class CustomerFolderPanel(QWidget):
                 ("Kontakt", self.customer_contact_label),
                 ("Zahlart", self.customer_payment_label),
                 ("Lieferhinweise", self.customer_delivery_notes_label),
-                ("Ablage", self.customer_folder_label),
+                ("Kundenordner", self.customer_folder_label),
                 ("Belege", self.customer_documents_label),
                 ("Offene Rechnungen", self.customer_invoice_warning_label),
                 ("Wiedervorlage", self.customer_follow_up_label),
@@ -331,6 +335,7 @@ class CustomerFolderPanel(QWidget):
             action_row.addWidget(button)
         fields_section.layout.addLayout(action_row)
         layout.addWidget(fields_section)
+        self.fields_section = fields_section
 
         self.customer_context_tabs = QTabWidget()
         self.customer_context_tabs.setUsesScrollButtons(False)
@@ -364,8 +369,12 @@ class CustomerFolderPanel(QWidget):
         tabs_section = CardSection()
         tabs_section.layout.addWidget(self.customer_context_tabs)
         layout.addWidget(tabs_section, 1)
+        self.tabs_section = tabs_section
 
         layout.addWidget(self.status_label)
+        # Nimmt den freien Platz, solange die Kundendetails ausgeblendet sind.
+        layout.addStretch()
+        self._set_details_visible(False)
 
         self.customer_select.selection_changed.connect(self.load_selected_customer)
         self.files_table.itemSelectionChanged.connect(self.update_action_state)
@@ -432,7 +441,8 @@ class CustomerFolderPanel(QWidget):
 
     def _start_customer_loading(self, customer_id: int) -> None:
         if self.current_customer_id is not None and self.current_customer_id != customer_id:
-            self.clear_customer_context("Kundenwechsel wird vorbereitet.")
+            # Beim Wechsel bleiben die Karten stehen, sonst flackert die Seite.
+            self.clear_customer_context("Kundenwechsel wird vorbereitet.", keep_details=True)
         self._loading_customer_id = customer_id
         self._set_customer_loading(True)
         if not self._customer_load_task.start(
@@ -524,7 +534,18 @@ class CustomerFolderPanel(QWidget):
             self.inspector.set_heading("Wird geladen …", "Kundendaten und Kundenordner werden gelesen.")
         self.update_action_state()
 
-    def clear_customer_context(self, message: str) -> None:
+    def _set_details_visible(self, visible: bool) -> None:
+        """Felder und Reiter nur zeigen, wenn ein Kunde gewaehlt ist.
+
+        Vorher standen vor der Auswahl acht Striche und eine leere Tabelle da
+        (Pruefung 2026-11-14).
+        """
+        self.fields_section.setVisible(visible)
+        self.tabs_section.setVisible(visible)
+
+    def clear_customer_context(self, message: str, keep_details: bool = False) -> None:
+        if not keep_details:
+            self._set_details_visible(False)
         self.current_customer_id = None
         self.contacts_table.setRowCount(0)
         self.current_folder_path = None
@@ -563,6 +584,7 @@ class CustomerFolderPanel(QWidget):
         excel_previews: tuple[CustomerFolderExcelPreview, ...] = (),
         invoice_warning: CustomerInvoiceWarning | None = None,
     ) -> None:
+        self._set_details_visible(True)
         self.current_customer_id = snapshot.customer.id
         self.current_folder_path = snapshot.folder_path
         self.current_folder_exists = snapshot.folder_exists
@@ -588,7 +610,12 @@ class CustomerFolderPanel(QWidget):
 
         self.assortment_table.setRowCount(len(assortment_rows))
         self.customer_context_tabs.setCurrentIndex(0)
+        hints = []
         for row, item in enumerate(assortment_rows):
+            hint = item.price_warning_text or ("Prüfen" if item.needs_review else "")
+            if hint == HINT_SHOWN_ABOVE:
+                hint = "Prüfen" if item.needs_review else ""
+            hints.append(hint)
             self._set_row(
                 self.assortment_table,
                 row,
@@ -597,9 +624,11 @@ class CustomerFolderPanel(QWidget):
                     str(item.last_quantity),
                     self._money(item.current_price_cents),
                     self._money(item.current_deposit_cents),
-                    item.price_warning_text or ("Prüfen" if item.needs_review else ""),
+                    hint,
                 ),
             )
+        # Ohne Hinweis keine leere Spalte.
+        self.assortment_table.setColumnHidden(len(ASSORTMENT_COLUMNS) - 1, not any(hints))
 
         folder_status = "vorhanden" if snapshot.folder_exists else "fehlt"
         customer = snapshot.customer
@@ -619,12 +648,12 @@ class CustomerFolderPanel(QWidget):
         self.customer_contact_label.setText(contact_text)
         self._show_payment_method(self._text(getattr(customer, "payment_method", "")))
         self.customer_delivery_notes_label.setText(self._text(getattr(customer, "delivery_notes", "")) or LEER)
-        self.customer_folder_label.setText(f"Kundenordner {folder_status}")
+        self.customer_folder_label.setText(folder_status)
         next_contact = getattr(customer, "next_contact_date", None)
         rhythm = getattr(customer, "rhythm_weeks", None)
         follow_up = [to_display_date(next_contact)] if next_contact else []
         if rhythm:
-            follow_up.append(f"alle {rhythm} Wochen")
+            follow_up.append(begriffe.rhythmus_text(rhythm))
         if getattr(customer, "abo_active", False):
             follow_up.append("Abo")
         if getattr(customer, "self_reporting", False):
@@ -659,7 +688,10 @@ class CustomerFolderPanel(QWidget):
             f"{snapshot.customer.name}: Kundenordner {folder_status}, "
             f"{_anzahl(len(snapshot.files), 'Datei', 'Dateien')}, {_anzahl(len(snapshot.orders), 'Bestellung', 'Bestellungen')}."
         )
-        if assortment_rows and all(getattr(row, "price_warning_text", None) == "aus letzter Bestellung" for row in assortment_rows):
+        self._seed_from_last_order = bool(assortment_rows) and all(
+            getattr(row, "price_warning_text", None) == HINT_SHOWN_ABOVE for row in assortment_rows
+        )
+        if self._seed_from_last_order:
             self.seed_file_hint.setText("Letzte Mengen aus letzter Bestellung. Mengen können in der neuen Bestellung geändert werden.")
         self.update_action_state()
 
@@ -747,6 +779,11 @@ class CustomerFolderPanel(QWidget):
         if selected_file is None:
             if not has_customer:
                 self.seed_file_hint.setText("Kunde suchen, dann erscheinen letzte Mengen und passende Aktionen.")
+            elif self.has_seed_quantities and getattr(self, "_seed_from_last_order", False):
+                # Statt "aus letzter Bestellung" in jeder Zeile der Tabelle.
+                self.seed_file_hint.setText(
+                    "Letzte Mengen aus letzter Bestellung. Mengen können in der neuen Bestellung geändert werden."
+                )
             elif self.has_seed_quantities:
                 self.seed_file_hint.setText("Letzte Mengen sind vorbereitet. Neue Bestellung starten und Mengen anpassen.")
             else:

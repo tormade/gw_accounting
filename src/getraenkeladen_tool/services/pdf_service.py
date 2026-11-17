@@ -27,6 +27,7 @@ from reportlab.platypus import (
 )
 
 from ..kern.regeln.beleg import BelegParameter, BelegSummen, PfandRueckgabe, Position, berechne_beleg
+from ..kern.regeln.leergut import lieferschein_leergutzeilen
 from ..kern.regeln.girocode import GiroKonto, epc_text
 from ..models import DEFAULT_VAT_RATE_PERCENT
 from .file_service import ensure_parent_folder
@@ -154,8 +155,11 @@ def build_document_pdf(
     embed_fonts: bool = False,
     delivery_date: str | None = None,
     girocode_konto: GiroKonto | None = None,
+    deposit_stages: tuple[int, ...] = (),
 ) -> None:
-    """``embed_fonts=True`` zeichnet mit einer eingebetteten TrueType-Schrift statt der
+    """``deposit_stages``: Pfandstufen, die auf dem Lieferschein vorgedruckt werden.
+
+    ``embed_fonts=True`` zeichnet mit einer eingebetteten TrueType-Schrift statt der
     Standard-PDF-Schrift Helvetica - Voraussetzung fuer PDF/A-3 (E-Rechnung). Das
     sichtbare Schriftbild weicht dabei minimal von Helvetica ab; alle anderen Belege
     bleiben unveraendert bei der Standardschrift.
@@ -182,6 +186,7 @@ def build_document_pdf(
         footer_text=footer_text,
         schrift=schrift,
         girocode_konto=girocode_konto,
+        deposit_stages=tuple(deposit_stages),
     )
     document = BaseDocTemplate(
         str(output_path),
@@ -221,6 +226,7 @@ def _build_story(
     schrift: _Schrift,
     delivery_date: str | None = None,
     girocode_konto: GiroKonto | None = None,
+    deposit_stages: tuple[int, ...] = (),
 ) -> list:
     """Beleg im Raster der Ordner-Excel: Kopf (Zeilen 1-11), Positionen (12-32),
     Pfandrueckgabe (33-40), Summen (41-43) und Fuss (44-48)."""
@@ -235,7 +241,8 @@ def _build_story(
     return [
         _kopf(title, document_number, customer_name, customer_address, document_date, delivery_date, note_text, schrift),
         _positionen(line_items, beleg_summen, delivery_fee_enabled, schrift),
-        _pfandrueckgabe(deposit_returns, beleg_summen, is_delivery_note, schrift),
+        _pfandrueckgabe(deposit_returns, beleg_summen, is_delivery_note, schrift,
+                        deposit_stages if is_delivery_note else ()),
         *_summen(title, beleg_summen, schrift),
         *_fuss(footer_text, payment_code, schrift),
     ]
@@ -382,14 +389,27 @@ def _positionen(line_items: list[dict], beleg_summen: BelegSummen, delivery_fee_
 
 
 def _pfandrueckgabe(
-    deposit_returns: list[dict], beleg_summen: BelegSummen, is_delivery_note: bool, schrift: _Schrift
+    deposit_returns: list[dict],
+    beleg_summen: BelegSummen,
+    is_delivery_note: bool,
+    schrift: _Schrift,
+    deposit_stages: tuple[int, ...] = (),
 ) -> Table:
     """Zeilen 33-40: Pfandrueckgabe mit hohen Zeilen - auf dem Lieferschein traegt der
-    Fahrer zurueckgenommenes Leergut von Hand ein."""
+    Fahrer zurueckgenommenes Leergut von Hand ein. Die Pfandstufen stehen dort schon
+    vorgedruckt (wie in der Ordner-Excel), nur die Anzahl fehlt."""
     rows = [["", "Leergut zurück:" if is_delivery_note else "Pfandrückgabe:", "", "", "", ""]]
     heights = [_pt(ROW_SUBTOTAL)]
     style = _grid_style(schrift)
-    for index, deposit_return in enumerate(deposit_returns):
+    reihenfolge = lieferschein_leergutzeilen(
+        [deposit_return["deposit_cents"] for deposit_return in deposit_returns], deposit_stages
+    )
+    for index, cents in reihenfolge:
+        if index is None:
+            rows.append(["", "", _betrag(-cents), "", "", ""])
+            heights.append(_pt(ROW_RETURN))
+            continue
+        deposit_return = deposit_returns[index]
         row = len(rows)
         name, height = _produktzelle(deposit_return["name"], row, schrift, style)
         rows.append(

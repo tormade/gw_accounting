@@ -34,16 +34,18 @@ from .date_input import ask_date
 from ..services.document_archive_service import document_totals, list_documents_by_type, regenerate_document_asset
 from ..services.document_event_service import describe_event, list_document_events
 from ..services.order_service import latest_order_document_number
+from ..kern.regeln import begriffe
 from .components.message_bar import report
+from .components.screen_fit import fit_to_screen
 from .date_input import to_display_date
 from .file_open import open_in_file_manager
-from .layouts import bind_table_height, ContentSurface, PageHeader, set_button_role
+from .layouts import bind_table_height, ContentSurface, PageHeader, SelectionHint, set_button_role
 
 
 DOCUMENT_ARCHIVE_COLUMNS = ("Art", "Datum", "Belegnummer", "Kunde", "Summe", "Dateien")
 # Eigene, fachliche Spalten fuer den Bereich "Lieferscheine": statt dreier
 # "vorhanden"-Spalten der Ruecklaufstatus; fehlende Dateien nur als Hinweis.
-DELIVERY_NOTE_COLUMNS = ("Lieferdatum", "Lieferschein", "Kunde", "Summe", "Rücklauf", "Dateien")
+DELIVERY_NOTE_COLUMNS = ("Lieferdatum", "Lieferschein", "Kunde", "Summe", "Status", "Dateien")
 DOCUMENT_ARCHIVE_ACTIONS = {
     "openExcelButton": "Excel öffnen",
     "openPdfButton": "PDF öffnen",
@@ -57,11 +59,14 @@ BELEGARCHIV_HELP_TEXT = (
     "zur zugehörigen Bestellung wechseln."
 )
 LIEFERSCHEINE_HELP_TEXT = (
-    "Alle bisher erstellten Lieferscheine, unabhängig vom Kunden. Die Spalte \"Rücklauf\" "
-    "zeigt, ob schon eine Rechnung erstellt wurde.\n\n"
-    "Oben suchen (Kunde, Nummer oder Datum) oder auf \"Rücklauf offen\" eingrenzen.\n\n"
-    "Zurückgebrachten Lieferschein anklicken und \"Rücklauf abrechnen\" wählen: Die "
-    "Mengen vom Lieferschein werden übernommen, Korrekturen eintragen, Rechnung erstellen."
+    "Alle bisher erstellten Lieferscheine, unabhängig vom Kunden. Die Spalte „Status“ "
+    "zeigt „Geliefert“, solange die Rechnung fehlt, danach „Berechnet“ mit der Rechnungsnummer.\n\n"
+    "Oben suchen (Kunde, Nummer oder Datum) oder auf „Ohne Rechnung“ eingrenzen.\n\n"
+    "Zurückgebrachten Lieferschein anklicken und „Rücklauf abrechnen“ wählen: Die "
+    "Mengen vom Lieferschein werden übernommen, Korrekturen eintragen, Rechnung erstellen.\n\n"
+    "Kam alles so zurück wie geliefert? Mehrere Lieferscheine mit Strg-Klick markieren und "
+    "„Mehrere wie geliefert abrechnen“ wählen – jeder bekommt seine Rechnung ohne Änderung.\n\n"
+    "„Tagesdruck“ erzeugt Ladeliste und alle Lieferscheine eines Tages als ein PDF."
 )
 
 
@@ -127,7 +132,8 @@ class DocumentArchivePanel(QWidget):
             header_action = header_actions
         else:
             # Lieferscheine: Tagesdruck (Ladeliste + alle Lieferscheine eines Tages).
-            self.print_day_button = QPushButton("Tagesdruck")
+            self.print_day_button = QPushButton(f"{begriffe.TAGESDRUCK} …")
+            self.print_day_button.setToolTip("Ladeliste und alle Lieferscheine eines Tages als ein PDF.")
             set_button_role(self.print_day_button, "secondary")
             self.print_day_button.clicked.connect(lambda _checked=False: self.print_day())
             header_actions = QWidget()
@@ -157,7 +163,7 @@ class DocumentArchivePanel(QWidget):
             self.document_filter.addItem("Nur Gutschriften", "Gutschrift")
         else:
             self.document_filter.addItem("Alle Lieferscheine", "all")
-            self.document_filter.addItem("Rücklauf offen", "return_open")
+            self.document_filter.addItem("Ohne Rechnung", "return_open")
         self.document_filter.addItem("Ohne PDF", "no_pdf")
         self.document_filter.addItem("Fehlende Dateien", "missing")
         self.search_field.setClearButtonEnabled(True)
@@ -189,7 +195,7 @@ class DocumentArchivePanel(QWidget):
         )
         footer_row.addWidget(self.export_list_button)
         layout.addLayout(footer_row)
-        # Aktionen in eigener Zeile - mit "Wie geliefert abrechnen" passte alles in eine
+        # Aktionen in eigener Zeile - mit dem Sammelknopf passte alles in eine
         # Zeile nicht mehr auf ein Laptop-Fenster.
         action_row = self._action_row(self.document_table, self.document_ids_by_row, self.document_action_buttons)
         layout.addLayout(action_row)
@@ -273,7 +279,7 @@ class DocumentArchivePanel(QWidget):
         table.verticalHeader().setVisible(False)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        # Mehrere markieren (Strg/Umschalt) fuer "Wie geliefert abrechnen".
+        # Mehrere markieren (Strg/Umschalt) fuer das Abrechnen wie geliefert.
         table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         bind_table_height(table, min_rows=4, max_rows=14)
@@ -282,7 +288,7 @@ class DocumentArchivePanel(QWidget):
     def _action_row(self, table: QTableWidget, row_map: dict[int, int], buttons: list[QPushButton]) -> QHBoxLayout:
         row = QHBoxLayout()
         if self.is_delivery_note_list:
-            self.return_button = QPushButton("Rücklauf abrechnen")
+            self.return_button = QPushButton(begriffe.RUECKLAUF_ABRECHNEN)
             self.return_button.setObjectName("returnButton")
             set_button_role(self.return_button, "primary")
             self.return_button.setEnabled(False)
@@ -290,17 +296,26 @@ class DocumentArchivePanel(QWidget):
             row.addWidget(self.return_button)
             # Unveraendert zurueckgekommene Lieferscheine in einem Lauf abrechnen
             # (Vorschlag Automationen 3.4 b).
-            self.batch_return_button = QPushButton("Wie geliefert abrechnen …")
+            self.batch_return_button = QPushButton(f"{begriffe.WIE_GELIEFERT_ABRECHNEN} …")
             set_button_role(self.batch_return_button, "secondary")
             self.batch_return_button.setEnabled(False)
             self.batch_return_button.setToolTip("Mehrere Lieferscheine mit Strg-Klick markieren; jeder bekommt seine Rechnung genau wie geliefert.")
             self.batch_return_button.clicked.connect(lambda _checked=False: self.bill_returns_as_delivered())
             row.addWidget(self.batch_return_button)
-        row.addStretch()
         excel_button = self._button("openExcelButton")
         pdf_button = self._button("openPdfButton")
         folder_button = self._button("openFolderButton")
         buttons.extend((excel_button, pdf_button, folder_button))
+        # Sagt, warum die Knoepfe grau sind (vorher fuenf graue Knoepfe ohne Erklaerung).
+        self.selection_hint = SelectionHint(
+            "Erst einen Lieferschein anklicken – Doppelklick öffnet ihn."
+            if self.is_delivery_note_list
+            else "Erst einen Beleg anklicken – Doppelklick öffnet ihn.",
+            table,
+            (excel_button, pdf_button, folder_button)
+            + ((self.return_button,) if self.is_delivery_note_list else ()),
+        )
+        row.addWidget(self.selection_hint, 1)
         excel_button.clicked.connect(lambda: self.open_selected_excel(table, row_map))
         pdf_button.clicked.connect(lambda: self.open_selected_pdf(table, row_map))
         folder_button.clicked.connect(lambda: self.open_selected_folder(table, row_map))
@@ -368,7 +383,8 @@ class DocumentArchivePanel(QWidget):
         self.apply_search()
         if self.is_delivery_note_list:
             open_returns = sum(1 for flags in self.row_flags.values() if flags["return_open"])
-            self.status_label.setText(f"{len(delivery_notes)} Lieferscheine, davon {open_returns} mit offenem Rücklauf.")
+            # Die Anzahl steht schon in der Fusszeile der Liste.
+            self.status_label.setText(f"{open_returns} ohne Rechnung – noch abzurechnen." if open_returns else "")
         else:
             self.status_label.setText(f"{len(invoices)} Rechnungen und {len(delivery_notes)} Lieferscheine geladen.")
 
@@ -399,9 +415,9 @@ class DocumentArchivePanel(QWidget):
             if self.is_delivery_note_list:
                 total = info.get("total_cents")
                 if info.get("invoice_number"):
-                    return_text = f"abgerechnet ({info['invoice_number']})"
+                    return_text = f"{begriffe.BERECHNET} ({info['invoice_number']})"
                 elif return_open:
-                    return_text = "offen"
+                    return_text = begriffe.GELIEFERT
                 else:
                     return_text = "–"
                 self._set_row(
@@ -639,7 +655,7 @@ class DocumentArchivePanel(QWidget):
                 entry.delivery_note_number,
                 entry.customer_name,
                 euro(entry.total_cents),
-                "wird abgerechnet" if entry.ok else entry.reason,
+                "wird berechnet" if entry.ok else entry.reason,
                 entry.hint,
             )
             for entry in preview
@@ -649,7 +665,7 @@ class DocumentArchivePanel(QWidget):
             f"{count} Rechnungen mit Rechnungsdatum {to_display_date(document_date)} – Positionen, Pfand und "
             "Lieferpauschale genau wie auf dem Lieferschein. Nummern werden fortlaufend vergeben."
         )
-        return PreviewDialog(self, "Wie geliefert abrechnen", intro, ("Lieferschein", "Kunde", "Summe", "Ergebnis", "Hinweis"),
+        return PreviewDialog(self, begriffe.WIE_GELIEFERT_ABRECHNEN, intro, ("Lieferschein", "Kunde", "Summe", "Ergebnis", "Hinweis"),
                              rows).exec() == QDialog.DialogCode.Accepted
 
     def show_day_close(self) -> None:
@@ -692,13 +708,15 @@ class DocumentArchivePanel(QWidget):
             row = self.document_table.currentRow()
             return_open = has_selection and bool(self.row_flags.get(row, {}).get("return_open"))
             self.return_button.setEnabled(return_open)
-            self.return_button.setToolTip(
-                "" if return_open or not has_selection else "Für diesen Lieferschein gibt es schon eine Rechnung."
-            )
+            if not has_selection:
+                self.return_button.setToolTip(self.selection_hint.text())
+            else:
+                self.return_button.setToolTip("" if return_open else "Für diesen Lieferschein gibt es schon eine Rechnung.")
             open_count = len(self._selected_open_return_ids())
             self.batch_return_button.setEnabled(open_count > 0)
             self.batch_return_button.setText(
-                f"Wie geliefert abrechnen ({open_count}) …" if open_count > 1 else "Wie geliefert abrechnen …"
+                f"{begriffe.WIE_GELIEFERT_ABRECHNEN} ({open_count}) …" if open_count > 1
+                else f"{begriffe.WIE_GELIEFERT_ABRECHNEN} …"
             )
 
     def _show_history(self, document_id: int | None) -> None:
@@ -748,16 +766,16 @@ class DayCloseDialog(QDialog):
     def __init__(self, parent, target_date: str, rows) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"Tagesabschluss {to_display_date(target_date)}")
-        self.resize(760, 460)
+        fit_to_screen(self, 760, 460)
         layout = QVBoxLayout(self)
         done = sum(1 for row in rows if row.returned and row.paid)
         summary = QLabel(
-            f"{len(rows)} Lieferscheine · {sum(1 for row in rows if row.returned)} abgerechnet · {done} bezahlt"
+            f"{len(rows)} Lieferscheine · {sum(1 for row in rows if row.returned)} berechnet · {done} bezahlt"
             if rows else "An diesem Tag gibt es keine Lieferscheine."
         )
         layout.addWidget(summary)
         self.table = DataTable(len(rows), 5)
-        self.table.setHorizontalHeaderLabels(("Lieferschein", "Kunde", "Rücklauf", "Rechnung", "Bezahlt"))
+        self.table.setHorizontalHeaderLabels(("Lieferschein", "Kunde", begriffe.BERECHNET, "Rechnung", begriffe.BEZAHLT))
         configure_columns(self.table, 1)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         red = QColor("#98211f")
@@ -765,7 +783,7 @@ class DayCloseDialog(QDialog):
             values = (
                 row.delivery_note_number,
                 row.customer_name,
-                "abgerechnet" if row.returned else "fehlt",
+                "ja" if row.returned else "fehlt",
                 row.invoice_number or "–",
                 "ja" if row.paid else ("offen" if row.returned else "–"),
             )
@@ -776,6 +794,7 @@ class DayCloseDialog(QDialog):
                 self.table.setItem(index, column, item)
         layout.addWidget(self.table, 1)
         close = QPushButton("Schließen")
+        set_button_role(close, "secondary")
         close.clicked.connect(self.accept)
         row = QHBoxLayout()
         row.addStretch()

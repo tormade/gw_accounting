@@ -76,9 +76,16 @@ def ask_date(parent, title: str, label: str, initial: str | None = None) -> str 
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
     buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Drucken")
     buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Abbrechen")
+    from .layouts import set_button_role
+
+    set_button_role(buttons.button(QDialogButtonBox.StandardButton.Ok), "primary")
+    set_button_role(buttons.button(QDialogButtonBox.StandardButton.Cancel), "quiet")
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     form.addRow(buttons)
+    from .components.screen_fit import keep_on_screen
+
+    keep_on_screen(dialog)
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None
     return field.iso_date() or None

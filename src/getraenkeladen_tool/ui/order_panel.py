@@ -3,6 +3,7 @@ from datetime import date
 from pathlib import Path
 
 from PySide6.QtWidgets import (
+    QSizePolicy,
     QAbstractItemView,
     QComboBox,
     QDialog,
@@ -25,8 +26,11 @@ from PySide6.QtCore import Qt, QTimer, Signal
 
 from .components.format import euro
 from .components.message_bar import report
+from ..kern.regeln import begriffe
 from ..kern.regeln import status as status_regeln
 from ..kern.regeln.betrag import parse_euro_cents, parse_euro_cents_or_zero
+from ..kern.regeln.konflikt import geaenderte_felder
+from ..kern.regeln.zeitfenster import ZEITFENSTER, zeitfenster_vorschlag
 from ..schemas import DepositReturnCreate, OrderCreate, OrderLineCreate
 from ..services.automation_service import validate_order_before_save
 from ..services.customer_service import list_active_customers
@@ -42,15 +46,20 @@ from ..services.order_service import (
     get_order,
     latest_order_for_customer,
     list_active_orders,
+    order_fingerprint,
     resolve_line_unit_price,
     update_order,
 )
 from ..services.product_service import list_active_products
 from .customer_search_items import customer_search_items
 from .date_input import DateInput, to_display_date
-from .deposit_return_presets import DEPOSIT_RETURN_PRESETS, fill_deposit_choices
+from .components.leergut import LeergutErfassung
+from .components.flow_layout import FlowLayout
+from .components.screen_fit import scrollable
+from ..services.deposit_service import lieferschein_pfandstufen
 from .file_open import open_in_file_manager
 from .layouts import (
+    ask_overwrite_foreign_change,
     ask_unsaved_changes,
     LinkedDocumentsLabel,
     NumberSuggestionHint,
@@ -73,12 +82,11 @@ ORDER_PANEL_ACTIONS = {
     "copyOrderButton": "Als neue Bestellung kopieren",
     "refreshOrderDataButton": "Daten neu laden",
     "suggestOrderNumberButton": "Vorschlagen",
-    "addOrderLineButton": "Position hinzufügen",
-    "removeOrderLineButton": "Position entfernen",
-    "addDepositReturnButton": "Pfand-Rückgabe eintragen",
-    "removeDepositReturnButton": "Pfand-Rückgabe entfernen",
+    "addOrderLineButton": "Hinzufügen",
+    "removeOrderLineButton": "Markierten Artikel entfernen",
     "saveOrderButton": "Bestellung speichern",
-    "createDeliveryNoteFromOrderButton": "Lieferschein erstellen",
+    # Ein Klick fuer den haeufigsten Weg: speichern und gleich den Lieferschein oeffnen.
+    "createDeliveryNoteFromOrderButton": begriffe.SPEICHERN_UND_LIEFERSCHEIN,
     "createInvoiceFromOrderButton": "Rechnung erstellen",
 }
 ORDER_BUTTON_ROLES = {
@@ -88,33 +96,41 @@ ORDER_BUTTON_ROLES = {
     "suggestOrderNumberButton": "quiet",
     "addOrderLineButton": "secondary",
     "removeOrderLineButton": "danger",
-    "addDepositReturnButton": "secondary",
-    "removeDepositReturnButton": "danger",
     "saveOrderButton": "primary",
     "createDeliveryNoteFromOrderButton": "secondary",
     "createInvoiceFromOrderButton": "secondary",
 }
 
-ORDER_LINE_COLUMNS = ("Artikel", "Menge", "Preis €", "Pfand €", "Summe €")
+ORDER_LINE_COLUMNS = ("Artikel", "Menge", "Preis €", "Pfand je Stück €", "Summe €")
 # Merkt je Bestellzeile, ob der Preis ein bewusster Sonderpreis ist. Ohne dieses
 # Kennzeichen gilt beim Beleg der aktuelle zentrale Artikelpreis.
 PRICE_OVERRIDE_ROLE = Qt.ItemDataRole.UserRole + 1
 ASSORTMENT_COLUMNS = ("Artikel", "Letzte Menge", "Preis aktuell", "Preis Excel", "Hinweis")
-DEPOSIT_RETURN_COLUMNS = ("Pfandart", "Menge", "Pfand €", "Gutschrift €")
 ORDER_COLUMNS = ("Bestellung", "Kunde", "Lieferdatum", "Zeitfenster", "Status")
+MORE_DETAILS_TITLE = "Weitere Angaben"
+NEXT_STEP_NEW_ORDER = (
+    "Lieferung erst später? „Bestellung speichern“. Geht sie gleich raus? "
+    "„Speichern und Lieferschein erstellen“."
+)
 ORDER_PANEL_SECTIONS = (
     "Kunde und Lieferdatum",
-    "Mengen erfassen",
-    "Abschluss",
+    "Artikel (Vollgut)",
+    "↩ Leergut zurück",
 )
 ORDER_HELP_TEXT = (
-    "Kunde und Lieferdatum: Kunde, Lieferdatum, Zeitfenster und Bestellnummer prüfen.\n\n"
-    "Mengen erfassen: letzte Mengen sehen, neue Mengen eintragen und Artikel hinzufügen.\n\n"
-    "Abschluss: Bestellung speichern und anschließend den Lieferschein erstellen. Frühere Bestellungen stehen im Kundenbereich."
+    "Kunde und Lieferdatum: Kunde, Lieferdatum und Zeitfenster prüfen. Das Zeitfenster ist aus der letzten "
+    "Bestellung vorbelegt. Die Bestellnummer wird vorgeschlagen und steht unter „Weitere Angaben“.\n\n"
+    "Artikel (Vollgut): was geliefert wird. Die letzten Mengen stehen schon da; Menge direkt in der Tabelle "
+    "ändern, weitere Artikel unten über „Artikel hinzufügen“. Preis und Pfand kommen aus dem Artikelstamm.\n\n"
+    "Leergut zurück: leere Kisten, die der Kunde zurückgibt. Je Pfandstufe nur die Anzahl eintippen – "
+    "das wird abgezogen. Meist erst, wenn der Lieferschein zurück ist.\n\n"
+    "Unten: Die Leiste mit Summe und „Bestellung speichern“ bleibt immer sichtbar (Strg+S speichert). "
+    "„Speichern und Lieferschein erstellen“ speichert und öffnet gleich den Lieferschein. "
+    "Frühere Bestellungen stehen im Kundenbereich."
 )
 ORDER_GUIDANCE_STEPS = (
     "Kunde suchen und letzte Mengen als Vorlage sehen.",
-    "Neue Mengen, neue Artikel und Pfand-Rückgabe erfassen.",
+    "Neue Mengen und Artikel erfassen, Leergut getrennt darunter.",
     "Bestellung speichern und danach den Lieferschein erstellen.",
 )
 ORDER_CONTEXT_ACTIONS = {
@@ -159,6 +175,8 @@ class OrderPanel(QWidget):
         self.assortment_rows_by_row = {}
         self.current_order_id = None
         self.current_order_status = "geplant"
+        # Stand der Bestellung beim Laden - zum Erkennen, ob ein anderer PC inzwischen gespeichert hat.
+        self._loaded_order_state: dict | None = None
 
         self.order_mode_label = QLabel("Neue Bestellung")
         self.order_mode_label.setObjectName("stepTitle")
@@ -183,9 +201,9 @@ class OrderPanel(QWidget):
         self.order_hint_band.setVisible(False)
         self.customer_summary.setObjectName("sectionSubtitle")
         self.customer_summary.setWordWrap(True)
-        self.product_select = SearchableSelect("Artikel suchen, z. B. Spezi oder Wasser")
+        self.product_select = SearchableSelect("Artikel suchen, z. B. Spezi oder Wasser", expand_on_typing=True)
         self.product_select.setMinimumWidth(320)
-        self.product_select.help_label.setText("Erst Empfehlungen dieses Kunden, darunter alle Artikel.")
+        self.product_select.help_label.setText("Tippen oder ins Feld klicken: erst Empfehlungen dieses Kunden, dann alle Artikel.")
         self.assortment_table = QTableWidget(0, len(ASSORTMENT_COLUMNS))
         self.assortment_table.setHorizontalHeaderLabels(ASSORTMENT_COLUMNS)
         bind_table_height(self.assortment_table, min_rows=3, max_rows=12)
@@ -210,44 +228,49 @@ class OrderPanel(QWidget):
         self.delivery_date = DateInput(date.today().isoformat())
         self.delivery_date.setMaximumWidth(320)
         self.delivery_slot = QComboBox()
-        self.delivery_slot.addItems(["", "vormittag", "nachmittag", "ganztags"])
+        self.delivery_slot.addItems(["", *ZEITFENSTER])
+        # Zuletzt automatisch vorgeschlagenes Zeitfenster: Nur dieses darf ein
+        # Kundenwechsel ueberschreiben, eine Handauswahl bleibt stehen.
+        self._slot_suggestion = ""
         self.delivery_slot.setMaximumWidth(320)
         self.quantity = QSpinBox()
         self.quantity.setRange(0, 999)
+        self.quantity.setValue(1)
+        self.quantity.setAccessibleName("Menge für den neuen Artikel")
+        # Preis und Pfand kommen aus dem Artikelstamm; ein Sonderpreis wird direkt in
+        # der Tabelle eingetragen. Die Felder bleiben unsichtbar als Zwischenspeicher.
         self.unit_price_eur = QLineEdit()
+        self.unit_price_eur.setVisible(False)
         self.deposit_eur = QLineEdit()
-        self.deposit_eur.setPlaceholderText("z. B. 3,30")
-        self.deposit_return_select = QComboBox()
-        for label, cents in DEPOSIT_RETURN_PRESETS:
-            self.deposit_return_select.addItem(label, cents)
-        self.deposit_return_quantity = QSpinBox()
-        self.deposit_return_quantity.setRange(1, 999)
-        self.deposit_return_eur = QLineEdit()
-        self.deposit_return_eur.setPlaceholderText("z. B. 4,80")
+        self.deposit_eur.setVisible(False)
         self.order_lines_table = QTableWidget(0, len(ORDER_LINE_COLUMNS))
         self.order_lines_table.setHorizontalHeaderLabels(ORDER_LINE_COLUMNS)
         bind_table_height(self.order_lines_table, min_rows=4, max_rows=14)
         order_lines_header = self.order_lines_table.horizontalHeader()
         order_lines_header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for column, width in ((1, 74), (2, 92), (3, 92), (4, 108)):
+        for column, width in ((1, 74), (2, 92), (3, 136), (4, 108)):
             order_lines_header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
             self.order_lines_table.setColumnWidth(column, width)
         self.order_lines_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.order_lines_table.verticalHeader().setVisible(False)
-        self.deposit_returns_table = QTableWidget(0, len(DEPOSIT_RETURN_COLUMNS))
-        self.deposit_returns_table.setHorizontalHeaderLabels(DEPOSIT_RETURN_COLUMNS)
-        bind_table_height(self.deposit_returns_table, min_rows=2, max_rows=6)
-        self.deposit_returns_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.deposit_returns_table.verticalHeader().setVisible(False)
+        # Leergut getrennt vom Vollgut: je Pfandstufe eine Zeile, nur Anzahl eintippen.
+        self.leergut = LeergutErfassung()
+        self.deposit_returns_table = self.leergut.table
         self.order_total_label = QLabel("Bestellsumme: 0,00 €")
         self.order_total_label.setObjectName("totalAmount")
+        self.order_breakdown_label = QLabel("")
+        self.order_breakdown_label.setObjectName("totalBreakdown")
         self.status_label = QLabel("Kunde suchen, letzte Mengen prüfen, Bestellung speichern.")
         self.status_label.setObjectName("muted")
 
+        # Inhalt rollt, Summe und "Speichern" bleiben unten stehen. Vorher lag beides
+        # am Ende einer rund 1600 px hohen Seite (Pruefung 2026-11-14).
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
         surface = ContentSurface()
-        root_layout.addWidget(surface)
+        self.order_editor_scroll = scrollable(surface)
+        root_layout.addWidget(self.order_editor_scroll, 1)
         layout = surface.layout
 
         header_actions = QWidget()
@@ -262,15 +285,13 @@ class OrderPanel(QWidget):
         set_button_role(self.help_button, "quiet")
         header_actions_layout.addWidget(self.back_button)
         header_actions_layout.addWidget(self.help_button)
-        layout.addWidget(
-            PageHeader("Bestellung erfassen", "", header_actions)
-        )
+        self.page_header = PageHeader("Bestellung erfassen", "", header_actions)
+        self.headline_label = self.page_header.headline_label
+        layout.addWidget(self.page_header)
 
         self.refresh_data_button = self._button("refreshOrderDataButton")
         self.add_line_button = self._button("addOrderLineButton")
         self.remove_line_button = self._button("removeOrderLineButton")
-        self.add_deposit_return_button = self._button("addDepositReturnButton")
-        self.remove_deposit_return_button = self._button("removeDepositReturnButton")
         self.save_order_button = self._button("saveOrderButton")
         self.cancel_order_dialog_button = QPushButton("Eingabe zurücksetzen")
         set_button_role(self.cancel_order_dialog_button, "quiet")
@@ -287,10 +308,6 @@ class OrderPanel(QWidget):
                 self.refresh_data_button,
                 self.save_order_button,
                 self.cancel_order_dialog_button,
-                self.add_line_button,
-                self.remove_line_button,
-                self.add_deposit_return_button,
-                self.remove_deposit_return_button,
                 self.new_order_button,
                 self.copy_order_button,
                 self.create_delivery_note_button,
@@ -305,7 +322,6 @@ class OrderPanel(QWidget):
         self.order_table_search = QLineEdit()
 
         self.order_dialog: QDialog | None = None
-        self.order_editor_scroll: QScrollArea | None = None
         self.order_editor_widget = QWidget()
         self.order_editor_widget.setObjectName("orderEditorWorkspace")
         new_order_layout = QVBoxLayout(self.order_editor_widget)
@@ -317,6 +333,9 @@ class OrderPanel(QWidget):
             "Oben stehen die Angaben, die beim Telefonat und für den Beleg wichtig sind.",
             tone="route",
         )
+        # Die Art der Bestellung ("Neue Bestellung fuer diesen Kunden") steht in der
+        # Seitenueberschrift; das Label bleibt nur als Textspeicher erhalten.
+        self.order_mode_label.setVisible(False)
         mode_row = QHBoxLayout()
         mode_row.addWidget(self.order_mode_label)
         mode_row.addWidget(self.order_status_pill)
@@ -327,142 +346,158 @@ class OrderPanel(QWidget):
         customer_form = QFormLayout()
         configure_form_layout(customer_form)
         customer_form.addRow("Kunde", self.customer_select)
-        order_number_row = QHBoxLayout()
-        order_number_row.addWidget(self.order_number)
-        order_number_row.addWidget(self.suggest_order_number_button)
-        customer_form.addRow("Bestellnummer", order_number_row)
-        customer_form.addRow("", self.order_number_hint)
-        customer_form.addRow("Lieferdatum", self.delivery_date)
-        customer_form.addRow("Zeitfenster", self.delivery_slot)
+        # Lieferdatum und Zeitfenster nebeneinander: beides gehoert zur selben Frage.
+        delivery_row = QHBoxLayout()
+        delivery_row.setSpacing(10)
+        delivery_row.addWidget(self.delivery_date)
+        delivery_row.addWidget(QLabel("Zeitfenster"))
+        delivery_row.addWidget(self.delivery_slot)
+        delivery_row.addStretch()
+        customer_form.addRow("Lieferdatum", delivery_row)
         customer_layout.addLayout(customer_form)
         customer_layout.addWidget(self.order_hint_band)
         customer_layout.addWidget(self.customer_summary)
+        # Selten Gebrauchtes eingeklappt: Die Bestellnummer ist vorgeschlagen, neu
+        # laden und zuruecksetzen braucht man kaum (Pruefung 2026-11-14).
+        self.more_details_button = QPushButton(MORE_DETAILS_TITLE)
+        self.more_details_button.setObjectName("disclosureButton")
+        set_button_role(self.more_details_button, "quiet")
+        self.more_details_button.setCheckable(True)
+        self.more_details_button.setAccessibleName("Bestellnummer und weitere Angaben ein- oder ausblenden")
+        customer_layout.addWidget(self.more_details_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.more_details_content = QWidget()
+        self.more_details_content.setObjectName("disclosurePanel")
+        self.more_details_content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.more_details_content.setVisible(False)
+        more_layout = QVBoxLayout(self.more_details_content)
+        more_form = QFormLayout()
+        configure_form_layout(more_form)
+        order_number_row = QHBoxLayout()
+        order_number_row.addWidget(self.order_number)
+        order_number_row.addWidget(self.suggest_order_number_button)
+        order_number_row.addStretch()
+        more_form.addRow("Bestellnummer", order_number_row)
+        more_form.addRow("", self.order_number_hint)
+        more_layout.addLayout(more_form)
         customer_actions = QHBoxLayout()
         customer_actions.addWidget(self.refresh_data_button)
         customer_actions.addWidget(self.cancel_order_dialog_button)
         customer_actions.addStretch()
-        customer_layout.addLayout(customer_actions)
+        more_layout.addLayout(customer_actions)
+        customer_layout.addWidget(self.more_details_content)
         new_order_layout.addWidget(customer_box)
 
-        quantity_box, quantity_layout = self._section(
-            "Mengenliste bearbeiten",
-            "Alle bekannten Artikel stehen direkt in der Liste. In der Spalte Menge tragen Sie nur ein, was heute geliefert werden soll. 0 bleibt auf dem Beleg sichtbar.",
-            tone="document",
+        quantity_box, quantity_layout = self._section(ORDER_PANEL_SECTIONS[1], tone="document")
+        quantity_hint = QLabel(
+            "Was geliefert wird. Die letzten Mengen des Kunden stehen schon da – Menge direkt in der Tabelle "
+            "ändern. Preis und Pfand kommen aus dem Artikelstamm."
         )
-        quantity_hint = QLabel("Die Liste wird nach Kundenauswahl automatisch mit den letzten Artikeln gefüllt.")
         quantity_hint.setObjectName("sectionSubtitle")
         quantity_hint.setWordWrap(True)
         quantity_layout.addWidget(quantity_hint)
         quantity_layout.addWidget(self.assortment_table)
         quantity_layout.addWidget(self.order_lines_table)
         self.order_lines_empty_hint = QLabel(
-            "Noch keine Artikel in der Liste. Unten mit „+ Artikel hinzufügen“ beginnen."
+            "Noch keine Artikel in der Liste. Darunter bei „Artikel hinzufügen“ suchen und hinzufügen."
         )
         self.order_lines_empty_hint.setObjectName("sectionSubtitle")
         self.order_lines_empty_hint.setWordWrap(True)
         bind_empty_state_hint(self.order_lines_table, self.order_lines_empty_hint)
         quantity_layout.addWidget(self.order_lines_empty_hint)
-        self.add_product_toggle = QPushButton("+ Artikel hinzufügen")
-        set_button_role(self.add_product_toggle, "quiet")
-        self.add_product_toggle.setObjectName("disclosureButton")
-        self.add_product_toggle.setCheckable(True)
-        self.add_product_toggle.setChecked(False)
-        # Pfand-Rueckgabe wird bei der Bestellaufnahme selten gebraucht; geprueft
-        # wird sie im Ruecklauf. Der Block ist deshalb zugeklappt und oeffnet sich
-        # automatisch, sobald es tatsaechlich Rueckgaben gibt.
-        self.deposit_return_toggle = QPushButton("+ Pfand zurück erfassen")
-        set_button_role(self.deposit_return_toggle, "quiet")
-        self.deposit_return_toggle.setObjectName("disclosureButton")
-        self.deposit_return_toggle.setCheckable(True)
-        self.deposit_return_toggle.setChecked(False)
-        # Alle Positions-Knoepfe in einer Reihe unter der Tabelle; Entfernen rechts.
+        # Entfernen gilt nur fuer die Artikeltabelle und steht deshalb direkt darunter.
         self.position_actions_row = QHBoxLayout()
         self.position_actions_row.setSpacing(8)
-        self.position_actions_row.addWidget(self.add_product_toggle)
-        self.position_actions_row.addWidget(self.deposit_return_toggle)
         self.position_actions_row.addStretch()
         self.position_actions_row.addWidget(self.remove_line_button)
         quantity_layout.addLayout(self.position_actions_row)
+        # Artikel hinzufuegen: immer sichtbare Eingabezeile statt aufklappendem Formular.
         self.add_product_content = QWidget()
         self.add_product_content.setObjectName("disclosurePanel")
-        self.add_product_content.setVisible(False)
         add_product_layout = QVBoxLayout(self.add_product_content)
-        position_form = QFormLayout()
-        configure_form_layout(position_form)
-        position_form.addRow("Artikel", self.product_select)
-        position_form.addRow("Menge", self.quantity)
-        position_form.addRow("Preis €", self.unit_price_eur)
-        position_form.addRow("Pfand je Einheit €", self.deposit_eur)
-        add_product_layout.addLayout(position_form)
-        position_actions = QHBoxLayout()
-        position_actions.addWidget(self.add_line_button)
-        position_actions.addStretch()
-        add_product_layout.addLayout(position_actions)
+        add_product_title = QLabel("Artikel hinzufügen")
+        add_product_title.setObjectName("subsectionTitle")
+        add_product_layout.addWidget(add_product_title)
+        add_product_row = QHBoxLayout()
+        add_product_row.setSpacing(10)
+        add_product_row.addWidget(self.product_select, 1)
+        quantity_label = QLabel("Menge")
+        add_product_row.addWidget(quantity_label, 0, Qt.AlignmentFlag.AlignTop)
+        add_product_row.addWidget(self.quantity, 0, Qt.AlignmentFlag.AlignTop)
+        add_product_row.addWidget(self.add_line_button, 0, Qt.AlignmentFlag.AlignTop)
+        add_product_layout.addLayout(add_product_row)
+        add_product_layout.addWidget(self.unit_price_eur)
+        add_product_layout.addWidget(self.deposit_eur)
         quantity_layout.addWidget(self.add_product_content)
 
-        self.deposit_return_content = QWidget()
-        self.deposit_return_content.setObjectName("disclosurePanel")
-        self.deposit_return_content.setVisible(False)
-        deposit_return_layout = QVBoxLayout(self.deposit_return_content)
-        deposit_return_form = QFormLayout()
-        configure_form_layout(deposit_return_form)
-        deposit_return_form.addRow("Pfandart", self.deposit_return_select)
-        # Nicht noch ein "Menge" direkt unter der Artikel-Eingabe (Bedienbarkeits-Test 2026-10-17, B7).
-        deposit_return_form.addRow("Kisten zurück", self.deposit_return_quantity)
-        deposit_return_form.addRow("Pfandwert €", self.deposit_return_eur)
-        deposit_return_layout.addLayout(deposit_return_form)
-        deposit_return_actions = QHBoxLayout()
-        deposit_return_actions.addWidget(self.add_deposit_return_button)
-        deposit_return_actions.addWidget(self.remove_deposit_return_button)
-        deposit_return_actions.addStretch()
-        deposit_return_layout.addLayout(deposit_return_actions)
-        
-        deposit_return_layout.addWidget(self.deposit_returns_table)
-        quantity_layout.addWidget(self.deposit_return_content)
-        total_bar = QWidget()
-        total_bar.setObjectName("totalBar")
-        total_bar.setMinimumHeight(58)
-        total_layout = QHBoxLayout(total_bar)
-        total_layout.setContentsMargins(16, 10, 16, 10)
-        total_layout.addStretch()
-        total_layout.addWidget(self.order_total_label)
-        new_order_layout.addWidget(quantity_box)
-
-        finish_box, finish_layout = self._section(
-            "Abschluss",
-            "Erst speichern. Danach ist der Lieferschein der normale nächste Schritt.",
-            tone="cash",
+        # Leergut: eigener, farblich abgesetzter Bereich (Branchenvorbild: Leergut-Schnellerfassung).
+        leergut_box, leergut_layout = self._section(ORDER_PANEL_SECTIONS[2], tone="leergut")
+        self.leergut_box = leergut_box
+        # Eigene Unterklassen zeichnen den Stylesheet-Hintergrund nur mit diesem Attribut.
+        leergut_box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        leergut_hint = QLabel(
+            "Leere Kisten, die der Kunde zurückgibt – ihr Pfand wird abgezogen. Je Pfandstufe nur die Anzahl "
+            "eintippen. Meist erst, wenn der Lieferschein zurück ist; hier nur, wenn es schon feststeht."
         )
-        self.order_next_step_label = QLabel("Nach dem Speichern kann direkt der Lieferschein erstellt werden.")
-        self.order_next_step_label.setObjectName("sectionSubtitle")
-        self.order_next_step_label.setWordWrap(True)
-        finish_layout.addWidget(self.order_next_step_label)
-        finish_layout.addWidget(total_bar)
-        finish_actions = QHBoxLayout()
-        finish_actions.addWidget(self.save_order_button)
-        finish_actions.addWidget(self.create_delivery_note_button)
-        finish_actions.addWidget(self.create_invoice_button)
-        finish_actions.addWidget(self.copy_order_button)
-        self.copy_order_button.setVisible(False)
-        finish_actions.addStretch()
-        finish_layout.addLayout(finish_actions)
-        new_order_layout.addWidget(finish_box)
-        layout.addWidget(self.order_editor_widget, 1)
-
+        leergut_hint.setObjectName("sectionSubtitle")
+        leergut_hint.setWordWrap(True)
+        leergut_layout.addWidget(leergut_hint)
+        leergut_layout.addWidget(self.leergut)
+        new_order_layout.addWidget(quantity_box)
+        new_order_layout.addWidget(leergut_box)
+        layout.addWidget(self.order_editor_widget)
         layout.addWidget(self.status_label)
+        layout.addStretch(1)
+
+        # Feste Fussleiste: links die Schritte, rechts die laufende Summe.
+        self.order_footer = QWidget()
+        self.order_footer.setObjectName("pageFooter")
+        self.order_footer.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        footer_outer = QVBoxLayout(self.order_footer)
+        footer_outer.setContentsMargins(0, 0, 0, 0)
+        footer_surface = ContentSurface(top_margin=10, bottom_margin=10)
+        footer_surface.layout.setSpacing(4)
+        footer_outer.addWidget(footer_surface)
+        # Die Knoepfe brechen bei wenig Platz um (Windows mit 150 % Skalierung, grosse
+        # Schrift), statt die Seite breiter als den Bildschirm zu machen.
+        button_host = QWidget()
+        button_flow = FlowLayout(button_host, spacing=8)
+        for button in (
+            self.save_order_button,
+            self.create_delivery_note_button,
+            self.create_invoice_button,
+            self.copy_order_button,
+        ):
+            button_flow.addWidget(button)
+        self.copy_order_button.setVisible(False)
+        finish_actions = QHBoxLayout()
+        finish_actions.setSpacing(16)
+        finish_actions.addWidget(button_host, 1)
+        finish_actions.addWidget(self.order_total_label, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+        footer_surface.layout.addLayout(finish_actions)
+        self.order_next_step_label = QLabel(NEXT_STEP_NEW_ORDER)
+        self.order_next_step_label.setObjectName("muted")
+        # Der Hinweis darf gekuerzt werden, die Zahlen rechts nicht.
+        self.order_next_step_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        finish_info = QHBoxLayout()
+        finish_info.setSpacing(16)
+        finish_info.addWidget(self.order_next_step_label, 1)
+        finish_info.addWidget(self.order_breakdown_label, 0, Qt.AlignmentFlag.AlignRight)
+        footer_surface.layout.addLayout(finish_info)
+        root_layout.addWidget(self.order_footer)
 
         self.help_button.clicked.connect(self.show_help)
         self.back_button.clicked.connect(lambda _checked=False: self._request_back())
-        self.back_button.setToolTip("Esc")
-        self.save_order_button.setToolTip("Strg+S")
-        # Telefonbestellung ohne Maus: Kunde -> Nummer -> Lieferdatum -> Zeitfenster -> Positionen -> Speichern.
-        QWidget.setTabOrder(self.customer_select.search_input, self.order_number)
-        QWidget.setTabOrder(self.order_number, self.delivery_date)
+        self.back_button.setToolTip("Zurück (Esc)")
+        self.save_order_button.setToolTip("Bestellung speichern (Strg+S)")
+        # Telefonbestellung ohne Maus: Kunde -> Lieferdatum -> Zeitfenster -> Positionen -> Speichern.
+        QWidget.setTabOrder(self.customer_select.search_input, self.delivery_date)
         QWidget.setTabOrder(self.delivery_date, self.delivery_slot)
         QWidget.setTabOrder(self.delivery_slot, self.order_lines_table)
         QWidget.setTabOrder(self.order_lines_table, self.save_order_button)
         self.refresh_data_button.clicked.connect(self.refresh_master_data)
         self.suggest_order_number_button.clicked.connect(self.apply_suggested_order_number)
+        self.more_details_button.toggled.connect(self.more_details_content.setVisible)
+        self.order_number.textChanged.connect(self._refresh_more_details_title)
         self.new_order_button.clicked.connect(self.open_new_order_dialog)
         self.cancel_order_dialog_button.clicked.connect(self.reset_order_form)
         self.copy_order_button.clicked.connect(self.copy_selected_order_as_new)
@@ -471,22 +506,16 @@ class OrderPanel(QWidget):
         self.use_assortment_button.clicked.connect(self.add_selected_assortment_item)
         self.add_line_button.clicked.connect(self.add_order_line)
         self.remove_line_button.clicked.connect(self.remove_selected_order_line)
-        self.add_deposit_return_button.clicked.connect(self.add_deposit_return)
-        self.remove_deposit_return_button.clicked.connect(self.remove_selected_deposit_return)
         self.save_order_button.clicked.connect(self.save_order)
         self.order_lines_table.itemChanged.connect(self.update_order_total)
         self.order_lines_table.itemChanged.connect(self._mark_price_override_on_edit)
-        self.deposit_returns_table.itemChanged.connect(self.update_order_total)
-        self.deposit_return_select.currentIndexChanged.connect(self.apply_selected_deposit_return)
+        self.leergut.changed.connect(self.update_order_total)
         self.customer_select.selection_changed.connect(self.apply_selected_customer)
-        self.add_product_toggle.toggled.connect(self.add_product_content.setVisible)
-        self.deposit_return_toggle.toggled.connect(self.deposit_return_content.setVisible)
-        self.add_product_toggle.clicked.connect(self._after_add_product_clicked)
-        self.deposit_return_toggle.clicked.connect(self._after_deposit_return_clicked)
+        self.product_select.search_input.returnPressed.connect(self._focus_quantity_after_search)
         self.product_select.selection_changed.connect(self.apply_selected_product)
         self.order_lines_table.customContextMenuRequested.connect(self.show_order_line_context_menu)
         self.refresh_master_data()
-        self.apply_selected_deposit_return()
+        self.update_order_total()
         self.update_document_action_state()
 
     def _button(self, object_name: str) -> QPushButton:
@@ -516,6 +545,39 @@ class OrderPanel(QWidget):
         box = WorkspaceCard(title, "", tone=tone)
         return box, box.layout
 
+    def _set_mode_title(self, text: str) -> None:
+        """Art der Bestellung als Seitenueberschrift ("Neue Bestellung", "Bestellung bearbeiten: ...")."""
+        self.order_mode_label.setText(text)
+        if self.headline_label is not None:
+            self.headline_label.setText(text)
+
+    def _refresh_more_details_title(self, _text: str = "") -> None:
+        number = self.order_number.text().strip()
+        self.more_details_button.setText(f"{MORE_DETAILS_TITLE} · Bestellnummer {number}" if number else MORE_DETAILS_TITLE)
+
+    def _show_more_details(self) -> None:
+        self.more_details_button.setChecked(True)
+
+    def _suggest_delivery_slot(self, customer) -> None:
+        """Zeitfenster vorbelegen: letzte Bestellung, sonst Angabe am Kunden.
+
+        Nur bei neuen Bestellungen und nur, solange nichts von Hand gewaehlt ist.
+        """
+        if self.current_order_id is not None or self.delivery_slot.currentText() not in ("", self._slot_suggestion):
+            return
+        last_slot = None
+        if self.session_factory is not None:
+            session = self.session_factory()
+            try:
+                latest = latest_order_for_customer(session, int(customer.id))
+                last_slot = latest.delivery_slot if latest is not None else None
+            except Exception:
+                last_slot = None
+            finally:
+                session.close()
+        self._slot_suggestion = zeitfenster_vorschlag(last_slot, getattr(customer, "opening_hours", None))
+        self.delivery_slot.setCurrentText(self._slot_suggestion)
+
     def show_help(self) -> None:
         QMessageBox.information(self, "Hilfe: Bestellung erfassen", ORDER_HELP_TEXT)
 
@@ -534,21 +596,14 @@ class OrderPanel(QWidget):
         self._prefill_order_number()
         self.customer_select.select_value(customer_id)
         self.apply_selected_customer()
-        self.order_mode_label.setText("Neue Bestellung für diesen Kunden")
+        self._set_mode_title("Neue Bestellung für diesen Kunden")
         self.open_order_dialog("Neue Bestellung für diesen Kunden")
         self.prefill_order_lines_from_customer_assortment()
         self.mark_order_form_clean()
 
     def open_order_dialog(self, title: str = "Bestellung bearbeiten") -> None:
-        self.order_mode_label.setText(title)
+        self._set_mode_title(title)
         self.status_label.setText(f"{title}: Angaben oben prüfen, Mengen erfassen und speichern.")
-
-    def _restore_order_editor_parent(self) -> None:
-        if self.order_editor_scroll is not None:
-            self.order_editor_scroll.takeWidget()
-            self.order_editor_scroll = None
-        self.order_editor_widget.setParent(self)
-        self.order_dialog = None
 
     def close_order_dialog(self) -> None:
         if self.order_dialog is not None:
@@ -557,13 +612,13 @@ class OrderPanel(QWidget):
     def close_order_dialog_after_success(self, order_number: str) -> None:
         self.close_order_dialog()
         self.update_document_action_state()
-        self.status_label.setText(f"Bestellung {order_number} gespeichert. Lieferschein kann jetzt erstellt werden.")
+        self.status_label.setText(f"Bestellung {order_number} gespeichert.")
 
     def confirm_instant_invoice(self) -> bool:
         answer = QMessageBox.question(
             self,
             "Sofort-Rechnung erstellen?",
-            "Diese Rechnung überspringt den Rücklauf. Bitte nur fortfahren, wenn Mengen und Pfand-Rückgabe bereits final sind.",
+            "Diese Rechnung überspringt den Lieferschein. Bitte nur fortfahren, wenn Mengen und Leergut schon feststehen.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -575,18 +630,18 @@ class OrderPanel(QWidget):
     def reset_order_form(self) -> None:
         self.current_order_id = None
         self.current_order_status = "geplant"
+        self._loaded_order_state = None
         self.current_invoice_number = None
         self.linked_documents_label.set_links(None, [])
-        self.order_mode_label.setText("Neue Bestellung")
+        self._set_mode_title("Neue Bestellung")
         self.order_number.clear()
         self.order_number_hint.set_suggestion(None)
         self.delivery_date.set_iso_date(date.today().isoformat())
         self.delivery_slot.setCurrentText("")
+        self._slot_suggestion = ""
+        self.more_details_button.setChecked(False)
         self.order_lines_table.setRowCount(0)
-        self.deposit_returns_table.setRowCount(0)
-        self.deposit_return_quantity.setValue(1)
-        self.deposit_return_eur.clear()
-        self.apply_selected_deposit_return()
+        self.leergut.clear()
         self.update_order_total()
         self.status_label.setText("Neue Bestellung gestartet. Bitte Bestellnummer eintragen.")
         self.update_document_action_state()
@@ -638,7 +693,8 @@ class OrderPanel(QWidget):
             return
         session = self.session_factory()
         try:
-            fill_deposit_choices(self.deposit_return_select, get_deposit_stages(session))
+            # Gleiche Reihenfolge wie auf dem Lieferschein: haeufigste Pfandstufe zuerst.
+            self.leergut.set_stages(lieferschein_pfandstufen(session))
             customers = list_active_customers(session)
             products = list_active_products(session)
         finally:
@@ -685,7 +741,9 @@ class OrderPanel(QWidget):
             )
         self.product_select.set_items(items)
         if recommended_rows:
-            self.product_select.help_label.setText("Oben: Empfehlungen dieses Kunden. Darunter: alle weiteren Artikel.")
+            self.product_select.help_label.setText(
+                "Tippen oder ins Feld klicken: oben Empfehlungen dieses Kunden, darunter alle weiteren Artikel."
+            )
 
     def apply_selected_customer(self) -> None:
         customer_id = self.customer_select.current_value()
@@ -703,6 +761,7 @@ class OrderPanel(QWidget):
             f"Hinweis: {customer.delivery_notes or 'kein Lieferhinweis'}",
         ]
         self.customer_summary.setText(" | ".join(details))
+        self._suggest_delivery_slot(customer)
         self.refresh_customer_assortment(customer.id)
         if self.current_order_id is None and self.order_lines_table.rowCount() == 0:
             self.prefill_order_lines_from_customer_assortment()
@@ -923,7 +982,8 @@ class OrderPanel(QWidget):
             price_is_override=price_is_override,
         )
         self.product_select.clear_selection("Nächsten Artikel aus der Liste anklicken.")
-        self.quantity.setValue(0)
+        self.quantity.setValue(1)
+        self.product_select.search_input.setFocus()
         self.unit_price_eur.clear()
         self.deposit_eur.clear()
         self.status_label.setText("Position hinzugefügt. Weitere Positionen erfassen oder Bestellung speichern.")
@@ -955,51 +1015,25 @@ class OrderPanel(QWidget):
         self.order_number_hint.set_suggestion(suggestion)
         self.order_number.setText(suggestion)
 
-    def add_deposit_return(self) -> None:
-        name = self.deposit_return_select.currentText().strip()
-        if not name:
-            self.status_label.setText("Bitte eine Pfandart für die Rückgabe eintragen.")
-            return
-        deposit_cents = self._parse_euro_cents_or_zero(self.deposit_return_eur.text())
-        if deposit_cents <= 0:
-            self.status_label.setText("Bitte einen Pfandwert größer 0 eintragen.")
-            return
-        self._append_deposit_return_to_table(
-            name,
-            self.deposit_return_quantity.value(),
-            deposit_cents,
-        )
-        self.status_label.setText("Pfandrückgabe hinzugefügt.")
-
-    def apply_selected_deposit_return(self) -> None:
-        cents = self.deposit_return_select.currentData()
-        if cents is None:
-            return
-        self.deposit_return_eur.setText(f"{int(cents) / 100:.2f}".replace(".", ","))
-
     def remove_selected_order_line(self) -> None:
         row = self.order_lines_table.currentRow()
         if row >= 0:
             self.order_lines_table.removeRow(row)
             self.update_order_total()
 
-    def remove_selected_deposit_return(self) -> None:
-        row = self.deposit_returns_table.currentRow()
-        if row >= 0:
-            self.deposit_returns_table.removeRow(row)
-            self.update_order_total()
-
-    def save_order(self) -> None:
+    def save_order(self) -> bool:
+        """Speichert die Bestellung. True, wenn sie gespeichert ist."""
         if self.session_factory is None:
             self.warn_invalid_order_save("Keine Datenbankverbindung vorhanden.")
-            return
+            return False
         customer_id = self.customer_select.current_value()
         if customer_id is None:
             self.warn_invalid_order_save("Bitte zuerst einen Kunden auswählen.")
-            return
+            return False
         if not self.order_number.text().strip():
+            self._show_more_details()
             self.warn_invalid_order_save("Bitte eine Bestellnummer eintragen.")
-            return
+            return False
         problems = self._invalid_table_rows()
         if problems:
             self.warn_invalid_order_save(
@@ -1007,13 +1041,13 @@ class OrderPanel(QWidget):
                 + "\n".join(f"• {problem}" for problem in problems)
                 + "\n\nBitte korrigieren oder die Zeile entfernen."
             )
-            return
+            return False
         order_lines = self._order_lines_from_table()
         if not order_lines:
             self.warn_invalid_order_save("Bitte mindestens eine Position hinzufügen.")
-            return
+            return False
         if self.current_order_id is not None and not self.confirm_documented_order_change():
-            return
+            return False
 
         session = self.session_factory()
         try:
@@ -1032,21 +1066,32 @@ class OrderPanel(QWidget):
             ]
             if warnings and not self.confirm_automation_warnings(warnings):
                 self.status_label.setText("Speichern abgebrochen. Hinweise bitte prüfen.")
-                return
+                return False
             if self.current_order_id is None:
                 order = create_order(session, payload)
                 report(self, f"Bestellung {order.order_number} gespeichert.")
             else:
+                if self._loaded_order_state is not None:
+                    changed = geaenderte_felder(
+                        self._loaded_order_state, order_fingerprint(get_order(session, self.current_order_id))
+                    )
+                    if changed and not self.confirm_foreign_change(changed):
+                        self.status_label.setText(
+                            "Nicht gespeichert. Die Bestellung neu öffnen, dann steht der aktuelle Stand im Formular."
+                        )
+                        return False
                 order = update_order(session, self.current_order_id, payload)
                 report(self, f"Bestellung {order.order_number} gespeichert.")
             self.current_order_id = order.id
             self.current_order_status = order.status
-            self.order_mode_label.setText(f"Bestellung bearbeiten: {order.order_number}")
+            self._loaded_order_state = order_fingerprint(order)
+            self._set_mode_title(f"Bestellung bearbeiten: {order.order_number}")
             self.close_order_dialog_after_success(order.order_number)
             self.mark_order_form_clean()
             # Nach dem Speichern zeigt die Bestellkarte die naechsten Schritte (Lieferschein,
             # Rechnung) als Aktionsleiste - kein Popup mehr, das man wegklicken muss.
             self.order_saved.emit(order.id)
+            return True
         except Exception as error:
             self.status_label.setText(f"Bestellung konnte nicht gespeichert werden: {error}")
             QMessageBox.warning(
@@ -1056,6 +1101,10 @@ class OrderPanel(QWidget):
             )
         finally:
             session.close()
+        return False
+
+    def confirm_foreign_change(self, fields: list[str]) -> bool:
+        return ask_overwrite_foreign_change(self, "Diese Bestellung", fields)
 
     def confirm_automation_warnings(self, warnings) -> bool:
         grouped = {
@@ -1201,14 +1250,15 @@ class OrderPanel(QWidget):
             self.back_requested.emit()
 
     def populate_order_form(self, order) -> None:
-        self.order_mode_label.setText(f"Bestellung bearbeiten: {order.order_number}")
+        self._set_mode_title(f"Bestellung bearbeiten: {order.order_number}")
         self.current_order_status = order.status
+        self._loaded_order_state = order_fingerprint(order)
         self.order_number.setText(order.order_number)
         self.customer_select.select_value(order.customer_id)
         self.delivery_date.set_iso_date(order.delivery_date)
         self.delivery_slot.setCurrentText(order.delivery_slot or "")
         self.order_lines_table.setRowCount(0)
-        self.deposit_returns_table.setRowCount(0)
+        self.leergut.clear()
         for line in order.lines:
             # Zeigt den Preis, der beim Beleg tatsaechlich gilt.
             self._append_order_line_to_table(
@@ -1244,10 +1294,11 @@ class OrderPanel(QWidget):
         original_number = self.order_number.text().strip()
         self.current_order_id = None
         self.current_order_status = "geplant"
+        self._loaded_order_state = None
         self.current_invoice_number = None
         self.linked_documents_label.set_links(None, [])
         self.update_document_action_state()
-        self.order_mode_label.setText(f"Kopie aus Bestellung {original_number}")
+        self._set_mode_title(f"Kopie aus Bestellung {original_number}")
         self.order_number.clear()
         self.delivery_date.set_iso_date(date.today().isoformat())
         self._prefill_order_number()
@@ -1256,6 +1307,15 @@ class OrderPanel(QWidget):
         self.status_label.setText("Bestellung kopiert. Bitte neue Bestellnummer und Datum prüfen.")
 
     def request_delivery_note_for_selected_order(self) -> None:
+        """Speichern und Lieferschein in einem Schritt.
+
+        Vorher: speichern, auf der Bestellkarte "Lieferschein erstellen" suchen, dann
+        erst der Dialog. Ist die Bestellung schon gespeichert und unveraendert, wird
+        nicht noch einmal gespeichert.
+        """
+        if self.current_order_id is None or self.has_unsaved_order_changes():
+            if not self.save_order():
+                return
         order_id = self._selected_or_loaded_order_id()
         if order_id is None:
             self.status_label.setText("Bitte zuerst die Bestellung speichern.")
@@ -1278,20 +1338,28 @@ class OrderPanel(QWidget):
             (self.create_delivery_note_button, status_regeln.LIEFERSCHEIN_ERSTELLEN),
             (self.create_invoice_button, status_regeln.RECHNUNG_ERSTELLEN),
         ):
-            allowed = has_saved_order and status_regeln.ist_erlaubt(status, action)
+            # Der Lieferschein-Knopf speichert selbst und ist deshalb auch bei einer neuen
+            # Bestellung aktiv. Die Sofort-Rechnung gibt es erst nach dem Speichern - bis
+            # dahin ist der Knopf ausgeblendet statt grau.
+            saves_first = button is self.create_delivery_note_button
+            allowed = (has_saved_order or saves_first) and status_regeln.ist_erlaubt(status, action)
             button.setEnabled(allowed)
-            button.setToolTip(status_regeln.sperrgrund(status, action) or "" if has_saved_order else "")
+            button.setVisible(has_saved_order or saves_first)
+            button.setToolTip(
+                status_regeln.sperrgrund(status, action)
+                or ("Speichert die Bestellung und öffnet gleich den Lieferschein." if saves_first else "")
+            )
         self._apply_edit_lock(has_saved_order and not status_regeln.ist_erlaubt(status, status_regeln.BEARBEITEN))
         self.order_status_pill.setVisible(has_saved_order)
         self.order_status_pill.set_status(status_regeln.anzeige(status), status_regeln.ton(status))
         if not has_saved_order:
-            self.order_next_step_label.setText("Nach dem Speichern kann direkt der Lieferschein erstellt werden.")
+            self.order_next_step_label.setText(NEXT_STEP_NEW_ORDER)
         elif status == status_regeln.LIEFERSCHEIN_RAUS:
             self.order_next_step_label.setText(
-                "Lieferschein ist erstellt. Nach dem Rücklauf die Rechnung erstellen."
+                "Lieferschein ist erstellt. Wenn er zurück ist: unter Lieferscheine „Rücklauf abrechnen“."
             )
         elif status_regeln.ist_erlaubt(status, status_regeln.BEARBEITEN):
-            self.order_next_step_label.setText("Bestellung ist gespeichert. Der nächste normale Schritt ist der Lieferschein.")
+            self.order_next_step_label.setText("Bestellung ist gespeichert. Als Nächstes: Lieferschein erstellen.")
         else:
             self.order_next_step_label.setText("Diese Bestellung ist abgeschlossen.")
 
@@ -1314,22 +1382,23 @@ class OrderPanel(QWidget):
             self.save_order_button,
             self.add_line_button,
             self.remove_line_button,
-            self.add_deposit_return_button,
-            self.remove_deposit_return_button,
-            self.add_product_toggle,
-            self.deposit_return_toggle,
+            self.product_select,
+            self.quantity,
             self.use_assortment_button,
             self.cancel_order_dialog_button,
         ):
             widget.setEnabled(not locked)
-        for table in (self.order_lines_table, self.deposit_returns_table):
+        self.leergut.set_read_only(locked)
+        for table in (self.order_lines_table,):
             if table.property("unlockedEditTriggers") is None:
                 table.setProperty("unlockedEditTriggers", table.editTriggers())
             table.setEditTriggers(
                 QAbstractItemView.EditTrigger.NoEditTriggers if locked else table.property("unlockedEditTriggers")
             )
         self.save_order_button.setToolTip(
-            status_regeln.sperrgrund(self.current_order_status, status_regeln.BEARBEITEN) or "" if locked else ""
+            status_regeln.sperrgrund(self.current_order_status, status_regeln.BEARBEITEN) or ""
+            if locked
+            else "Bestellung speichern (Strg+S)"
         )
         self.copy_order_button.setVisible(locked)
         self.order_lock_banner.setVisible(locked)
@@ -1485,19 +1554,6 @@ class OrderPanel(QWidget):
                     self._parse_euro_cents(item.text() if item is not None else "")
                 except ValueError:
                     problems.append(f"{label}: {field} \"{item.text()}\" ist kein gültiger Betrag.")
-        for row in range(self.deposit_returns_table.rowCount()):
-            name_item = self.deposit_returns_table.item(row, 0)
-            if name_item is None or not name_item.text().strip():
-                continue
-            label = f"Pfand zurück {name_item.text().strip()}"
-            quantity_item = self.deposit_returns_table.item(row, 1)
-            if quantity_item is not None and not self._is_quantity(quantity_item.text(), allow_zero=False):
-                problems.append(f"{label}: Menge \"{quantity_item.text()}\" muss eine ganze Zahl größer 0 sein.")
-            deposit_item = self.deposit_returns_table.item(row, 2)
-            try:
-                self._parse_euro_cents(deposit_item.text() if deposit_item is not None else "")
-            except ValueError:
-                problems.append(f"{label}: Pfand \"{deposit_item.text()}\" ist kein gültiger Betrag.")
         return problems
 
     @staticmethod
@@ -1531,21 +1587,11 @@ class OrderPanel(QWidget):
         return order_lines
 
     def _deposit_returns_from_table(self) -> list[DepositReturnCreate]:
-        deposit_returns = []
-        for row in range(self.deposit_returns_table.rowCount()):
-            name_item = self.deposit_returns_table.item(row, 0)
-            quantity_item = self.deposit_returns_table.item(row, 1)
-            deposit_item = self.deposit_returns_table.item(row, 2)
-            if name_item is None or not name_item.text().strip():
-                continue
-            deposit_returns.append(
-                DepositReturnCreate(
-                    name=name_item.text().strip(),
-                    quantity=int(quantity_item.text()) if quantity_item is not None else 1,
-                    deposit_cents=self._parse_euro_cents(deposit_item.text() if deposit_item is not None else "0"),
-                )
-            )
-        return deposit_returns
+        """Nur Leergut-Zeilen mit Anzahl > 0 (die festen Pfandstufen-Zeilen stehen immer da)."""
+        return [
+            DepositReturnCreate(name=name, quantity=quantity, deposit_cents=cents)
+            for name, quantity, cents in self.leergut.returns()
+        ]
 
     def _append_order_line_to_table(
         self,
@@ -1628,75 +1674,35 @@ class OrderPanel(QWidget):
         quantity: int,
         deposit_cents: int,
     ) -> None:
-        credit_cents = deposit_cents * quantity
-        row = self.deposit_returns_table.rowCount()
-        self.deposit_returns_table.blockSignals(True)
-        self.deposit_returns_table.insertRow(row)
-        values = (
-            name,
-            str(quantity),
-            f"{deposit_cents / 100:.2f}".replace(".", ","),
-            self._format_euro_cents(-credit_cents),
-        )
-        for column, value in enumerate(values):
-            item = QTableWidgetItem(value)
-            if column == 3:
-                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            self.deposit_returns_table.setItem(row, column, item)
-        self.deposit_returns_table.blockSignals(False)
-        # Sobald es echte Rueckgaben gibt, darf der Block nicht versteckt bleiben.
-        self.show_deposit_returns()
-        self.update_order_total()
+        self.leergut.add_return(name, quantity, deposit_cents)
 
-    def _after_add_product_clicked(self, checked: bool) -> None:
-        """Eingabe aufgeklappt: hinscrollen und Cursor ins Suchfeld.
-
-        Sie oeffnete sich bisher unterhalb des Bildschirmrands, die Trefferliste
-        blieb unsichtbar (Bedienbarkeits-Test 2026-10-17, B7).
-        """
-        if checked:
-            QTimer.singleShot(0, lambda: _scroll_into_view(self.add_product_content))
-            self.product_select.search_input.setFocus()
-
-    def _after_deposit_return_clicked(self, checked: bool) -> None:
-        if checked:
-            # Artikel sind erfasst, jetzt Leergut: nur eine Eingabe offen.
-            self.add_product_toggle.setChecked(False)
-            QTimer.singleShot(0, lambda: _scroll_into_view(self.deposit_return_content))
-            self.deposit_return_select.setFocus()
-
-    def show_deposit_returns(self) -> None:
-        """Klappt den Pfand-Rueckgabe-Block auf, damit erfasste Zeilen sichtbar sind."""
-        if not self.deposit_return_toggle.isChecked():
-            self.deposit_return_toggle.setChecked(True)
+    def _focus_quantity_after_search(self) -> None:
+        """Enter im Suchfeld: weiter zur Menge (Telefonbestellung ohne Maus)."""
+        if self.product_select.current_value() is not None:
+            self.quantity.setFocus()
+            self.quantity.selectAll()
 
     def update_order_total(self, _item=None) -> None:
-        total_cents = 0
+        lines_cents = 0
         self.order_lines_table.blockSignals(True)
-        self.deposit_returns_table.blockSignals(True)
         try:
             for row in range(self.order_lines_table.rowCount()):
                 line_total_cents = self._line_total_cents_for_row(row)
-                total_cents += line_total_cents
+                lines_cents += line_total_cents
                 total_item = self.order_lines_table.item(row, 4)
                 if total_item is None:
                     total_item = QTableWidgetItem()
                     total_item.setFlags(total_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     self.order_lines_table.setItem(row, 4, total_item)
                 total_item.setText(self._format_euro_cents(line_total_cents))
-            for row in range(self.deposit_returns_table.rowCount()):
-                return_total_cents = self._deposit_return_total_cents_for_row(row)
-                total_cents -= return_total_cents
-                total_item = self.deposit_returns_table.item(row, 3)
-                if total_item is None:
-                    total_item = QTableWidgetItem()
-                    total_item.setFlags(total_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                    self.deposit_returns_table.setItem(row, 3, total_item)
-                total_item.setText(self._format_euro_cents(-return_total_cents))
         finally:
             self.order_lines_table.blockSignals(False)
-            self.deposit_returns_table.blockSignals(False)
-        self.order_total_label.setText(f"Bestellsumme: {self._format_euro_cents(total_cents)}")
+        leergut_cents = self.leergut.total_cents()
+        self.order_total_label.setText(f"Bestellsumme: {self._format_euro_cents(lines_cents - leergut_cents)}")
+        breakdown = f"Artikel inkl. Pfand {self._format_euro_cents(lines_cents)}"
+        if leergut_cents:
+            breakdown += f"   −   Leergut zurück {self._format_euro_cents(leergut_cents)}"
+        self.order_breakdown_label.setText(breakdown)
 
     def _line_total_cents_for_row(self, row: int) -> int:
         quantity_item = self.order_lines_table.item(row, 1)
@@ -1710,15 +1716,6 @@ class OrderPanel(QWidget):
             self._parse_euro_cents_or_zero(price_item.text() if price_item is not None else "")
             + self._parse_euro_cents_or_zero(deposit_item.text() if deposit_item is not None else "")
         ) * quantity
-
-    def _deposit_return_total_cents_for_row(self, row: int) -> int:
-        quantity_item = self.deposit_returns_table.item(row, 1)
-        deposit_item = self.deposit_returns_table.item(row, 2)
-        try:
-            quantity = int(quantity_item.text()) if quantity_item is not None else 0
-        except ValueError:
-            quantity = 0
-        return self._parse_euro_cents_or_zero(deposit_item.text() if deposit_item is not None else "") * quantity
 
     def _product_id_for_name(self, product_name: str) -> int | None:
         for product_id, product in self.products_by_id.items():

@@ -45,6 +45,7 @@ class DateiBelegAusgabe:
         lieferhinweis: str | None,
         fusstext: str | None,
         vorlage: Path | None,
+        pfand_vordruck: tuple[int, ...] = (),
     ) -> None:
         if belegart in RECHNUNGSARTIGE:
             build_invoice_workbook(
@@ -73,6 +74,7 @@ class DateiBelegAusgabe:
             delivery_comment=lieferhinweis,
             footer_text=fusstext,
             source_workbook_path=vorlage,
+            deposit_stages=pfand_vordruck,
         )
 
     def schreibe_pdf(
@@ -96,6 +98,7 @@ class DateiBelegAusgabe:
         zahlart: str | None = None,
         lieferdatum: str | None = None,
         girocode_konto=None,
+        pfand_vordruck: tuple[int, ...] = (),
     ) -> None:
         # Eingebettete Schriften nur, wenn die E-Rechnung tatsaechlich folgt: PDF/A-3
         # verlangt sie, alle anderen Belege bleiben bei der Standardschrift.
@@ -116,6 +119,7 @@ class DateiBelegAusgabe:
             embed_fonts=e_rechnung_folgt,
             delivery_date=lieferdatum,
             girocode_konto=girocode_konto,
+            deposit_stages=pfand_vordruck,
         )
         if e_rechnung_folgt:
             e_invoice_service.build_and_embed_invoice(

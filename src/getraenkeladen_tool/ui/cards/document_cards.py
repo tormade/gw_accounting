@@ -12,6 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QLabel, QMessageBox
 
+from ...kern.regeln import begriffe
 from ...kern.regeln import status as status_regeln
 from ...services.belegausgabe_service import beleg_ausgeben
 from ...services.druck_service import DRUCK_ORDNER, beleg_drucken
@@ -33,7 +34,7 @@ def _line_rows(data) -> list[tuple[str, ...]]:
     rows = []
     for line in data.lines:
         if line.line_type == "deposit_return":
-            rows.append((f"Pfand-Rückgabe: {line.name}", str(line.quantity), "", euro(-line.deposit_cents), euro(line.total_cents)))
+            rows.append((f"{begriffe.LEERGUT_ZURUECK}: {line.name}", str(line.quantity), "", euro(-line.deposit_cents), euro(line.total_cents)))
         elif line.line_type == "delivery_fee":
             rows.append(("Lieferpauschale", "1", euro(line.unit_price_cents), "", euro(line.total_cents)))
         else:
@@ -110,6 +111,7 @@ class DocumentCard(ObjectCard):
             self.files_label.setText("Noch keine Datei – „Drucken“, „PDF“ oder „Als Excel“ erzeugt sie.")
         self.set_links([(link.label, link.key) for link in data.links])
         self.set_history(data.history)
+        self.set_progress(data.progress)
 
     def _open_file(self, path: str) -> None:
         target = Path(path)
@@ -187,9 +189,11 @@ class InvoiceCard(DocumentCard):
         bar = self.action_bar
         bar.add_action("payment", "Zahlung erfassen", self.record_payment, role="primary", icon_name="zahlung")
         bar.add_action("paid", "Als bezahlt markieren", self.mark_paid, icon_name="ok")
+        bar.add_separator()
         _add_print_actions(bar, self)
         bar.add_action("excel", "Als Excel", self.open_excel, icon_name="excel")
         bar.add_action("order", "Zur Bestellung", self.open_order, icon_name="bestellung")
+        bar.add_separator()
         bar.add_action("delete_payment", "Letzte Zahlung löschen", self.delete_last_payment, role="danger", icon_name="loeschen")
         bar.add_action("cancel", "Stornieren", self.cancel_invoice, role="danger", icon_name="storno")
         self.payments_label = QLabel("")
@@ -274,7 +278,11 @@ class InvoiceCard(DocumentCard):
 
     def ask_payment(self, document_number: str, remaining_cents: int):
         return invoice_dialogs.ask_payment(
-            self, document_number, remaining_cents, default_method=self.data.payment_method if self.data else None
+            self,
+            document_number,
+            remaining_cents,
+            default_method=self.data.payment_method if self.data else None,
+            customer_name=self.data.customer_name if self.data else None,
         )
 
     def confirm_overpayment(self, overpaid_cents: int, remaining_cents: int) -> bool:
@@ -399,7 +407,8 @@ class DeliveryNoteCard(DocumentCard):
     def __init__(self, session_factory=None) -> None:
         super().__init__("lieferschein", "Lieferscheine", session_factory)
         bar = self.action_bar
-        bar.add_action("return", "Rücklauf abrechnen", self.request_return, role="primary", icon_name="rechnung")
+        bar.add_action("return", begriffe.RUECKLAUF_ABRECHNEN, self.request_return, role="primary", icon_name="rechnung")
+        bar.add_separator()
         _add_print_actions(bar, self)
         bar.add_action("excel", "Als Excel", self.open_excel, icon_name="excel")
         bar.add_action("order", "Zur Bestellung", self.open_order, icon_name="bestellung")
@@ -420,9 +429,9 @@ class DeliveryNoteCard(DocumentCard):
         self.right_fields.set_rows([("Summe (brutto)", euro(data.brutto_cents), "right", "strong")])
         bar = self.action_bar
         if data.status_key == "abgerechnet":
-            bar.set_allowed("return", False, f"Bereits abgerechnet mit {data.invoice_for_delivery_note}.")
+            bar.set_allowed("return", False, f"Schon berechnet mit {data.invoice_for_delivery_note}.")
         elif data.status_key != "ruecklauf_offen":
-            bar.set_allowed("return", False, "Für diesen Lieferschein ist kein Rücklauf offen.")
+            bar.set_allowed("return", False, "Zu diesem Lieferschein gibt es nichts mehr abzurechnen.")
         else:
             bar.set_allowed("return", True)
         # PDF/Excel gibt es immer: vorhanden = oeffnen, sonst aus dem Beleg erzeugen.

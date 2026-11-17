@@ -169,3 +169,43 @@ def test_backup_and_restore_work_in_a_folder_with_special_characters(tmp_path: P
     archive = create_manual_backup(config.database_path, folder / "ziel")
 
     assert restore_backup(config.database_path, archive).exists()
+
+
+def test_two_backups_in_the_same_clock_tick_get_different_names(tmp_path, monkeypatch):
+    # Windows-Uhr tickt nur alle ~15 ms: zwei PCs starten gleichzeitig (Mehrplatzbetrieb).
+    import getraenkeladen_tool.services.backup_service as backup_module
+    from datetime import datetime as real_datetime
+
+    class FixedClock(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return real_datetime(2026, 11, 8, 7, 30, 0, 0)
+
+    db_path = tmp_path / "data" / "getraenkeladen.db"
+    db_path.parent.mkdir(parents=True)
+    sqlite3.connect(db_path).close()
+    monkeypatch.setattr(backup_module, "datetime", FixedClock)
+
+    first = backup_module._copy_database(db_path, tmp_path / "backups")
+    second = backup_module._copy_database(db_path, tmp_path / "backups")
+
+    assert first != second
+    assert first.exists() and second.exists()
+    assert backup_module._backup_date(second) is not None
+
+
+def test_failing_startup_backup_does_not_block_the_start(tmp_path, monkeypatch):
+    import getraenkeladen_tool.db as db_module
+    from getraenkeladen_tool.config import AppConfig
+
+    config = AppConfig(base_dir=tmp_path)
+    db_module.bootstrap_database(config)  # Datenbank anlegen
+    monkeypatch.setattr(db_module, "BACKUP_VERSUCHE", (0.0,))
+
+    def kaputt(*_args, **_kwargs):
+        raise OSError("Datei gerade gesperrt")
+
+    monkeypatch.setattr(db_module, "create_startup_backup", kaputt)
+    bericht = db_module.bootstrap_database(config)
+
+    assert any("Sicherung beim Start" in hinweis for hinweis in bericht.hinweise)

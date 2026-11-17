@@ -1,12 +1,18 @@
 """Aktionsleiste wie Dolibarrs dolGetButtonAction.
 
-Gleich grosse Knoepfe in fester Reihenfolge, rechtsbuendig. Eine gesperrte
+Knoepfe in fester Reihenfolge, rechtsbuendig. Reicht die Breite nicht (kleiner
+Bildschirm, Windows-Skalierung), bricht die Leiste in eine zweite Zeile um,
+statt die Knopftexte abzuschneiden. Eine gesperrte
 Aktion verschwindet nicht, sondern bleibt grau sichtbar und nennt im Tooltip
-den Grund. Destruktive Aktionen sind rot und stehen am Ende.
+den Grund. Destruktive Aktionen sind rot und stehen am Ende. Trennstriche
+(``add_separator``) gliedern lange Leisten in Gruppen, z. B. Zahlung | Ausgabe |
+Loeschen - acht gleich grosse Knoepfe in einer Reihe las niemand (Pruefung 2026-11-14).
 """
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
+from PySide6.QtWidgets import QFrame, QPushButton, QWidget
+
+from .flow_layout import FlowLayout
 
 from .icons import icon
 
@@ -55,10 +61,7 @@ class ActionBar(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("actionBar")
-        self._layout = QHBoxLayout(self)
-        self._layout.setContentsMargins(0, 0, 0, 0)
-        self._layout.setSpacing(8)
-        self._layout.addStretch()
+        self._layout = FlowLayout(self, spacing=8, align_right=True)
         self.buttons: dict[str, ActionButton] = {}
         self._danger: list[ActionButton] = []
 
@@ -75,6 +78,14 @@ class ActionBar(QWidget):
             index = self._layout.count() - len(self._danger)
             self._layout.insertWidget(index, button)
         return button
+
+    def add_separator(self) -> QFrame:
+        """Duenner Trennstrich nach der zuletzt eingereihten normalen Aktion."""
+        line = QFrame()
+        line.setObjectName("actionSeparator")
+        line.setFixedSize(1, 26)
+        self._layout.insertWidget(self._layout.count() - len(self._danger), line)
+        return line
 
     def set_allowed(self, key: str, allowed: bool, reason: str = "") -> None:
         self.buttons[key].set_allowed(allowed, reason)

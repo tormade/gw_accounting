@@ -552,6 +552,6 @@ def test_create_order_rejects_duplicate_active_order_number(session, tmp_path: P
     try:
         create_order(session, payload)
     except ValueError as error:
-        assert "Auftragsnummer ist bereits vorhanden" in str(error)
+        assert "Bestellnummer ist bereits vorhanden" in str(error)
     else:
         raise AssertionError("Duplicate active order number was accepted")

@@ -25,12 +25,61 @@ UPDATE_SUCHE_NACH_MS = 5000
 class AppRuntime:
     config: AppConfig
     session_factory: object
+    hinweise: tuple[str, ...] = ()
 
 
-def create_runtime(base_dir: Path | None = None) -> AppRuntime:
-    config = AppConfig(base_dir=base_dir or Path.home() / ".getraenkeladen_tool")
-    bootstrap_database(config)
-    return AppRuntime(config=config, session_factory=create_session_factory(config))
+def create_runtime(base_dir: Path | None = None, data_dir: Path | None = None) -> AppRuntime:
+    config = AppConfig(base_dir=base_dir or Path.home() / ".getraenkeladen_tool", data_dir=data_dir)
+    bericht = bootstrap_database(config)
+    return AppRuntime(config=config, session_factory=create_session_factory(config), hinweise=tuple(bericht.hinweise))
+
+
+def _ist_belegt(error: Exception) -> bool:
+    text = str(error).lower()
+    return "database is locked" in text or "database is busy" in text
+
+
+def start_runtime(base_dir: Path) -> AppRuntime | None:
+    """Datenbank oeffnen - lokal oder gemeinsam auf der NAS (laut Arbeitsplatz-Einstellung).
+
+    Ist die gemeinsame Datenbank nicht erreichbar oder neuer als dieses Programm,
+    fragt ein Dialog nach (erneut versuchen, anderen Ordner, aktualisieren). Ohne
+    passende Datenbank startet das Programm nicht: ``None``.
+    """
+    from sqlalchemy.exc import OperationalError as SqlAlchemyOperationalError
+    import sqlite3
+
+    from .db import DatenbankNichtErreichbar, DatenbankZuNeu
+    from .services.arbeitsplatz_service import MehrplatzFehler, lade_arbeitsplatz, mit_nas_verbinden
+    from .ui import mehrplatz_dialoge as dialoge
+    from .vorgaenge.programm_update import starte_setup
+
+    while True:
+        try:
+            arbeitsplatz = lade_arbeitsplatz(base_dir)
+            return create_runtime(base_dir, arbeitsplatz.datenordner)
+        except MehrplatzFehler as error:
+            QMessageBox.critical(None, "Getränke Winklmeier", str(error))
+            return None
+        except DatenbankNichtErreichbar as error:
+            antwort = dialoge.frage_nicht_erreichbar(error.path, error.detail)
+            if antwort == dialoge.ANDERER_ORDNER:
+                ordner = dialoge.waehle_datenordner(error.path.parent)
+                if ordner is not None:
+                    try:
+                        mit_nas_verbinden(base_dir, ordner)
+                    except MehrplatzFehler as problem:
+                        QMessageBox.warning(None, "Ordner passt nicht", str(problem))
+            elif antwort != dialoge.ERNEUT:
+                return None
+        except DatenbankZuNeu as error:
+            dialoge.zeige_zu_alt(error, starte_setup)
+            return None
+        except (sqlite3.OperationalError, SqlAlchemyOperationalError) as error:
+            if not _ist_belegt(error):
+                raise
+            if dialoge.frage_belegt(str(error)) != dialoge.ERNEUT:
+                return None
 
 
 def acquire_single_instance_lock(base_dir: Path) -> QLockFile | None:
@@ -157,9 +206,14 @@ def main() -> int:
             "Das Programm ist bereits geöffnet. Bitte das vorhandene Fenster verwenden.",
         )
         return 0
-    runtime = create_runtime(base_dir)
-    log_file = configure_logging(runtime.config.base_dir / "data" / "logs")
+    # Protokoll zuerst (liegt immer auf diesem PC), damit auch Startprobleme mit der NAS drinstehen.
+    log_file = configure_logging(AppConfig(base_dir=base_dir).log_dir)
     logging.getLogger("getraenkeladen_tool").info("Programmstart, Protokoll: %s", log_file)
+    runtime = start_runtime(base_dir)
+    if runtime is None:
+        return 0
+    if runtime.config.shared:
+        logging.getLogger("getraenkeladen_tool").info("Gemeinsame Datenbank: %s", runtime.config.database_path)
     storage_root = activate_storage_root(runtime.session_factory)
     window = MainWindow(session_factory=runtime.session_factory, config=runtime.config)
     install_exception_hook(
@@ -176,6 +230,8 @@ def main() -> int:
                 "Ablageordner nicht erreichbar - bitte unter Verwaltung → Einstellungen prüfen.", "warning"
             ),
         )
+    for hinweis in runtime.hinweise:
+        QTimer.singleShot(0, lambda text=hinweis: window.message_bar.show_message(text, "error"))
     window.instance_lock = instance_lock  # Sperre lebt so lange wie das Fenster
     QTimer.singleShot(UPDATE_SUCHE_NACH_MS, window.program_settings_panel.update_bereich.suche_beim_start)
     QTimer.singleShot(0, window.raise_)

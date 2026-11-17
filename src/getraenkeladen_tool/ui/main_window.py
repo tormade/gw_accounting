@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import QMargins, QRect, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -28,12 +29,17 @@ from .document_archive_panel import DocumentArchivePanel
 from .document_workflow_panel import DeliveryNotePanel, InvoicePanel, ReturnInvoicePanel
 from .layouts import AdaptiveStack, AppSidebar, set_button_role
 from .management_home_panel import ManagementHomePanel
+from .theme import stylesheet_for_scale
+from ..services.workload_service import get_workload_summary
+from ..services.abo_service import abo_bestellungen_anlegen, faellige_abo_vorschlaege
+from .abo_dialog import ask_abo_orders
 from ..models import Document
 from .cards.document_cards import DeliveryNoteCard, InvoiceCard
 from .cards.order_card import OrderCard
 from .components.banner import ObjectBanner
 from .components.icons import app_icon
 from .components.message_bar import MessageBar, notify
+from .components.screen_fit import fit_to_screen, scrollable
 from .order_list_panel import OrderListPanel
 from .order_panel import OrderPanel
 from ..vorgaenge.programm_update import starte_setup
@@ -49,7 +55,13 @@ from .date_input import to_display_date
 from .file_open import open_in_file_manager
 from .evaluation_panel import EvaluationPanel
 from .datenpflege_panel import DatenpflegePanel
-from ..services.settings_service import WINDOW_SIZE_OPTIONS, get_window_size_option
+from ..services.settings_service import (
+    WINDOW_SIZE_OPTIONS,
+    font_scale_for,
+    get_datev_folder,
+    get_font_size_option,
+    get_window_size_option,
+)
 from .report_panel import ReportPanel
 from .settings_panel import SettingsPanel
 from .work_start_panel import WorkStartPanel
@@ -71,21 +83,30 @@ MAIN_TABS = (
 # ausfuehrlichere Fassung steht in docs/bedienhilfe.md.
 GENERAL_HELP_TEXT = (
     "Sechs Bereiche in der Seitenleiste:\n"
-    "Übersicht – Kunde suchen, Bestellung starten, offene Rückläufe.\n"
+    "Übersicht – Kunde suchen, Bestellung starten, Lieferscheine ohne Rechnung abrechnen.\n"
     "Kunden – Kundenakte: Adresse, Kontakt, letzte Mengen, frühere Bestellungen, Kundenordner.\n"
-    "Bestellungen – Liste aller Bestellungen mit Zustand (Offen, Lieferschein raus, Berechnet).\n"
-    "Lieferscheine – erstellte Lieferscheine finden, Rückläufe in Rechnungen umwandeln.\n"
+    "Bestellungen – Liste aller Bestellungen mit Zustand (Bestellt, Geliefert, Berechnet).\n"
+    "Lieferscheine – erstellte Lieferscheine finden, Rücklauf abrechnen.\n"
     "Rechnungen – offene Posten, Zahlungen erfassen, Rechnungen stornieren.\n"
     "Verwaltung – seltener genutzte Pflegeaufgaben (Stammdaten, Excel-Import, Belegarchiv, "
-    "Firmendaten & E-Rechnung, Datenbank & Zurücksetzen).\n\n"
-    "Normaler Ablauf: Kunde suchen → Neue Bestellung → speichern → Lieferschein → "
+    "Firmendaten & E-Rechnung, Einstellungen, Sicherung).\n\n"
+    "Normaler Ablauf: Kunde suchen → Neue Bestellung → „Speichern und Lieferschein erstellen“ → "
     "Rücklauf abrechnen (Rechnung) → Zahlung erfassen.\n\n"
+    "Jede Karte zeigt oben, wo der Vorgang steht: Bestellt → Geliefert → Berechnet → Bezahlt. "
+    "Bestellt = gespeichert, noch ohne Lieferschein. Geliefert = Lieferschein erstellt, noch ohne "
+    "Rechnung. Berechnet = Rechnung erstellt. „Offen“ heißt immer: noch nicht bezahlt.\n\n"
+    "Graue Knöpfe unter einer Liste werden aktiv, sobald eine Zeile angeklickt ist.\n\n"
     "Heute zu klären (Übersicht) zeigt, was ansteht – Doppelklick führt hin.\n\n"
+    "Tastatur: Strg+F springt ins Suchfeld, Strg+N beginnt etwas Neues (Bestellung, Kunde, Artikel), "
+    "Strg+S speichert, Esc geht einen Schritt zurück. Strg+1 bis Strg+6 wechseln den Bereich "
+    "(Strg+1 = Übersicht … Strg+6 = Verwaltung). Die Kürzel stehen auch als Hinweis an den Knöpfen, "
+    "wenn die Maus kurz darauf stehen bleibt.\n\n"
+    "Schrift zu klein? Verwaltung → Einstellungen → Schriftgröße „Groß“ oder „Sehr groß“.\n\n"
     "Drucken: Lieferschein oder Rechnung öffnen und „Drucken“ klicken – das PDF geht "
     "auf, dort wie gewohnt drucken. Es kommt ohne Briefkopf, weil das Briefbogenpapier "
     "im Drucker ihn schon hat (umstellbar unter Verwaltung → Einstellungen). „PDF“ "
     "öffnet die abgelegte Datei mit Briefbogen – die zum Mailen. Alle Lieferscheine eines "
-    "Tages auf einmal: „Heute drucken“ auf der Übersicht.\n\n"
+    "Tages auf einmal: „Tagesdruck heute“ auf der Übersicht oder „Tagesdruck …“ bei den Lieferscheinen.\n\n"
     "Neuer Kunde: unter „Kunden“ oben rechts „Neuer Kunde“. Name und Zahlart reichen, "
     "der Kundenordner wird selbst angelegt.\n\n"
     "Begriffe: Rücklauf = der Lieferschein kommt vom Fahrer zurück, danach wird die "
@@ -95,7 +116,7 @@ GENERAL_HELP_TEXT = (
     "Eine berechnete Bestellung ist schreibgeschützt. Fehler auf einer Rechnung werden "
     "über \"Rechnung stornieren\" (Gutschrift) korrigiert.\n\n"
     "Kunden und Artikel werden nie hart gelöscht, sondern archiviert – über \"Wiederherstellen\" "
-    "jederzeit zurückholbar. Nur unter Verwaltung → Datenbank lässt sich wirklich unwiderruflich "
+    "jederzeit zurückholbar. Nur unter Verwaltung → „Daten löschen & zurücksetzen“ lässt sich wirklich unwiderruflich "
     "löschen, extra abgesichert mit doppelter Bestätigung."
 )
 # Wunschgroesse beim Start. Sie ist bewusst so hoch, dass die laengsten Seiten
@@ -279,6 +300,7 @@ class MainWindow(QMainWindow):
         self.management_home_panel.route_requested.connect(self.open_management_section)
         self.customer_panel.back_requested.connect(self._customer_panel_back)
         self.customer_panel.customer_card_requested.connect(self._open_customer_card_from_admin)
+        self.customer_panel.customers_changed.connect(self.refresh_after_master_data_import)
         self.customer_folder_panel.edit_customer_requested.connect(self.edit_customer_from_folder)
         self.customer_folder_panel.new_customer_requested.connect(self.new_customer_from_folder)
         self.work_start_panel.clarify_requested.connect(self.open_clarify_target)
@@ -299,10 +321,19 @@ class MainWindow(QMainWindow):
         self.data_admin_panel.master_data_changed.connect(self.refresh_after_master_data_import)
         self.program_settings_panel.back_requested.connect(self.open_management_home)
         self.evaluation_panel.back_requested.connect(self.open_management_home)
+        self.evaluation_panel.add_section(self.open_items_panel.day_lists_section)
         self.datenpflege_panel.back_requested.connect(self.open_management_home)
         self.datenpflege_panel.customer_requested.connect(self.open_customer_form_from_admin)
         self.datenpflege_panel.product_requested.connect(self.open_product_card_from_admin)
         self.program_settings_panel.window_size_changed.connect(self.apply_window_size)
+        self.program_settings_panel.font_size_changed.connect(self.apply_font_size)
+        # Beim Start nur anfassen, wenn groessere Schrift gewaehlt ist.
+        if self._stored_font_size_option() != "normal":
+            self.apply_font_size(self._stored_font_size_option())
+        self.program_settings_panel.default_datev_folder = self.default_datev_upload_dir()
+        self.program_settings_panel.datev_folder_changed.connect(self.apply_datev_folder)
+        # Auch die Sammelabrechnung ("wie geliefert") legt Rechnungen an - bisher ohne DATEV-Kopie.
+        self.apply_datev_folder()
 
         app_shell = QWidget()
         app_shell.setObjectName("appShell")
@@ -333,12 +364,41 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(app_icon())
         self._connect_window_title()
         self.setCentralWidget(root)
+        # Erst jetzt gehoeren alle Seiten zum Fenster und werden gefunden.
+        self._install_shortcut_hints()
 
-    def datev_upload_dir(self) -> Path | None:
-        """Ablage fuer die DATEV-Kopien der Rechnungs-PDFs, neben der Datenbank."""
+    def default_datev_upload_dir(self) -> Path | None:
+        """Standardordner fuer die DATEV-Kopien, solange unter Einstellungen keiner gewaehlt ist."""
         if self.config is None:
             return None
-        return self.config.base_dir / "datev_upload"
+        return self.config.datev_upload_dir
+
+    def datev_upload_dir(self) -> Path | None:
+        """Ablage fuer die DATEV-Kopien der Rechnungs-PDFs (Verwaltung -> Einstellungen)."""
+        if self.session_factory is not None:
+            session = self.session_factory()
+            try:
+                chosen = get_datev_folder(session)
+            except Exception:  # noqa: BLE001 - Standardordner statt Startabbruch
+                chosen = None
+            finally:
+                session.close()
+            if chosen is not None:
+                return chosen
+        return self.default_datev_upload_dir()
+
+    def apply_datev_folder(self, _folder=None) -> None:
+        """Neuen DATEV-Ordner sofort ueberall verwenden, wo Rechnungen entstehen."""
+        folder = self.datev_upload_dir()
+        for panel in (
+            self.invoice_panel,
+            self.return_invoice_panel,
+            self.open_items_panel,
+            self.invoice_card,
+            self.delivery_notes_panel,
+            self.document_archive_panel,
+        ):
+            panel.datev_upload_dir = folder
 
     # --- Fenstertitel (Plan Q4.4) -------------------------------------------------------
 
@@ -387,6 +447,33 @@ class MainWindow(QMainWindow):
             shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
             shortcut.activated.connect(handler)
             self.shortcuts.append(shortcut)
+
+    def _install_shortcut_hints(self) -> None:
+        """Tastenkuerzel sichtbar machen: als Tooltip an Menue, Suchfeldern und Knoepfen.
+
+        Die Kuerzel gab es schon, aber nichts wies darauf hin (Pruefung 2026-11-14).
+        """
+        for index, label in enumerate(MAIN_TABS):
+            self.navigation.item(index).setToolTip(f"{label} öffnen (Strg+{index + 1})")
+        for field in self.findChildren(QLineEdit):
+            if field.toolTip():
+                continue
+            if field.objectName() == "tableSearchField" or "such" in field.placeholderText().casefold():
+                field.setToolTip("Suchen (Strg+F)")
+        hints = (
+            (self.customer_folder_panel.new_order_button, "Neue Bestellung für diesen Kunden (Strg+N)"),
+            (self.order_list_panel.new_order_button, "Neue Bestellung: zuerst den Kunden wählen (Strg+N)"),
+            (self.product_panel.new_button, "Neuer Artikel (Strg+N)"),
+            (self.customer_panel.new_button, "Neuer Kunde (Strg+N)"),
+            (self.product_panel.save_button, "Speichern (Strg+S)"),
+            (self.customer_panel.save_button, "Speichern (Strg+S)"),
+            (self.company_profile_panel.save_button, "Speichern (Strg+S)"),
+            (self.program_settings_panel.save_button, "Speichern (Strg+S)"),
+            (self.order_panel.back_button, "Zurück (Esc)"),
+        )
+        for button, text in hints:
+            if not button.toolTip() or button.toolTip() in ("Strg+S", "Esc"):
+                button.setToolTip(text)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt-Name
         # Esc ist bewusst kein globales Kuerzel: Felder, die Esc selbst nutzen (z. B. die
@@ -512,6 +599,8 @@ class MainWindow(QMainWindow):
             self.customer_panel.save_customer()
         elif self._shown(self.company_profile_panel):
             self.company_profile_panel.save_company_profile()
+        elif self._shown(self.program_settings_panel):
+            self.program_settings_panel.save()
         else:
             return False
         return True
@@ -610,11 +699,14 @@ class MainWindow(QMainWindow):
             "Einstellungen": self.program_settings_panel,
             "Auswertungen": self.evaluation_panel,
             "Datenpflege": self.datenpflege_panel,
+            "Sicherung": self.data_admin_panel,
             "Datenbank": self.data_admin_panel,
         }
         panel = panels.get(section)
         if panel is None:
             return
+        if panel is self.data_admin_panel:
+            self.data_admin_panel.show_mode("sicherung" if section == "Sicherung" else "datenbank")
         self.management_workspace.setCurrentWidget(panel)
         self.refresh_active_management_panel()
 
@@ -640,6 +732,43 @@ class MainWindow(QMainWindow):
         self._loaded_management_panels.add(self.product_panel)
         self.product_panel.open_card(product_id)
 
+    def open_abo_orders(self) -> None:
+        """Faellige Abo-Kunden: Bestellungen mit den letzten Mengen vorschlagen und nach Bestaetigung anlegen."""
+        if self.session_factory is None:
+            return
+        session = self.session_factory()
+        try:
+            vorschlaege = faellige_abo_vorschlaege(session)
+        finally:
+            session.close()
+        if not vorschlaege:
+            notify(self, "Keine Abo-Bestellungen fällig.", "info")
+            return
+        answer = self.ask_abo_orders(vorschlaege)
+        if answer is None:
+            return
+        customer_ids, delivery_date = answer
+        session = self.session_factory()
+        try:
+            orders = abo_bestellungen_anlegen(session, customer_ids, delivery_date)
+            count = len(orders)
+        except Exception as error:  # noqa: BLE001 - Meldung statt Absturz
+            notify(self, f"Abo-Bestellungen konnten nicht angelegt werden: {error}", "error")
+            return
+        finally:
+            session.close()
+        notify(
+            self,
+            ("1 Abo-Bestellung angelegt" if count == 1 else f"{count} Abo-Bestellungen angelegt")
+            + " – zu finden unter Bestellungen (Offen).",
+            "ok",
+        )
+        self.work_start_panel.refresh()
+        self.refresh_sidebar_counts()
+
+    def ask_abo_orders(self, vorschlaege):
+        return ask_abo_orders(self, vorschlaege, date.today().isoformat())
+
     def open_clarify_target(self, target: str, target_id: int) -> None:
         """Punkt aus "Heute zu klaeren" oeffnen."""
         if target == "customer" and target_id >= 0:
@@ -650,6 +779,8 @@ class MainWindow(QMainWindow):
             self.open_order_for_id(target_id)
         elif target == "checklist":
             self.open_checklist_tab()
+        elif target == "abo":
+            self.open_abo_orders()
         elif target == "invoices":
             self.go_to_main_tab(MAIN_TABS.index("Rechnungen"))
             self.show_invoice_list()
@@ -659,7 +790,7 @@ class MainWindow(QMainWindow):
             self.open_items_panel.print_reminders()
         elif target == "backup":
             self.go_to_main_tab(MAIN_TABS.index("Verwaltung"))
-            self.open_management_section("Datenbank")
+            self.open_management_section("Sicherung")
         elif target == "month_end":
             self.open_month_end()
         elif target == "returns":
@@ -839,10 +970,19 @@ class MainWindow(QMainWindow):
         dialog = QDialog(self)
         dialog.setWindowTitle(title)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
-        dialog.resize(1120, 760)
         layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
         panel = panel_class(session_factory=self.session_factory, datev_upload_dir=self.datev_upload_dir())
-        layout.addWidget(panel)
+        # Der Dialog gehoert zu genau dieser Bestellung.
+        panel.allow_order_change = False
+        # Inhalt rollt, Summe + "Erstellen" bleiben unten sichtbar. Ohne Rollbereich
+        # erzwang die Artikeltabelle eine Mindesthoehe ueber Bildschirmhoehe: Das
+        # Fenster ragte unter die Taskleiste und liess sich nicht kleiner ziehen.
+        footer = panel.detach_footer()
+        layout.addWidget(scrollable(panel), 1)
+        layout.addWidget(footer)
+        fit_to_screen(dialog, 1120, 860)
         panel.select_order(order_id)
         panel.document_created.connect(
             lambda document_id, active_dialog=dialog: self._document_created(active_dialog, document_id)
@@ -886,6 +1026,33 @@ class MainWindow(QMainWindow):
         tab_name = MAIN_TABS[index]
         for refresh in self.refreshable_panels.get(tab_name, ()):
             refresh()
+        self.refresh_sidebar_counts()
+
+    def refresh_sidebar_counts(self) -> None:
+        """Zaehler in der Seitenleiste: offene Bestellungen, offene Ruecklaeufe, ueberfaellige Rechnungen.
+
+        Nur wo etwas zu tun ist, steht eine Zahl - so sieht man ohne Klick, wo Arbeit liegt.
+        """
+        if self.session_factory is None:
+            return
+        session = self.session_factory()
+        try:
+            summary = get_workload_summary(session)
+        except Exception:  # noqa: BLE001 - Zaehler duerfen die Arbeit nie stoeren
+            return
+        finally:
+            session.close()
+        counts = {
+            "Bestellungen": (summary.open_orders, "neutral", "ohne Lieferschein"),
+            "Lieferscheine": (summary.open_returns, "neutral", "ohne Rechnung"),
+            "Rechnungen": (summary.overdue_invoices, "kritisch", "überfällig"),
+        }
+        for label, (count, tone, meaning) in counts.items():
+            row = MAIN_TABS.index(label)
+            self.navigation.set_badge(row, str(count) if count else "", tone)
+            hint = f"{label} öffnen (Strg+{row + 1})"
+            self.navigation.item(row).setToolTip(f"{hint} – {count} {meaning}" if count else hint)
+        self.navigation.viewport().update()
 
     def refresh_active_delivery_panel(self, _index: int | None = None) -> None:
         current_panel = self.delivery_workspace.currentWidget()
@@ -924,6 +1091,24 @@ class MainWindow(QMainWindow):
             min(self.minimumHeight(), geometry.height()),
         )
         self.setGeometry(geometry)
+
+    def _stored_font_size_option(self) -> str:
+        if self.session_factory is None:
+            return "normal"
+        session = self.session_factory()
+        try:
+            return get_font_size_option(session)
+        except Exception:  # noqa: BLE001 - Darstellung darf den Start nie verhindern
+            return "normal"
+        finally:
+            session.close()
+
+    def apply_font_size(self, option: str) -> None:
+        """Schriftgroesse der ganzen Oberflaeche umstellen (Verwaltung -> Einstellungen)."""
+        app = QApplication.instance()
+        sheet = stylesheet_for_scale(font_scale_for(option))
+        if app is not None and app.styleSheet() != sheet:
+            app.setStyleSheet(sheet)
 
     def apply_window_size(self, option: str) -> None:
         """Gewaehlte Startgroesse sofort uebernehmen (Verwaltung -> Einstellungen)."""

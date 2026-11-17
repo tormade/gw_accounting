@@ -15,6 +15,7 @@ from .action_bar import ActionBar
 from .banner import ObjectBanner
 from .data_table import DataTable, configure_columns
 from .field_grid import FieldGrid
+from .fortschritt import ProgressSteps
 
 
 def _section_title(text: str) -> QLabel:
@@ -74,6 +75,9 @@ class ObjectCard(QWidget):
 
         self.banner = ObjectBanner(icon_name, back_label)
         layout.addWidget(self.banner)
+        # Wo steht der Vorgang? Bestellt -> Geliefert -> Berechnet -> Bezahlt.
+        self.progress = ProgressSteps()
+        layout.addWidget(self.progress)
 
         fields = CardSection()
         columns = QHBoxLayout()
@@ -166,6 +170,13 @@ class ObjectCard(QWidget):
             self.open_requested.emit(self.navigation_ids[index])
 
     # --- Bereiche fuellen -------------------------------------------------------------
+
+    def set_progress(self, stand) -> None:
+        """stand: VorgangsStand oder None (dann bleibt die Anzeige weg)."""
+        if stand is None:
+            self.progress.set_steps((), "")
+        else:
+            self.progress.set_steps(stand.schritte, stand.naechster_schritt)
 
     def set_files(self, files: list[tuple[str, str, bool]]) -> None:
         """files: (Beschriftung, Pfad, existiert)."""

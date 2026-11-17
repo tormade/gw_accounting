@@ -104,7 +104,8 @@ def test_status_tones():
 
     assert status_tone("Überfällig") == "kritisch"
     assert status_tone("Bezahlt") == "erledigt"
-    assert status_tone("Lieferschein raus") == "offen"
+    assert status_tone("Geliefert") == "offen"
+    assert status_tone("Bestellt") == "neutral"
     assert status_tone("Storniert") == "storniert"
     assert status_tone("irgendwas") is None
 
@@ -120,6 +121,7 @@ def test_message_bar_hides_success_after_timeout_but_keeps_errors():
     window = QMainWindow()
     window.message_bar = MessageBar(window)
     child = QWidget(window)
+    original_hide_ms = message_bar.AUTO_HIDE_MS
     message_bar.AUTO_HIDE_MS = 50
     try:
         assert notify(child, "Gespeichert", "ok") is True
@@ -131,7 +133,7 @@ def test_message_bar_hides_success_after_timeout_but_keeps_errors():
         assert window.message_bar.isVisibleTo(window)
         assert window.message_bar.text_label.text() == "Fehler"
     finally:
-        message_bar.AUTO_HIDE_MS = 3000
+        message_bar.AUTO_HIDE_MS = original_hide_ms
     assert notify(QWidget(), "ohne Hauptfenster") is False
 
 

@@ -38,8 +38,8 @@ def test_work_start_panel_shows_customer_search_and_open_returns_tasks():
     assert "return_selected = Signal(int)" in source
     assert "Bestellung aufnehmen" in source
     assert 'SearchableSelect("Kundenname eingeben' in source
-    assert "Offene Lieferschein-Rückläufe" in source
-    assert "Keine offenen Rückläufe." in source
+    assert "begriffe.LIEFERSCHEINE_OHNE_RECHNUNG" in source
+    assert "Alle Lieferscheine sind berechnet." in source
     assert "Bitte erst Kunden importieren oder unter Verwaltung anlegen." in source
     assert "list_active_customers" in source
     assert "list_open_delivery_returns" in source
@@ -50,10 +50,10 @@ def test_work_start_panel_uses_compact_task_panels_without_card_stretch():
 
     assert "WorkspaceCard" not in source
     assert 'work_column.setObjectName("workStartColumn")' in source
-    assert "work_column.setMaximumWidth(980)" in source
+    assert "work_column.setMaximumWidth(980)" not in source
     assert 'panel.setObjectName("workTaskPanel")' in source
     assert "panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)" in source
-    assert "work_flow = QVBoxLayout()" in source
+    assert "self.work_flow = QBoxLayout(QBoxLayout.Direction.TopToBottom)" in source
     assert "QGridLayout" not in source
     assert "self.customer_select.setMinimumWidth" not in source
     assert "self.returns_table.setMinimumWidth(320)" in source
@@ -85,8 +85,8 @@ def test_return_invoice_panel_uses_return_language():
     assert "back_requested = Signal()" in source
     assert "show_work_overview_button = True" in source
     assert "Zurück zur Übersicht" in source
-    assert 'page_title = "Rücklauf bearbeiten und Rechnung erstellen"' in source
-    assert 'create_both_button_text = "Rechnung aus Rücklauf erstellen"' in source
+    assert "page_title = begriffe.RUECKLAUF_ABRECHNEN" in source
+    assert "create_both_button_text = begriffe.RECHNUNG_ERSTELLEN" in source
 
 
 def test_overview_shows_today_and_tiles_lead_to_filtered_lists(tmp_path):
@@ -142,3 +142,62 @@ def test_overview_shows_today_and_tiles_lead_to_filtered_lists(tmp_path):
     panel.metric_returns.clicked.emit()
     assert window.navigation.currentRow() == MAIN_TABS.index("Lieferscheine")
     assert window.delivery_notes_panel.document_filter.currentData() == "return_open"
+
+
+def _app():
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
+
+
+def test_overview_uses_two_columns_on_wide_windows_and_one_on_narrow():
+    """Pruefung 2026-11-14: Die Uebersicht nutzte auf Full-HD nur die halbe Breite."""
+    from PySide6.QtWidgets import QBoxLayout
+
+    from getraenkeladen_tool.ui.work_start_panel import WorkStartPanel
+
+    _app()
+    panel = WorkStartPanel()
+    panel.resize(1600, 900)
+    panel.show()
+    assert panel.work_flow.direction() == QBoxLayout.Direction.LeftToRight
+    assert panel.today_deliveries_table.width() > 300
+
+    panel.resize(900, 900)
+    _app().processEvents()
+    assert panel.work_flow.direction() == QBoxLayout.Direction.TopToBottom
+    panel.close()
+
+
+def test_open_invoice_tile_names_the_overdue_part(session):
+    from getraenkeladen_tool.models import Customer, Document, OpenItem
+    from getraenkeladen_tool.services.report_service import record_payment
+    from getraenkeladen_tool.services.workload_service import get_workload_summary
+    from getraenkeladen_tool.ui.work_start_panel import WorkStartPanel
+
+    _app()
+    customer = Customer(name="Cafe Zahl", folder_path="Kunden/Zahl", is_active=True)
+    session.add(customer)
+    session.flush()
+    for number, amount, due in (("RE-1", 10000, "2026-01-01"), ("RE-2", 5000, "2999-01-01"), ("RE-3", 2000, None)):
+        document = Document(customer_id=customer.id, document_type="Rechnung", document_number=number,
+                            excel_path="a", pdf_path="b")
+        session.add(document)
+        session.flush()
+        session.add(OpenItem(document_id=document.id, customer_name="Cafe Zahl", document_number=number,
+                             amount_cents=amount, payment_method="Ueberweisung", status="offen", due_date=due))
+    session.commit()
+    overdue_item = session.query(OpenItem).filter_by(document_number="RE-1").one()
+    record_payment(session, overdue_item.id, 3000, "2026-07-01", "Bar")
+
+    summary = get_workload_summary(session)
+    assert summary.open_invoice_amount_cents == 14000
+    assert (summary.overdue_invoices, summary.overdue_invoice_amount_cents) == (1, 7000)
+
+    panel = WorkStartPanel(session_factory=lambda: session)
+    assert panel.metric_invoices.hint_label.text() == "davon 70,00 € überfällig"
+    assert not panel.metric_invoices.hint_label.isHidden()
+    assert panel.metric_orders.hint_label.isHidden()

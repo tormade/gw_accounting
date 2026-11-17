@@ -31,6 +31,8 @@ class BelegAusgabe(Protocol):
         lieferhinweis: str | None,
         fusstext: str | None,
         vorlage: Path | None,
+        # Nur Lieferschein: Pfandstufen, die unten vorgedruckt werden (Fahrer traegt ein).
+        pfand_vordruck: tuple[int, ...] = (),
     ) -> None:
         ...
 
@@ -62,5 +64,7 @@ class BelegAusgabe(Protocol):
         lieferdatum: str | None = None,
         # Nur gesetzt, wenn die Rechnung einen GiroCode bekommen darf (girocode_service).
         girocode_konto: "GiroKonto | None" = None,
+        # Nur Lieferschein: Pfandstufen, die unten vorgedruckt werden (Fahrer traegt ein).
+        pfand_vordruck: tuple[int, ...] = (),
     ) -> None:
         ...

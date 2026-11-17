@@ -7,6 +7,7 @@ from xml.etree import ElementTree as ET
 from openpyxl import load_workbook
 
 from ..kern.regeln.beleg import BelegParameter, PfandRueckgabe, Position, berechne_beleg
+from ..kern.regeln.leergut import lieferschein_leergutzeilen
 from .file_service import ensure_parent_folder
 
 
@@ -61,6 +62,7 @@ def build_delivery_note_workbook(
     delivery_comment: str | None = None,
     footer_text: str | None = None,
     source_workbook_path: Path | None = None,
+    deposit_stages: tuple[int, ...] = (),
 ) -> None:
     _build_document_workbook(
         output_path,
@@ -75,6 +77,7 @@ def build_delivery_note_workbook(
         delivery_comment,
         footer_text or DELIVERY_NOTE_FOOTER,
         source_workbook_path,
+        deposit_stages=tuple(deposit_stages),
     )
 
 
@@ -91,6 +94,7 @@ def _build_document_workbook(
     delivery_comment: str | None,
     footer_text: str | None,
     source_workbook_path: Path | None,
+    deposit_stages: tuple[int, ...] = (),
 ) -> None:
     ensure_parent_folder(output_path)
 
@@ -192,7 +196,23 @@ def _build_document_workbook(
     sheet["E31"] = "=(C31+D31)*A31"
     cached_formula_values["E31"] = _cents_to_euro(beleg_summen.lieferpauschale_cents)
 
-    for index, deposit_return in enumerate(deposit_returns):
+    # Lieferschein: Pfandstufen vorgedruckt (wie in der Ordner-Excel), der Fahrer traegt
+    # die Anzahl ein. Stufen, die die Kunden-Excel schon vorgedruckt hat, bleiben stehen.
+    reihenfolge = lieferschein_leergutzeilen(
+        [deposit_return["deposit_cents"] for deposit_return in deposit_returns],
+        deposit_stages,
+        max_zeilen=MAX_RETURN_ROW - FIRST_RETURN_ROW + 1,
+    )
+    for index, cents in reihenfolge:
+        if index is None:
+            if cents in return_rows_by_deposit or not empty_return_rows:
+                continue  # steht in der Kunden-Excel schon vorgedruckt / kein Platz
+            target_row = empty_return_rows.pop(0)
+            sheet.cell(row=target_row, column=3, value=-cents / 100)
+            sheet.cell(row=target_row, column=5, value=f"=(C{target_row}+D{target_row})*A{target_row}")
+            cached_formula_values[f"E{target_row}"] = 0
+            continue
+        deposit_return = deposit_returns[index]
         quantity = deposit_return["quantity"]
         deposit_cents = deposit_return["deposit_cents"]
         target_row = return_rows_by_deposit.pop(deposit_cents, None)

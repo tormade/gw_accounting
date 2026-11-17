@@ -9,6 +9,7 @@ import html
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QMessageBox
 
+from ...kern.regeln import begriffe
 from ...kern.regeln import status as status_regeln
 from ...services.document_view_service import order_card_data
 from ...services.order_service import archive_order
@@ -37,6 +38,7 @@ class OrderCard(ObjectCard):
         bar.add_action("edit", "Ändern", self._emit(self.edit_requested), role="primary", icon_name="bearbeiten")
         bar.add_action("delivery_note", "Lieferschein erstellen", self._emit(self.delivery_note_requested), icon_name="lieferschein")
         bar.add_action("invoice", "Rechnung erstellen", self._invoice_action, icon_name="rechnung")
+        bar.add_separator()
         bar.add_action("copy", "Als neue Bestellung kopieren", self._emit(self.copy_requested), icon_name="kopieren")
         bar.add_action("archive", "Archivieren", self.archive, role="danger", icon_name="archiv")
         self.link_requested.connect(self._follow_link)
@@ -87,7 +89,7 @@ class OrderCard(ObjectCard):
         )
         right = [
             ("Warenwert inkl. Pfand", euro(data.goods_cents), "right"),
-            ("Pfand-Rückgabe", euro(data.deposit_return_cents), "right"),
+            (begriffe.LEERGUT_ZURUECK, euro(data.deposit_return_cents), "right"),
             ("Gesamt (ohne Lieferpauschale)", euro(data.total_cents), "right", "strong"),
         ]
         if data.special_price_count:
@@ -96,7 +98,7 @@ class OrderCard(ObjectCard):
         rows = []
         for line in data.lines:
             if line.line_type == "deposit_return":
-                rows.append((f"Pfand-Rückgabe: {line.name}", str(line.quantity), "", euro(-line.deposit_cents), euro(line.total_cents)))
+                rows.append((f"{begriffe.LEERGUT_ZURUECK}: {line.name}", str(line.quantity), "", euro(-line.deposit_cents), euro(line.total_cents)))
             else:
                 name = f"{line.name} (Sonderpreis)" if line.line_type == "special" else line.name
                 rows.append((name, str(line.quantity), euro(line.unit_price_cents), euro(line.deposit_cents), euro(line.total_cents)))
@@ -106,6 +108,7 @@ class OrderCard(ObjectCard):
         self.files_label.setVisible(False)
         self.set_links([(link.label, link.key) for link in data.links])
         self.set_history(data.history)
+        self.set_progress(data.progress)
         self._update_actions()
 
     def _update_actions(self) -> None:
@@ -119,7 +122,7 @@ class OrderCard(ObjectCard):
             bar.set_allowed(key, status_regeln.ist_erlaubt(status, action), status_regeln.sperrgrund(status, action) or "")
         invoice_button = bar.button("invoice")
         if status == status_regeln.LIEFERSCHEIN_RAUS:
-            invoice_button.setText("Rücklauf abrechnen")
+            invoice_button.setText(begriffe.RUECKLAUF_ABRECHNEN)
         else:
             invoice_button.setText("Rechnung erstellen")
         bar.set_allowed(
@@ -153,10 +156,10 @@ class OrderCard(ObjectCard):
     def confirm_archive(self, order_number: str, customer_name: str, status: str) -> bool:
         text = (
             f"Bestellung {order_number} ({customer_name}, {status_regeln.anzeige(status)}) archivieren?\n\n"
-            "Sie verschwindet aus den offenen Listen."
+            "Sie verschwindet aus den Listen."
         )
         if status == status_regeln.LIEFERSCHEIN_RAUS:
-            text += "\n\nAchtung: Der Rücklauf ist noch nicht abgerechnet."
+            text += "\n\nAchtung: Der Lieferschein ist noch nicht berechnet."
         answer = QMessageBox.question(
             self,
             "Bestellung archivieren?",

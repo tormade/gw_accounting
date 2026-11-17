@@ -6,6 +6,7 @@ from sqlalchemy import select
 from ..models import Customer, MasterDataChange
 from ..schemas import CustomerCreate
 from .audit_service import list_master_data_changes, log_master_data_change
+from .schreibsperre import mit_schreibsperre
 
 
 CUSTOMER_NUMBER_PREFIX = "K-"
@@ -28,6 +29,8 @@ def _check_customer_number(session: Session, number: str, own_id: int | None = N
         raise ValueError(f"Kundennummer {number} ist schon vergeben ({holder.name}).")
 
 
+# Nummer pruefen und speichern ohne fremden PC dazwischen (Mehrplatzbetrieb).
+@mit_schreibsperre
 def create_customer(session: Session, payload: CustomerCreate) -> Customer:
     data = payload.model_dump()
     number = (data.get("customer_number") or "").strip()
@@ -39,6 +42,31 @@ def create_customer(session: Session, payload: CustomerCreate) -> Customer:
     session.commit()
     session.refresh(customer)
     return customer
+
+
+# Beschriftungen der Kundenfelder, wie sie im Formular stehen (Rueckfragen, Vorschauen).
+CUSTOMER_FIELD_LABELS = {
+    "name": "Kunde",
+    "customer_number": "Kundennummer",
+    "folder_path": "Kundenordner",
+    "address": "Adresse",
+    "phone": "Telefon",
+    "contact_name": "Kontaktperson",
+    "contact_email": "Kontakt-E-Mail",
+    "invoice_email": "Rechnungs-E-Mail",
+    "payment_method": "Zahlart",
+    "next_contact_date": "Nächster Kontakt",
+    "delivery_notes": "Lieferhinweise",
+    "opening_hours": "Öffnungszeiten",
+    "internal_notes": "Interne Notizen",
+    "rhythm_weeks": "Rhythmus",
+    "priority": "Priorität",
+    "abo_note": "Abo",
+    "order_hint": "Hinweis bei Bestellung",
+    "self_reporting": "Meldet sich selbst",
+    "abo_active": "Abo-Kunde",
+    "last_delivery_date": "Letzte Lieferung",
+}
 
 
 def similar_customers(session: Session, name: str) -> list[Customer]:

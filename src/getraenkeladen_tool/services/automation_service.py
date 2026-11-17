@@ -194,7 +194,7 @@ def validate_order_before_save(session: Session, payload: OrderCreate, exclude_o
     if exclude_order_id is not None:
         duplicate_query = duplicate_query.where(Order.id != exclude_order_id)
     if session.scalar(duplicate_query) is not None:
-        warnings.append(AutomationWarning("duplicate_order_number", "Auftragsnummer ist bereits vorhanden.", "error"))
+        warnings.append(AutomationWarning("duplicate_order_number", "Bestellnummer ist bereits vorhanden.", "error"))
     seen_products: set[int] = set()
     for line in payload.lines:
         product = session.get(Product, line.product_id)

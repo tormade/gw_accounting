@@ -119,7 +119,7 @@ def test_open_order_stays_editable(session, tmp_path):
     assert panel.order_lock_banner.isHidden() is True
     assert panel.save_order_button.isEnabled() is True
     assert panel.create_delivery_note_button.isEnabled() is True
-    assert panel.order_status_pill.text() == "Offen"
+    assert panel.order_status_pill.text() == "Bestellt"
 
 
 def test_delivery_note_panel_blocks_creation_after_invoice(session, tmp_path):

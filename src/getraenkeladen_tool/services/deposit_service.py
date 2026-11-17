@@ -58,3 +58,17 @@ def _preset_for_cents(deposit_cents: int) -> DepositPreset | None:
         if preset.deposit_cents == deposit_cents:
             return preset
     return None
+
+
+def lieferschein_pfandstufen(session) -> tuple[int, ...]:
+    """Pfandstufen fuer den Vordruck auf dem Lieferschein, die haeufigste zuerst.
+
+    Grundlage sind die Stufen aus Verwaltung -> Datenpflege -> Pfandstufen; sortiert
+    nach Anzahl der Artikel mit diesem Pfand (bei Winklmeier z. B. 3,10 / 4,50 / 1,50).
+    """
+    from .datenpflege_service import deposit_stage_candidates
+    from .settings_service import get_deposit_stages
+
+    stufen = get_deposit_stages(session)
+    anzahl = dict(deposit_stage_candidates(session))
+    return tuple(sorted(stufen, key=lambda cents: (-anzahl.get(cents, 0), cents)))

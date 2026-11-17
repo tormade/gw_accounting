@@ -459,11 +459,12 @@ def test_dashboard_summary_counts_daily_work(session, tmp_path: Path):
     )
 
 
-def test_secondary_lists_start_collapsed_on_the_invoice_page():
-    """Die Nebenlisten sind optional und duerfen die Rechnungsarbeit nicht verdraengen."""
+def test_day_lists_are_a_separate_section_and_follow_the_chosen_date():
+    """Die Listen zum Stichtag stehen nicht mehr auf der Rechnungsseite (dort verdraengten sie die Arbeit)."""
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QDate
     from PySide6.QtWidgets import QApplication
 
     QApplication.instance() or QApplication([])
@@ -471,11 +472,15 @@ def test_secondary_lists_start_collapsed_on_the_invoice_page():
 
     panel = ReportPanel(session_factory=None)
 
-    assert panel.secondary_lists_toggle.isChecked() is False
-    assert panel.secondary_lists_tabs.isVisible() is False
+    assert not panel.isAncestorOf(panel.secondary_lists_tabs)
+    assert panel.day_lists_section.isAncestorOf(panel.secondary_lists_tabs)
+    assert panel.day_lists_section.isAncestorOf(panel.target_date)
 
-    panel.secondary_lists_toggle.setChecked(True)
-    assert panel.secondary_lists_tabs.isVisibleTo(panel) is True
+    refreshed: list[str] = []
+    panel.refresh_deliveries = lambda: refreshed.append("deliveries")
+    panel.refresh_contacts = lambda: refreshed.append("contacts")
+    panel.target_date.setDate(QDate(2026, 1, 2))
+    assert refreshed == ["deliveries", "contacts"]
 
 
 def test_payments_drive_status_and_remaining_amount(session, tmp_path):

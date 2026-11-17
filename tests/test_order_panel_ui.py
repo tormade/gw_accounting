@@ -159,11 +159,11 @@ def test_order_panel_uses_single_editable_quantity_list_for_new_order():
 
     assert "order_entry_splitter = ResponsiveSplitter()" not in source
     assert "Links Produkt erfassen, rechts die Positionen wie in einer Belegliste kontrollieren." not in source
-    assert "Mengenliste bearbeiten" in source
+    assert '"Artikel (Vollgut)"' in source
     assert "self.assortment_table.setVisible(False)" in source
-    assert "self.add_product_toggle.setCheckable(True)" in source
-    assert "self.add_product_content.setVisible(False)" in source
-    assert '"+ Artikel hinzufügen"' in source
+    # Artikel hinzufuegen ist eine immer sichtbare Eingabezeile (Rueckmeldung 2026-11-08).
+    assert 'QLabel("Artikel hinzufügen")' in source
+    assert "self.add_product_toggle" not in source
     assert "self.add_product_box = QGroupBox" not in source
     assert "new_order_layout.addWidget(quantity_box)" in source
     assert "new_order_layout.addWidget(position_box)" not in source
@@ -175,8 +175,8 @@ def test_order_panel_confirms_direct_invoice_before_emitting_signal():
 
     assert "def confirm_instant_invoice" in source
     assert "Sofort-Rechnung erstellen?" in source
-    assert "überspringt den Rücklauf" in source
-    assert "Mengen und Pfand-Rückgabe bereits final" in source
+    assert "überspringt den Lieferschein" in source
+    assert "Mengen und Leergut schon feststehen" in source
     assert "not self.confirm_instant_invoice():" in source
 
 
@@ -587,8 +587,12 @@ def test_order_panel_clears_product_picker_after_adding_line_for_next_mouse_sele
     assert panel.order_lines_table.rowCount() == 1
     assert panel.product_select.current_value() is None
     assert panel.product_select.search_input.text() == ""
+    # Kompakte Artikelsuche: nach dem Hinzufuegen eingeklappt, ein Klick ins Feld oeffnet sie wieder.
+    assert panel.product_select.result_list.maximumHeight() == 0
+    panel.product_select.show_all()
     assert panel.product_select.result_list.maximumHeight() == panel.product_select.DEFAULT_LIST_HEIGHT
-    assert panel.quantity.value() == 0
+    # Naechster Artikel startet mit Menge 1 (Menge 0 wird weiterhin abgewiesen).
+    assert panel.quantity.value() == 1
     assert panel.unit_price_eur.text() == ""
     assert panel.deposit_eur.text() == ""
 
@@ -606,11 +610,10 @@ def test_document_workflow_uses_compact_order_search_instead_of_large_order_list
 def test_document_workflow_keeps_main_excel_pdf_action_always_visible():
     source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
 
-    assert "self.document_tabs = QTabWidget()" in source
-    assert "self.document_tabs.setUsesScrollButtons(False)" in source
-    assert 'addTab(positions_tab, "Artikel prüfen")' in source
-    assert 'addTab(deposit_tab, "Pfand")' in source
-    assert 'addTab(output_tab, "Ausgabe")' in source
+    # Artikel und Leergut untereinander statt in Reitern (Rueckmeldung 2026-11-08).
+    assert "self.document_tabs" not in source
+    assert 'QLabel("Artikel (Vollgut)")' in source
+    assert 'WorkspaceCard("↩ Leergut zurück", tone="leergut")' in source
     assert "finish_bar.setObjectName(\"documentFinishBar\")" in source
     assert "finish_layout.addWidget(self.create_both_button)" in source
     assert "self.more_output_box.setCheckable(True)" in source
@@ -632,24 +635,18 @@ def test_document_workflow_allows_editing_lines_and_deposit_returns():
 
     source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
 
-    assert "DEPOSIT_RETURN_PRESETS" in source
     assert DEPOSIT_RETURN_PRESETS == (
         ("Pfand 1,50 EUR", 150),
         ("Pfand 3,10 EUR", 310),
         ("Pfand 4,50 EUR", 450),
     )
-    assert "self.deposit_return_select = QComboBox()" in source
-    assert "self.deposit_return_select.currentIndexChanged.connect(self.apply_selected_deposit_return)" in source
-    assert '"removeDocumentLineButton": "Position entfernen"' in source
-    assert '"addDocumentDepositReturnButton": "Pfand-Rückgabe eintragen"' in source
-    assert '"removeDocumentDepositReturnButton": "Pfand-Rückgabe entfernen"' in source
+    # Leergut ueber feste Pfandstufen-Zeilen statt Auswahlfeld + Eintragen/Entfernen.
+    assert "self.leergut = LeergutErfassung()" in source
+    assert "self.leergut.set_stages(lieferschein_pfandstufen(session))" in source
+    assert "self.deposit_return_select" not in source
+    assert '"removeDocumentLineButton": "Markierten Artikel entfernen"' in source
     assert "self.remove_line_button.clicked.connect(self.remove_selected_line)" in source
-    assert "self.add_return_button.clicked.connect(self.add_deposit_return)" in source
-    assert "self.remove_return_button.clicked.connect(self.remove_selected_deposit_return)" in source
     assert 'self.remove_line_button.setObjectName("dangerAction")' in source
-    assert 'self.remove_return_button.setObjectName("dangerAction")' in source
-    assert "def add_deposit_return" in source
-    assert "def apply_selected_deposit_return" in source
     assert "def remove_selected_line" in source
 
 
@@ -664,8 +661,8 @@ def test_document_workflow_preview_uses_shared_core_calculation():
 def test_document_workflow_uses_clearer_deposit_and_delivery_fee_labels():
     source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
 
-    assert 'DOCUMENT_LINE_COLUMNS = ("Artikel", "Menge", "Preis je Einheit €", "Pfand je Einheit €", "Summe €")' in source
-    assert '"addDocumentDepositReturnButton": "Pfand-Rückgabe eintragen"' in source
+    assert 'DOCUMENT_LINE_COLUMNS = ("Artikel", "Menge", "Preis je Stück €", "Pfand je Stück €", "Summe €")' in source
+    assert "Je Pfandstufe nur die Anzahl eintippen." in source
     assert 'QCheckBox("Lieferpauschale berechnen")' in source
     assert "Nur Beleg-Korrektur" in source
     assert "Lieferschein-Nummer" in source
@@ -707,7 +704,7 @@ def test_order_panel_uses_main_window_editor_for_editing():
     assert "Neue Bestellung" in source
     assert "Bestellung speichern" in source
     assert "orderEditorWorkspace" in source
-    assert "layout.addWidget(self.order_editor_widget, 1)" in source
+    assert "layout.addWidget(self.order_editor_widget)" in source
     assert "WA_DeleteOnClose" not in source
     assert "self.order_dialog.setMinimumSize(760, 480)" not in source
     assert "self.order_dialog.resize(1020, 620)" not in source
@@ -720,10 +717,11 @@ def test_order_editor_is_embedded_in_main_window_instead_of_modal_dialog():
 
     assert "self.order_editor_widget = QWidget()" in source
     assert 'self.order_editor_widget.setObjectName("orderEditorWorkspace")' in source
-    assert "layout.addWidget(self.order_editor_widget, 1)" in source
+    assert "layout.addWidget(self.order_editor_widget)" in source
     assert "self.assortment_table.setVisible(False)" in source
     assert "bind_table_height(self.order_lines_table" in source
-    assert "bind_table_height(self.deposit_returns_table" in source
+    # Die Leergut-Tabelle waechst im Baustein LeergutErfassung mit ihren Zeilen.
+    assert "self.deposit_returns_table = self.leergut.table" in source
 
 
 def test_order_panel_keeps_product_ids_when_existing_orders_are_loaded():
@@ -748,10 +746,9 @@ def test_order_panel_exposes_deposit_returns_new_order_and_copy_actions():
 
     assert '"newOrderButton": "Neue Bestellung"' in source
     assert '"copyOrderButton": "Als neue Bestellung kopieren"' in source
-    assert '"addDepositReturnButton": "Pfand-Rückgabe eintragen"' in source
     assert "self.deposit_returns_table" in source
-    assert "self.deposit_return_select = QComboBox()" in source
-    assert "DEPOSIT_RETURN_PRESETS" in source
+    assert "self.leergut = LeergutErfassung()" in source
+    assert "self.leergut.set_stages(lieferschein_pfandstufen(session))" in source
     assert "def reset_order_form" in source
     assert "def copy_selected_order_as_new" in source
 
@@ -800,10 +797,10 @@ def test_order_panel_uses_clearer_labels_for_less_technical_users():
     source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
 
     assert '"copyOrderButton": "Als neue Bestellung kopieren"' in source
-    assert '"addDepositReturnButton": "Pfand-Rückgabe eintragen"' in source
-    assert '"removeDepositReturnButton": "Pfand-Rückgabe entfernen"' in source
-    assert 'ORDER_LINE_COLUMNS = ("Artikel", "Menge", "Preis €", "Pfand €", "Summe €")' in source
-    assert 'customer_form.addRow("Bestellnummer", order_number_row)' in source
+    assert '"removeOrderLineButton": "Markierten Artikel entfernen"' in source
+    assert 'ORDER_LINE_COLUMNS = ("Artikel", "Menge", "Preis €", "Pfand je Stück €", "Summe €")' in source
+    assert '"↩ Leergut zurück"' in source
+    assert 'more_form.addRow("Bestellnummer", order_number_row)' in source
     assert "Auftragssumme" not in source
 
 
@@ -854,9 +851,9 @@ def test_order_panel_uses_resize_friendly_single_flow_workspaces():
     assert "PageHeader" in source
     assert "self.order_editor_widget" in source
     assert "layout.addWidget(orders_box, 1)" not in source
-    assert "new_order_layout.addWidget(finish_box)" in source
+    assert "root_layout.addWidget(self.order_footer)" in source
     assert "new_order_layout.addWidget(quantity_box)" in source
-    assert "self.add_product_toggle.setChecked(False)" in source
+    assert "new_order_layout.addWidget(leergut_box)" in source
     assert "ResponsiveSplitter" not in source
     assert "setMaximumHeight(180)" not in source
 
@@ -865,8 +862,8 @@ def test_order_panel_uses_readable_total_bar_and_disclosure_for_extra_products()
     source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
     theme = Path("src/getraenkeladen_tool/ui/theme.py").read_text(encoding="utf-8")
 
-    assert "total_bar.setMinimumHeight(58)" in source
-    assert "total_layout.setContentsMargins(16, 10, 16, 10)" in source
+    assert 'self.order_footer.setObjectName("pageFooter")' in source
+    assert "finish_actions.addWidget(self.order_total_label" in source
     assert "self.order_total_label.setObjectName(\"totalAmount\")" in source
     assert 'QPushButton#disclosureButton' in theme
     assert 'QWidget#disclosurePanel' in theme
@@ -877,8 +874,8 @@ def test_order_panel_forms_expand_to_available_width_instead_of_floating_centere
     layout_source = Path("src/getraenkeladen_tool/ui/layouts.py").read_text(encoding="utf-8")
 
     assert "configure_form_layout(customer_form)" in source
-    assert "configure_form_layout(position_form)" in source
-    assert "configure_form_layout(deposit_return_form)" in source
+    # Artikel-Eingabe ist eine Zeile, deren Suchfeld die freie Breite nimmt.
+    assert "add_product_row.addWidget(self.product_select, 1)" in source
     assert "setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)" in layout_source
     assert "setLabelAlignment(Qt.AlignmentFlag.AlignLeft)" in layout_source
 
@@ -983,25 +980,40 @@ def test_order_context_archive_does_not_open_edit_dialog():
     assert "self.load_selected_order_id()\n            self.archive_selected_order()" not in source
 
 
-def test_deposit_return_block_starts_collapsed_to_keep_the_page_short(session):
+def test_leergut_is_its_own_section_with_one_row_per_deposit_stage(session):
+    # Rueckmeldung 2026-11-08: Artikel und Pfand waren nicht klar abgrenzbar. Leergut
+    # steht jetzt in einem eigenen Bereich, je Pfandstufe eine Zeile, nur Anzahl eintippen.
     _app()
     from getraenkeladen_tool.ui.order_panel import OrderPanel
 
     panel = OrderPanel(session_factory=lambda: session)
 
-    assert panel.deposit_return_toggle.isChecked() is False
-    assert panel.deposit_return_content.isVisible() is False
+    assert panel.leergut_box.property("tone") == "leergut"
+    names = [panel.deposit_returns_table.item(row, 0).text() for row in range(panel.deposit_returns_table.rowCount())]
+    assert names == ["Pfand 1,50 EUR", "Pfand 3,10 EUR", "Pfand 4,50 EUR"]
+    assert panel._deposit_returns_from_table() == []
 
 
-def test_deposit_return_block_opens_when_a_return_is_recorded(session):
+def test_recorded_return_lands_in_matching_stage_row(session):
     _app()
     from getraenkeladen_tool.ui.order_panel import OrderPanel
 
     panel = OrderPanel(session_factory=lambda: session)
-    panel._append_deposit_return_to_table("Pfand 3,10 EUR", 2, 310)
+    panel._append_deposit_return_to_table("Kiste 3,10", 2, 310)
+    panel._append_deposit_return_to_table("", 4, 15)
 
-    assert panel.deposit_return_toggle.isChecked() is True
-    assert panel.deposit_returns_table.rowCount() == 1
+    returns = [(item.name, item.quantity, item.deposit_cents) for item in panel._deposit_returns_from_table()]
+    assert returns == [("Kiste 3,10", 2, 310), ("Pfand 0,15 EUR", 4, 15)]
+    assert panel.deposit_returns_table.rowCount() == 4  # drei Stufen + "anderer Betrag"
+    assert "Leergut zurück 6,80 €" in panel.order_breakdown_label.text()
+
+    # Anzahl direkt in der Tabelle aendern, 0 heisst: nicht zurueckgegeben.
+    panel.deposit_returns_table.item(1, 1).setText("0")
+    assert [(item.name, item.quantity) for item in panel._deposit_returns_from_table()] == [("Pfand 0,15 EUR", 4)]
+
+    panel.reset_order_form()
+    assert panel._deposit_returns_from_table() == []
+    assert panel.deposit_returns_table.rowCount() == 3
 
 
 def test_order_lines_table_shows_hint_only_while_empty():
@@ -1035,4 +1047,144 @@ def test_order_editor_is_compact_like_the_cards():
         assert table.verticalHeader().isVisible() is False
     row = panel.position_actions_row
     widgets = [row.itemAt(index).widget() for index in range(row.count()) if row.itemAt(index).widget() is not None]
-    assert widgets == [panel.add_product_toggle, panel.deposit_return_toggle, panel.remove_line_button]
+    # Unter der Artikeltabelle nur noch "Markierten Artikel entfernen" - es gilt nur fuer Artikel.
+    assert widgets == [panel.remove_line_button]
+
+
+def test_order_footer_with_total_and_save_stays_outside_the_scrolling_content():
+    """Summe und "Bestellung speichern" bleiben sichtbar, egal wie lang die Bestellung ist."""
+    from PySide6.QtWidgets import QScrollArea
+
+    from getraenkeladen_tool.ui.order_panel import OrderPanel
+
+    _app()
+    panel = OrderPanel()
+
+    def inside_scroll_area(widget) -> bool:
+        parent = widget.parentWidget()
+        while parent is not None and parent is not panel:
+            if isinstance(parent, QScrollArea):
+                return True
+            parent = parent.parentWidget()
+        return False
+
+    assert isinstance(panel.order_editor_scroll, QScrollArea)
+    assert inside_scroll_area(panel.order_lines_table)
+    for widget in (panel.save_order_button, panel.order_total_label, panel.create_delivery_note_button):
+        assert not inside_scroll_area(widget)
+        assert panel.order_footer.isAncestorOf(widget)
+
+
+def test_order_number_and_rare_actions_are_collapsed_until_needed():
+    from getraenkeladen_tool.ui.order_panel import OrderPanel
+
+    _app()
+    panel = OrderPanel()
+    panel.show()
+
+    assert not panel.more_details_content.isVisible()
+    assert panel.more_details_content.isAncestorOf(panel.order_number)
+    assert panel.more_details_content.isAncestorOf(panel.refresh_data_button)
+    assert panel.more_details_content.isAncestorOf(panel.cancel_order_dialog_button)
+
+    panel.order_number.setText("AUF-1")
+    assert "AUF-1" in panel.more_details_button.text()
+
+    panel.more_details_button.click()
+    assert panel.more_details_content.isVisible()
+
+
+def test_missing_order_number_opens_the_collapsed_section(session, monkeypatch):
+    from getraenkeladen_tool.ui.order_panel import OrderPanel
+
+    _app()
+    panel = OrderPanel(session_factory=lambda: session)
+    panel.show()
+    monkeypatch.setattr(panel.customer_select, "current_value", lambda: 1)
+    monkeypatch.setattr(panel, "warn_invalid_order_save", lambda message: None)
+    panel.order_number.clear()
+
+    panel.save_order()
+
+    assert panel.more_details_content.isVisible()
+
+
+def test_page_title_names_the_kind_of_order_instead_of_a_second_heading():
+    from getraenkeladen_tool.ui.order_panel import OrderPanel
+
+    _app()
+    panel = OrderPanel()
+    panel.show()
+
+    panel.open_order_dialog("Neue Bestellung für diesen Kunden")
+
+    assert panel.headline_label.text() == "Neue Bestellung für diesen Kunden"
+    assert not panel.order_mode_label.isVisible()
+
+
+def test_new_order_suggests_delivery_slot_from_last_order_or_customer(session):
+    """Zeitfenster vorbelegt: letzte Bestellung, sonst Angabe am Kunden; Handauswahl bleibt."""
+    from getraenkeladen_tool.models import Customer, Product
+    from getraenkeladen_tool.schemas import OrderCreate, OrderLineCreate
+    from getraenkeladen_tool.services.order_service import create_order
+    from getraenkeladen_tool.ui.order_panel import OrderPanel
+
+    _app()
+    water = Product(name="Wasser", unit="Kiste", standard_price_cents=690, default_deposit_cents=330)
+    session.add(water)
+    session.flush()
+    morning = Customer(name="Bäckerei Früh", folder_path="Kunden/Frueh", opening_hours="vormittag")
+    regular = Customer(name="Gasthof Spät", folder_path="Kunden/Spaet", opening_hours="vormittag")
+    unknown = Customer(name="Neu & Leer", folder_path="Kunden/Neu")
+    session.add_all([morning, regular, unknown])
+    session.commit()
+    create_order(
+        session,
+        OrderCreate(
+            order_number="AUF-1",
+            customer_id=regular.id,
+            order_date="2026-11-01",
+            delivery_date="2026-11-01",
+            delivery_slot="nachmittag",
+            lines=[OrderLineCreate(product_id=water.id, product_name="Wasser", quantity=1, unit_price_cents=690, deposit_cents=330)],
+        ),
+    )
+
+    panel = OrderPanel(session_factory=lambda: session)
+
+    panel.open_new_order_for_customer(morning.id)
+    assert panel.delivery_slot.currentText() == "vormittag"
+    assert not panel.has_unsaved_order_changes()
+
+    panel.open_new_order_for_customer(regular.id)
+    assert panel.delivery_slot.currentText() == "nachmittag"
+
+    # Kundenwechsel ersetzt nur den Vorschlag, nicht eine Handauswahl.
+    panel.customer_select.select_value(unknown.id)
+    panel.apply_selected_customer()
+    assert panel.delivery_slot.currentText() == ""
+    panel.delivery_slot.setCurrentText("ganztags")
+    panel.customer_select.select_value(morning.id)
+    panel.apply_selected_customer()
+    assert panel.delivery_slot.currentText() == "ganztags"
+
+
+def test_order_page_fits_a_full_hd_screen_at_150_percent_scaling():
+    """Bei 150 % bleiben neben der Seitenleiste rund 1030 Punkte - die Fussleiste darf nicht breiter sein."""
+    from getraenkeladen_tool.ui.layouts import SIDEBAR_WIDTH
+    from getraenkeladen_tool.ui.order_panel import OrderPanel
+
+    from getraenkeladen_tool.ui.theme import APP_STYLESHEET, stylesheet_for_scale
+
+    app = _app()
+    before = app.styleSheet()
+    try:
+        # Mit dem echten Stil messen (breitere Knoepfe), auch in grosser Schrift.
+        for sheet in (APP_STYLESHEET, stylesheet_for_scale(1.3)):
+            app.setStyleSheet(sheet)
+            panel = OrderPanel()
+            panel.copy_order_button.setVisible(True)
+            assert panel.order_footer.minimumSizeHint().width() <= 1280 - SIDEBAR_WIDTH
+            assert panel.minimumSizeHint().width() <= 1280 - SIDEBAR_WIDTH
+    finally:
+        app.setStyleSheet(before)

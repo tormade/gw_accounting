@@ -22,22 +22,32 @@ from PySide6.QtWidgets import (
 from .components.search import passt
 from .components.data_table import DataTable, configure_columns, connect_search_enter
 from .components.list_export import export_list_button
+from ..kern.regeln import begriffe
 from ..kern.regeln import status as status_regeln
 from ..services.order_service import list_order_overview
 from .components.format import euro
 from .date_input import to_display_date
-from .layouts import ContentSurface, PageHeader, bind_empty_state_hint, bind_table_height, set_button_role
+from .layouts import ContentSurface, PageHeader, SelectionHint, bind_empty_state_hint, bind_table_height, set_button_role
 
 ORDER_LIST_COLUMNS = ("Lieferdatum", "Bestellung", "Kunde", "Positionen", "Summe", "Status")
 ORDER_LIST_FILTERS = (
-    ("offen", "Offen"),
-    ("lieferschein", "Lieferschein raus"),
-    ("berechnet", "Berechnet"),
+    ("offen", begriffe.BESTELLT),
+    ("lieferschein", begriffe.GELIEFERT),
+    ("berechnet", begriffe.BERECHNET),
     ("alle", "Alle"),
 )
+# Was der Reiter zeigt - als Tooltip, damit die Worte kurz bleiben.
+ORDER_LIST_FILTER_HINTS = {
+    "offen": "Gespeichert, noch ohne Lieferschein.",
+    "lieferschein": "Lieferschein erstellt, noch ohne Rechnung.",
+    "berechnet": "Rechnung erstellt.",
+    "alle": "Alle nicht archivierten Bestellungen.",
+}
 ORDER_LIST_HELP_TEXT = (
     "Alle nicht archivierten Bestellungen. Oben nach Zustand filtern, im Suchfeld "
-    "nach Kunde, Nummer oder Datum suchen. Doppelklick öffnet die Bestellung."
+    "nach Kunde, Nummer oder Datum suchen. Doppelklick öffnet die Bestellung.\n\n"
+    "Bestellt = gespeichert, noch ohne Lieferschein. Geliefert = Lieferschein erstellt, "
+    "noch ohne Rechnung. Berechnet = Rechnung erstellt."
 )
 
 
@@ -67,8 +77,9 @@ class OrderListPanel(QWidget):
 
         self.filter_bar = QTabBar()
         self.filter_bar.setExpanding(False)
-        for _key, label in ORDER_LIST_FILTERS:
-            self.filter_bar.addTab(label)
+        for key, label in ORDER_LIST_FILTERS:
+            index = self.filter_bar.addTab(label)
+            self.filter_bar.setTabToolTip(index, ORDER_LIST_FILTER_HINTS[key])
         self.search_field = QLineEdit()
         self.search_field.setObjectName("tableSearchField")
         self.search_field.setPlaceholderText("Kunde, Bestellnummer oder Datum suchen")
@@ -99,6 +110,10 @@ class OrderListPanel(QWidget):
         set_button_role(self.open_button, "secondary")
         self.open_button.setEnabled(False)
         action_row.addWidget(self.open_button)
+        self.selection_hint = SelectionHint(
+            "Bestellung anklicken, dann „Öffnen“ – oder Doppelklick.", self.table, (self.open_button,)
+        )
+        action_row.insertWidget(action_row.count() - 2, self.selection_hint)
         layout.addLayout(action_row)
 
         self.status_label = QLabel("")
@@ -160,7 +175,8 @@ class OrderListPanel(QWidget):
         finally:
             self.table.setUpdatesEnabled(True)
         self.apply_search()
-        self.status_label.setText(f"{len(rows)} Bestellungen.")
+        # Die Anzahl steht in der Fusszeile der Liste; die Statuszeile bleibt fuer Meldungen.
+        self.status_label.setText("")
 
     def apply_search(self, _text: str = "") -> None:
         query = self.search_field.text()

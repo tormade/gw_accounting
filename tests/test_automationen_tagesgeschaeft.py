@@ -216,3 +216,25 @@ def test_customer_form_saves_self_reporting_and_abo(session):
     session.expire_all()
     saved = session.get(Customer, customer_id)
     assert saved.self_reporting and saved.abo_active
+
+
+def test_open_returns_count_matches_the_list_after_an_invoice_was_cancelled(session):
+    """Seitenleiste, Kachel und Liste muessen dieselbe Zahl zeigen (Pruefung 2026-11-15: 5 gegen 6).
+
+    Eine stornierte Rechnung macht den Lieferschein wieder offen - der Zaehler hielt ihn fuer abgerechnet.
+    """
+    from getraenkeladen_tool.services.document_service import cancel_invoice
+    from getraenkeladen_tool.services.report_service import list_open_delivery_returns
+    from getraenkeladen_tool.services.workload_service import count_open_returns
+
+    customer = _customer(session, "Cafe Nord", payment_method="Überweisung")
+    product = _product(session)
+    _order_with_note(session, customer, product, "1")
+    _order_with_note(session, customer, product, "2")
+    _order, billed_note = _order_with_note(session, customer, product, "3")
+    invoice = sammel_abrechnen(session, sammel_vorschau(session, [billed_note.id]), document_date=DAY, assets=set())[0]
+    assert count_open_returns(session) == len(list_open_delivery_returns(session)) == 2
+
+    cancel_invoice(session, invoice.id, "GS-1", assets=set())
+
+    assert count_open_returns(session) == len(list_open_delivery_returns(session)) == 3

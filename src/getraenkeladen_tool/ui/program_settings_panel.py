@@ -1,13 +1,13 @@
 """Verwaltung -> Einstellungen: Programmweite Vorgaben an einer Stelle.
 
 Fenstergroesse beim Start, Standard-Rhythmus fuer die Wiedervorlage, Zahlungsziel
-fuer Ueberweisungs-Rechnungen und der Ablageordner der Kundenordner. Werte sind
-Konfiguration (AppSetting), kein Code.
+fuer Ueberweisungs-Rechnungen, der Ablageordner der Kundenordner und der Ordner
+fuer die DATEV-Kopien der Rechnungen. Werte sind Konfiguration (AppSetting), kein Code.
 """
 
 from pathlib import Path
 
-from PySide6.QtCore import QDate, Signal
+from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QSpinBox,
@@ -25,6 +26,8 @@ from PySide6.QtWidgets import (
 from ..services.settings_service import (
     get_auto_backup_target,
     get_calls_per_day,
+    get_datev_folder,
+    set_datev_folder,
     get_fee_threshold,
     get_reminder_days,
     get_reminder_text,
@@ -35,7 +38,10 @@ from ..services.settings_service import (
     set_fee_threshold,
     set_reminder_days,
     set_reminder_text,
+    FONT_SIZE_OPTIONS,
     WINDOW_SIZE_OPTIONS,
+    get_font_size_option,
+    set_font_size_option,
     get_auto_outputs,
     get_default_rhythm_weeks,
     is_girocode_enabled,
@@ -55,40 +61,83 @@ from ..services.settings_service import (
 )
 from ..services.company_profile_service import get_company_profile
 from ..services.girocode_service import konto_aus_firmendaten
+from ..services.belegausgabe_service import datev_ordner_auffuellen
 from .components.message_bar import report
+from .file_open import open_in_file_manager
 from .date_input import DateInput
 from .update_bereich import UpdateBereich
-from .layouts import ContentSurface, PageHeader, configure_form_layout, set_button_role
+from .components.screen_fit import scrollable
+from .layouts import ContentSurface, PageHeader, WorkspaceCard, configure_form_layout, set_button_role
 
 
 AUTO_OUTPUT_TYPES = ("Lieferschein", "Rechnung", "Gutschrift")
+# Abschnitte der Seite in Anzeigereihenfolge (Pruefung 2026-11-14: vorher eine
+# lange Liste mit 17 Punkten und "Speichern" ganz unten).
+SETTINGS_SECTIONS = (
+    "Darstellung",
+    "Ablage und Sicherung",
+    "Rechnung und Zahlung",
+    "Lieferung und Anrufe",
+    "Drucken und Belegausgabe",
+)
+SECTION_HINTS = {
+    "Darstellung": "Fenstergröße und Schriftgröße werden sofort übernommen.",
+    "Ablage und Sicherung": "Der Ablageordner gilt nach dem nächsten Programmstart.",
+    "Rechnung und Zahlung": (
+        "Festgeschriebene Rechnungen und Gutschriften lassen sich nicht mehr löschen, nur stornieren "
+        "(z. B. nach Abgabe der Umsatzsteuer-Voranmeldung)."
+    ),
+}
+# Gleiche Breite der Beschriftungen in allen Abschnitten, damit die Felder fluchten.
+LABEL_WIDTH = 280
 
 
 class ProgramSettingsPanel(QWidget):
     back_requested = Signal()
     window_size_changed = Signal(str)
+    font_size_changed = Signal(str)
+    datev_folder_changed = Signal(object)
 
     def __init__(self, session_factory=None) -> None:
         super().__init__()
         self.session_factory = session_factory
         self._storage_root: Path | None = None
+        # Gespeicherter DATEV-Ordner (None = Standard) und der im Formular gewaehlte.
+        self._datev_folder: Path | None = None
+        self._datev_folder_saved: Path | None = None
+        self.default_datev_folder: Path | None = None
 
+        # Inhalt rollt, "Speichern" bleibt in der Fussleiste sichtbar.
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
         surface = ContentSurface()
-        root_layout.addWidget(surface)
+        root_layout.addWidget(scrollable(surface), 1)
         layout = surface.layout
 
         self.back_button = QPushButton("Zurück zur Verwaltung")
         set_button_role(self.back_button, "quiet")
         self.back_button.clicked.connect(lambda _checked=False: self.back_requested.emit())
         layout.addWidget(PageHeader("Einstellungen", "", self.back_button))
+        self.section_cards: dict[str, WorkspaceCard] = {}
+        self._section_forms: dict[str, QFormLayout] = {}
+        for title in SETTINGS_SECTIONS:
+            card = WorkspaceCard(title)
+            section_form = QFormLayout()
+            configure_form_layout(section_form)
+            card.layout.addLayout(section_form)
+            self.section_cards[title] = card
+            self._section_forms[title] = section_form
+            layout.addWidget(card)
         self.update_bereich = UpdateBereich()
         layout.addWidget(self.update_bereich)
 
         self.window_size = QComboBox()
         for key, label, _size in WINDOW_SIZE_OPTIONS:
             self.window_size.addItem(label, key)
+        self.font_size = QComboBox()
+        for key, label, _scale in FONT_SIZE_OPTIONS:
+            self.font_size.addItem(label, key)
         self.default_rhythm = QSpinBox()
         self.default_rhythm.setRange(1, 52)
         self.default_rhythm.setSuffix(" Wochen")
@@ -105,12 +154,47 @@ class ProgramSettingsPanel(QWidget):
         root_row.addWidget(self.storage_root_label, 1)
         root_row.addWidget(self.choose_root_button)
 
-        form = QFormLayout()
-        configure_form_layout(form)
-        form.addRow("Fenstergröße beim Start", self.window_size)
-        form.addRow("Rhythmus, wenn beim Kunden keiner steht", self.default_rhythm)
-        form.addRow("Zahlungsziel bei Überweisung", self.payment_term)
-        form.addRow("Ablageordner (enthält „Kunden“)", root_row)
+        # Kurze Auswahl- und Zahlenfelder nicht ueber die ganze Seitenbreite ziehen.
+        for field in (self.window_size, self.font_size, self.default_rhythm, self.payment_term):
+            field.setMaximumWidth(380)
+        self._row("Darstellung", "Fenstergröße beim Start", self.window_size)
+        self._row("Darstellung", "Schriftgröße", self.font_size)
+        self._row("Lieferung und Anrufe", "Rhythmus, wenn beim Kunden keiner steht", self.default_rhythm)
+        self._row("Rechnung und Zahlung", "Zahlungsziel bei Überweisung", self.payment_term)
+        self._row("Ablage und Sicherung", "Ablageordner (enthält „Kunden“)", root_row)
+        # DATEV: Jede Rechnungs-/Gutschrift-PDF wird zusaetzlich hierher kopiert
+        # (Unterordner je Monat), damit die Buchhaltung sie gesammelt nach DATEV gibt.
+        self.datev_folder_label = QLabel("–")
+        self.datev_folder_label.setObjectName("fieldValue")
+        self.datev_folder_label.setWordWrap(True)
+        self.choose_datev_button = QPushButton("Ändern …")
+        set_button_role(self.choose_datev_button, "secondary")
+        self.choose_datev_button.clicked.connect(self.choose_datev_folder)
+        self.open_datev_button = QPushButton("Öffnen")
+        set_button_role(self.open_datev_button, "quiet")
+        self.open_datev_button.clicked.connect(self.open_datev_folder)
+        self.fill_datev_button = QPushButton("Fehlende Rechnungen kopieren")
+        set_button_role(self.fill_datev_button, "quiet")
+        self.fill_datev_button.clicked.connect(self.fill_datev_folder)
+        datev_row = QHBoxLayout()
+        datev_row.addWidget(self.datev_folder_label, 1)
+        datev_row.addWidget(self.choose_datev_button)
+        datev_row.addWidget(self.open_datev_button)
+        datev_hint = QLabel(
+            "Jede Rechnung und Storno-Gutschrift wird beim Erstellen zusätzlich als PDF hierher kopiert, "
+            "sortiert nach Monat (z. B. 2026-11). Lieferscheine nicht. Mit mehreren PCs einen Ordner auf der NAS wählen."
+        )
+        datev_hint.setObjectName("muted")
+        datev_hint.setWordWrap(True)
+        datev_fill_row = QHBoxLayout()
+        datev_fill_row.addWidget(self.fill_datev_button)
+        datev_fill_row.addStretch()
+        datev_column = QVBoxLayout()
+        datev_column.setSpacing(4)
+        datev_column.addLayout(datev_row)
+        datev_column.addWidget(datev_hint)
+        datev_column.addLayout(datev_fill_row)
+        self._row("Ablage und Sicherung", "DATEV-Ordner (nur Rechnungen)", datev_column)
         # Festschreibung (Odoo-Sperrdatum): Rechnungen/Gutschriften bis zu diesem Datum
         # lassen sich nicht mehr loeschen, nur stornieren. Ohne Haekchen: wie bisher.
         self.lock_enabled_box = QCheckBox("Rechnungen festschreiben bis")
@@ -122,7 +206,7 @@ class ProgramSettingsPanel(QWidget):
         lock_row.addWidget(self.lock_enabled_box)
         lock_row.addWidget(self.lock_date)
         lock_row.addStretch()
-        form.addRow("Abgeschlossener Zeitraum", lock_row)
+        self._row("Rechnung und Zahlung", "Abgeschlossener Zeitraum", lock_row)
         # GiroCode: Standard aus; erscheint nur mit echten Firmendaten und gueltiger IBAN.
         self.girocode_box = QCheckBox("GiroCode (QR-Code zum Bezahlen) auf Überweisungs-Rechnungen")
         self.girocode_hint = QLabel("")
@@ -132,10 +216,10 @@ class ProgramSettingsPanel(QWidget):
         girocode_column.setSpacing(2)
         girocode_column.addWidget(self.girocode_box)
         girocode_column.addWidget(self.girocode_hint)
-        form.addRow("Rechnung", girocode_column)
+        self._row("Rechnung und Zahlung", "Rechnung", girocode_column)
         # Druckpapier: Die abgelegten PDFs tragen immer den Briefbogen (Mail, Archiv).
         self.letterhead_paper_box = QCheckBox("Im Drucker liegt Briefbogenpapier – ohne Briefkopf drucken")
-        form.addRow("Drucken", self.letterhead_paper_box)
+        self._row("Drucken und Belegausgabe", "Drucken", self.letterhead_paper_box)
         # Automationen (Vorschlag 2026-10-17) - Standardwerte, hier aenderbar.
         self.auto_fee_box = QCheckBox("Lieferpauschale automatisch vorschlagen – entfällt ab")
         self.fee_threshold = QSpinBox()
@@ -145,11 +229,12 @@ class ProgramSettingsPanel(QWidget):
         fee_row.addWidget(self.auto_fee_box)
         fee_row.addWidget(self.fee_threshold)
         fee_row.addStretch()
-        form.addRow("Lieferpauschale", fee_row)
+        self._row("Lieferung und Anrufe", "Lieferpauschale", fee_row)
         self.calls_per_day = QSpinBox()
         self.calls_per_day.setRange(1, 300)
         self.calls_per_day.setSuffix(" pro Bürotag")
-        form.addRow("Wiedervorlagen verteilen", self.calls_per_day)
+        self.calls_per_day.setMaximumWidth(380)
+        self._row("Lieferung und Anrufe", "Wiedervorlagen verteilen", self.calls_per_day)
         self.reminder_first = QSpinBox()
         self.reminder_first.setRange(1, 120)
         self.reminder_first.setSuffix(" Tage nach Fälligkeit")
@@ -162,10 +247,10 @@ class ProgramSettingsPanel(QWidget):
         reminder_row.addWidget(QLabel("2. nach weiteren"))
         reminder_row.addWidget(self.reminder_second)
         reminder_row.addStretch()
-        form.addRow("Zahlungserinnerung", reminder_row)
+        self._row("Rechnung und Zahlung", "Zahlungserinnerung", reminder_row)
         self.reminder_text = QPlainTextEdit()
         self.reminder_text.setFixedHeight(90)
-        form.addRow("Text der Erinnerung", self.reminder_text)
+        self._row("Rechnung und Zahlung", "Text der Erinnerung", self.reminder_text)
         self.auto_backup_label = QLabel("–")
         self.auto_backup_label.setObjectName("fieldValue")
         self.auto_backup_label.setWordWrap(True)
@@ -179,7 +264,7 @@ class ProgramSettingsPanel(QWidget):
         backup_row.addWidget(self.auto_backup_label, 1)
         backup_row.addWidget(self.auto_backup_button)
         backup_row.addWidget(self.auto_backup_clear)
-        form.addRow("Beim Beenden sichern nach", backup_row)
+        self._row("Ablage und Sicherung", "Beim Beenden sichern nach", backup_row)
         self._auto_backup_target = None
         # Belegausgabe: was beim Erstellen automatisch entsteht; alles andere per Knopf
         # "PDF" / "Als Excel" auf der Belegkarte.
@@ -191,30 +276,39 @@ class ProgramSettingsPanel(QWidget):
                 self.auto_output_boxes[(document_type, asset)] = box
                 row.addWidget(box)
             row.addStretch()
-            form.addRow(f"{document_type}: automatisch erzeugen", row)
-        layout.addLayout(form)
+            self._row("Drucken und Belegausgabe", f"{document_type}: automatisch erzeugen", row)
+        for title, text in SECTION_HINTS.items():
+            hint = QLabel(text)
+            hint.setObjectName("muted")
+            hint.setWordWrap(True)
+            self.section_cards[title].layout.addWidget(hint)
+        layout.addStretch()
 
-        hint = QLabel(
-            "Der Ablageordner gilt nach dem nächsten Programmstart. Die Fenstergröße wird sofort übernommen. "
-            "Festgeschriebene Rechnungen und Gutschriften lassen sich nicht mehr löschen, nur stornieren "
-            "(z. B. nach Abgabe der Umsatzsteuer-Voranmeldung)."
-        )
-        hint.setObjectName("muted")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-
+        footer = QWidget()
+        footer.setObjectName("pageFooter")
+        footer.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        footer_outer = QVBoxLayout(footer)
+        footer_outer.setContentsMargins(0, 0, 0, 0)
+        footer_surface = ContentSurface(top_margin=10, bottom_margin=10)
+        footer_outer.addWidget(footer_surface)
         actions = QHBoxLayout()
-        actions.addStretch()
-        self.save_button = QPushButton("Speichern")
-        set_button_role(self.save_button, "primary")
-        self.save_button.clicked.connect(self.save)
-        actions.addWidget(self.save_button)
-        layout.addLayout(actions)
-
         self.status_label = QLabel("")
         self.status_label.setObjectName("muted")
-        layout.addWidget(self.status_label)
-        layout.addStretch()
+        actions.addWidget(self.status_label, 1)
+        self.save_button = QPushButton("Speichern")
+        set_button_role(self.save_button, "primary")
+        self.save_button.setToolTip("Strg+S")
+        self.save_button.clicked.connect(self.save)
+        actions.addWidget(self.save_button)
+        footer_surface.layout.addLayout(actions)
+        root_layout.addWidget(footer)
+
+    def _row(self, section: str, label: str, field) -> None:
+        """Zeile in den Abschnitt ``section`` einfuegen; ``field`` ist ein Widget oder Layout."""
+        caption = QLabel(label)
+        caption.setFixedWidth(LABEL_WIDTH)
+        caption.setWordWrap(True)
+        self._section_forms[section].addRow(caption, field)
 
     def refresh(self) -> None:
         if self.session_factory is None:
@@ -222,9 +316,12 @@ class ProgramSettingsPanel(QWidget):
         session = self.session_factory()
         try:
             self.window_size.setCurrentIndex(max(0, self.window_size.findData(get_window_size_option(session))))
+            self.font_size.setCurrentIndex(max(0, self.font_size.findData(get_font_size_option(session))))
             self.default_rhythm.setValue(get_default_rhythm_weeks(session))
             self.payment_term.setValue(get_payment_term_days(session))
             self._storage_root = get_storage_root(session)
+            self._datev_folder_saved = get_datev_folder(session)
+            self._datev_folder = self._datev_folder_saved
             self.girocode_box.setChecked(is_girocode_enabled(session))
             self.letterhead_paper_box.setChecked(is_letterhead_paper(session))
             self.auto_fee_box.setChecked(is_auto_fee_enabled(session))
@@ -248,6 +345,7 @@ class ProgramSettingsPanel(QWidget):
         finally:
             session.close()
         self.storage_root_label.setText(str(self._storage_root) if self._storage_root else "–")
+        self._show_datev_folder()
         self.auto_backup_label.setText(
             str(self._auto_backup_target) if self._auto_backup_target else "aus – z. B. USB-Stick oder NAS-Ordner wählen"
         )
@@ -282,12 +380,76 @@ class ProgramSettingsPanel(QWidget):
             self._storage_root = Path(chosen)
             self.storage_root_label.setText(chosen)
 
-    def save(self) -> None:
-        if self.session_factory is None:
+    # --- DATEV-Ordner --------------------------------------------------------------------
+    def effective_datev_folder(self) -> Path | None:
+        return self._datev_folder or self.default_datev_folder
+
+    def _show_datev_folder(self) -> None:
+        folder = self.effective_datev_folder()
+        text = str(folder) if folder else "–"
+        if self._datev_folder is None and folder is not None:
+            text += "  (Standard)"
+        self.datev_folder_label.setText(text)
+
+    def choose_datev_folder(self) -> None:
+        start = str(self.effective_datev_folder() or Path.home())
+        chosen = QFileDialog.getExistingDirectory(self, "DATEV-Ordner wählen (nur Rechnungen)", start)
+        if chosen:
+            self._datev_folder = Path(chosen)
+            self._show_datev_folder()
+
+    def open_datev_folder(self) -> None:
+        folder = self.effective_datev_folder()
+        if folder is None:
+            return
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            report(self, f"DATEV-Ordner nicht erreichbar: {error}", "error")
+            return
+        open_in_file_manager(folder)
+
+    def fill_datev_folder(self) -> None:
+        folder = self.effective_datev_folder()
+        if folder is None or self.session_factory is None:
             return
         session = self.session_factory()
         try:
+            result = datev_ordner_auffuellen(session, folder)
+        except OSError as error:
+            report(self, f"DATEV-Ordner nicht erreichbar: {error}", "error")
+            return
+        finally:
+            session.close()
+        if result.fehler:
+            report(self, f"{result.kopiert} kopiert, {len(result.fehler)} nicht möglich: {result.fehler[0]}", "warning")
+        else:
+            report(
+                self,
+                f"DATEV-Ordner vollständig: {result.kopiert} Rechnungen neu kopiert, {result.schon_da} waren schon da.",
+                "ok",
+            )
+
+    def ask_fill_datev_folder(self) -> bool:
+        answer = QMessageBox.question(
+            self,
+            "DATEV-Ordner geändert",
+            "Sollen auch alle bisherigen Rechnungen in den neuen DATEV-Ordner kopiert werden?\n\n"
+            "Neue Rechnungen landen ab jetzt automatisch dort.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def save(self) -> None:
+        if self.session_factory is None:
+            return
+        datev_changed = self._datev_folder != self._datev_folder_saved
+        session = self.session_factory()
+        try:
             set_window_size_option(session, self.window_size.currentData())
+            set_font_size_option(session, self.font_size.currentData())
+            set_datev_folder(session, self._datev_folder)
             set_default_rhythm_weeks(session, self.default_rhythm.value())
             set_payment_term_days(session, self.payment_term.value())
             if self._storage_root is not None:
@@ -310,4 +472,10 @@ class ProgramSettingsPanel(QWidget):
         finally:
             session.close()
         self.window_size_changed.emit(self.window_size.currentData())
+        self.font_size_changed.emit(self.font_size.currentData())
         report(self, "Einstellungen gespeichert.", "ok")
+        if datev_changed:
+            self._datev_folder_saved = self._datev_folder
+            self.datev_folder_changed.emit(self.effective_datev_folder())
+            if self.ask_fill_datev_folder():
+                self.fill_datev_folder()

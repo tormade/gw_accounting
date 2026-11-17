@@ -414,14 +414,47 @@ def current_schema_version(connection) -> int:
     return int(version or 0)
 
 
+class DatenbankZuNeu(RuntimeError):
+    """Die Datenbank wurde schon von einer neueren Programmversion angepasst.
+
+    Im Mehrplatzbetrieb (NAS) passiert das, wenn ein PC aktualisiert wurde und ein
+    anderer noch nicht. Die alte Version darf dann nicht weiterarbeiten: Sie kennt
+    neue Spalten und Regeln nicht und koennte Daten falsch schreiben.
+    """
+
+    def __init__(self, datenbank_version: int, programm_version: int) -> None:
+        super().__init__(
+            f"Die Datenbank hat Stand {datenbank_version}, dieses Programm kennt nur Stand {programm_version}. "
+            "Bitte das Programm auf diesem PC aktualisieren."
+        )
+        self.datenbank_version = datenbank_version
+        self.programm_version = programm_version
+
+
+def latest_schema_version() -> int:
+    return len(MIGRATIONS)
+
+
+def check_schema_not_newer(connection) -> int:
+    version = current_schema_version(connection)
+    if version > latest_schema_version():
+        raise DatenbankZuNeu(version, latest_schema_version())
+    return version
+
+
+def migrate(connection) -> int:
+    """Fehlende Migrationen in der laufenden Transaktion ausfuehren."""
+    version = check_schema_not_newer(connection)
+    for number, migration in enumerate(MIGRATIONS, start=1):
+        if number <= version:
+            continue
+        migration(connection)
+        connection.execute(text("DELETE FROM schema_version"))
+        connection.execute(text("INSERT INTO schema_version (version) VALUES (:version)"), {"version": number})
+        version = number
+    return version
+
+
 def run_migrations(engine) -> int:
     with engine.begin() as connection:
-        version = current_schema_version(connection)
-        for number, migration in enumerate(MIGRATIONS, start=1):
-            if number <= version:
-                continue
-            migration(connection)
-            connection.execute(text("DELETE FROM schema_version"))
-            connection.execute(text("INSERT INTO schema_version (version) VALUES (:version)"), {"version": number})
-            version = number
-    return version
+        return migrate(connection)

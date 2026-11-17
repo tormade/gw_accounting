@@ -17,6 +17,7 @@ from .excel_service import (
     build_invoice_workbook,
 )
 from .pdf_service import build_document_pdf
+from .deposit_service import lieferschein_pfandstufen
 from .document_event_service import log_document_event
 from .girocode_service import girocode_konto
 from .settings_service import is_e_invoice_enabled
@@ -113,6 +114,7 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str, e
             footer_text=document.footer_text,
             embed_fonts=e_rechnung_folgt,
             girocode_konto=girocode_konto(session, document.document_type, payment_method),
+            deposit_stages=lieferschein_pfandstufen(session) if document.document_type == "Lieferschein" else (),
         )
         if e_rechnung_folgt:
             e_invoice_service.build_and_embed_invoice(
@@ -172,6 +174,7 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str, e
             delivery_comment=document.delivery_comment,
             footer_text=document.footer_text,
             source_workbook_path=source_workbook_path,
+            deposit_stages=lieferschein_pfandstufen(session),
         )
     log_document_event(session, document.id, event, "Excel")
     session.commit()

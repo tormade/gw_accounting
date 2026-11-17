@@ -5,6 +5,8 @@ Eine Stelle statt verstreuter Statusabfragen in Oberflaeche und Services
 Datenbank bleiben unveraendert; hier kommen nur Anzeige und Regeln dazu.
 """
 
+from . import begriffe
+
 GEPLANT = "geplant"
 LIEFERSCHEIN_RAUS = "lieferauftrag_erstellt"
 BERECHNET = "fakturiert"
@@ -17,9 +19,9 @@ RUECKLAUF_ABRECHNEN = "ruecklauf_abrechnen"
 ARCHIVIEREN = "archivieren"
 
 ANZEIGE = {
-    GEPLANT: "Offen",
-    LIEFERSCHEIN_RAUS: "Lieferschein raus",
-    BERECHNET: "Berechnet",
+    GEPLANT: begriffe.BESTELLT,
+    LIEFERSCHEIN_RAUS: begriffe.GELIEFERT,
+    BERECHNET: begriffe.BERECHNET,
     ARCHIVIERT: "Archiviert",
 }
 
@@ -45,7 +47,7 @@ _SPERRGRUND = {
 
 
 def anzeige(status: str | None) -> str:
-    return ANZEIGE.get(status or GEPLANT, status or "Offen")
+    return ANZEIGE.get(status or GEPLANT, status or begriffe.BESTELLT)
 
 
 def ton(status: str | None) -> str:

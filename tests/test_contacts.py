@@ -170,3 +170,23 @@ def test_order_hint_is_shown_when_taking_an_order(session, tmp_path):
 
     assert not panel.order_hint_band.isHidden()
     assert "Nur vormittags" in panel.order_hint_band.text()
+
+
+def test_customer_page_hides_empty_details_until_a_customer_is_chosen(session, tmp_path):
+    """Pruefung 2026-11-14: vor der Auswahl standen acht Striche und eine leere Tabelle da."""
+    _app()
+    from getraenkeladen_tool.ui.customer_folder_panel import CustomerFolderPanel
+
+    customer = _customer(session, tmp_path, rhythm=4)
+    record_contact(session, customer.id, "kein_bedarf", today=date(2026, 10, 12))
+    panel = CustomerFolderPanel(session_factory=lambda: session)
+
+    assert panel.fields_section.isHidden() and panel.tabs_section.isHidden()
+
+    panel.customer_select.select_value(customer.id)
+    assert _wait_until(lambda: panel.contacts_table.rowCount() == 1)
+    assert not panel.fields_section.isHidden() and not panel.tabs_section.isHidden()
+
+    panel.customer_select.clear_selection()
+    panel.load_selected_customer()
+    assert panel.fields_section.isHidden() and panel.tabs_section.isHidden()

@@ -14,6 +14,8 @@ import logging
 import sys
 import threading
 
+from .fehlertexte import verstaendlicher_datenbankfehler
+
 LOGGER_NAME = "getraenkeladen_tool"
 LOG_FILE_NAME = "programm.log"
 _FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -54,7 +56,9 @@ def install_exception_hook(show_message: Callable[[str], None]) -> None:
             return
         logger.error("Unbehandelter Fehler", exc_info=(exc_type, exc_value, exc_traceback))
         log_file = current_log_file()
-        message = "Es ist ein unerwarteter Fehler aufgetreten. Die letzte Aktion wurde möglicherweise nicht ausgeführt."
+        message = verstaendlicher_datenbankfehler(exc_value) or (
+            "Es ist ein unerwarteter Fehler aufgetreten. Die letzte Aktion wurde möglicherweise nicht ausgeführt."
+        )
         if log_file is not None:
             message += f"\n\nDas Protokoll liegt hier: {log_file}"
         try:

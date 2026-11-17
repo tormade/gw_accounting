@@ -18,8 +18,9 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal
 
-from .components.search import passt
+from .components.search import passt, such_schluessel, trefferguete
 from .components.message_bar import report
+from .components.screen_fit import fit_to_screen
 from ..kern.regeln.betrag import parse_euro_cents
 from ..models import Product
 from ..schemas import ProductCreate
@@ -39,7 +40,9 @@ from .components.data_table import DataTable, configure_columns, connect_search_
 from .components.list_export import export_list_button
 from .components.format import datum, euro
 from .components.object_card import CardSection, ObjectCard
-from .layouts import AdaptiveStack, ask_unsaved_changes, bind_table_height, ContentSurface, PageHeader, WorkspaceCard, configure_form_layout, set_button_role, set_equal_button_widths
+from .components.flow_layout import FlowLayout
+from ..kern.regeln.konflikt import geaenderte_felder
+from .layouts import AdaptiveStack, ask_overwrite_foreign_change, ask_unsaved_changes, bind_table_height, ContentSurface, PageHeader, WorkspaceCard, configure_form_layout, set_button_role, set_equal_button_widths
 
 
 PRODUCT_PANEL_ACTIONS = {
@@ -95,6 +98,16 @@ PRODUCT_CONTEXT_ACTIONS = {
 }
 
 
+PRODUCT_FIELD_LABELS = {
+    "name": "Artikel",
+    "article_number": "Artikelnummer",
+    "price_eur": "Preis",
+    "deposit_eur": "Pfand",
+    "vat_rate": "MwSt.",
+    "is_active": "Aktiv",
+}
+
+
 class ProductPanel(QWidget):
     back_requested = Signal()
 
@@ -104,6 +117,7 @@ class ProductPanel(QWidget):
         self.current_product_id = None
         self.product_ids_by_row = {}
         self.loaded_form_snapshot = None
+        self.loaded_record_state = None
         self.has_loaded = False
 
         self.product_name = QLineEdit()
@@ -188,13 +202,17 @@ class ProductPanel(QWidget):
         list_actions = QHBoxLayout()
         self.list_footer = QLabel("")
         self.products_table.attach_footer(self.list_footer, ("Artikel", "Artikel"))
-        list_actions.addWidget(self.list_footer)
-        list_actions.addStretch()
+        list_actions.addWidget(self.list_footer, 0, Qt.AlignmentFlag.AlignTop)
         self.export_list_button = export_list_button(self, self.products_table, "Artikel")
-        list_actions.addWidget(self.export_list_button)
-        for button in (self.refresh_button, self.load_button, self.deactivate_button, self.restore_button):
-            list_actions.addWidget(button)
+        # Die Knoepfe brechen bei wenig Platz um (grosse Schrift, 150 % Skalierung).
+        list_buttons = QWidget()
+        list_button_flow = FlowLayout(list_buttons, spacing=8, align_right=True)
+        for button in (self.export_list_button, self.refresh_button, self.load_button, self.deactivate_button, self.restore_button):
+            list_button_flow.addWidget(button)
+        list_actions.addWidget(list_buttons, 1)
         list_layout.addLayout(list_actions)
+        # Freier Platz bleibt unten, statt Reiter, Suche und Tabelle auseinanderzuziehen.
+        list_layout.addStretch()
         self.pages.addWidget(list_page)
 
         # --- Karte ---
@@ -326,9 +344,16 @@ class ProductPanel(QWidget):
             if self.current_product_id is None:
                 product = create_product(session, payload)
             else:
+                changed = self._foreign_changes(session)
+                if changed and not self.confirm_foreign_change(changed):
+                    self.status_label.setText(
+                        "Nicht gespeichert. Den Artikel neu öffnen, dann steht der aktuelle Stand im Formular."
+                    )
+                    return
                 product = update_product(session, self.current_product_id, payload, fields=PRODUCT_FORM_FIELDS)
             self.current_product_id = product.id
             self.loaded_form_snapshot = self._snapshot_from_product(product)
+            self.loaded_record_state = self.loaded_form_snapshot
             report(self, f"Artikel gespeichert: {product.name}.")
             self.show_products(list_products(session))
             saved_id = product.id
@@ -378,13 +403,18 @@ class ProductPanel(QWidget):
     def apply_list_filter(self) -> None:
         query = self.search_field.text()
         status_filter = PRODUCT_LIST_FILTERS[max(self.filter_bar.currentIndex(), 0)][0]
+        ranks: dict[int, tuple] = {}
         for row in range(self.products_table.rowCount()):
             name = self.products_table.item(row, 0).text()
             number = self.products_table.item(row, 1).text()
             status = self.products_table.item(row, 4).text().casefold()
             matches_status = status_filter == "alle" or status == status_filter
-            matches_query = passt(query, name, number)
-            self.products_table.setRowHidden(row, not (matches_status and matches_query))
+            rank = trefferguete(query, name, number)
+            if rank is not None:
+                ranks[row] = (rank, such_schluessel(name))
+            self.products_table.setRowHidden(row, not (matches_status and rank is not None))
+        # Was mit dem Suchtext beginnt, steht oben (Rueckmeldung 2026-11-08).
+        self.products_table.order_rows_by_relevance(ranks if query.strip() else None)
         self.update_list_actions()
 
     def update_list_actions(self) -> None:
@@ -419,6 +449,7 @@ class ProductPanel(QWidget):
             self._set_vat_rate(product.vat_rate_percent)
             self.is_active.setChecked(product.is_active)
             self.loaded_form_snapshot = self._snapshot_from_product(product)
+            self.loaded_record_state = self.loaded_form_snapshot
             self.status_label.setText(f"Artikel geladen: {product.name}")
             self.form_title.setText(f"Artikel ändern: {product.name}")
             self.pages.setCurrentWidget(self.form_page)
@@ -445,6 +476,7 @@ class ProductPanel(QWidget):
             self.current_product_id = product.id
             self.is_active.setChecked(False)
             self.loaded_form_snapshot = self._form_snapshot()
+            self.loaded_record_state = None
             self.show_products(list_products(session))
             report(self, f"Artikel deaktiviert: {product.name}")
         finally:
@@ -494,7 +526,7 @@ class ProductPanel(QWidget):
         answer = QMessageBox.question(
             self,
             "Preis ändern?",
-            f"Neuer Preis {euro(new_cents)} (bisher {euro(old_cents)}) gilt für {open_orders} offene "
+            f"Neuer Preis {euro(new_cents)} (bisher {euro(old_cents)}) gilt für {open_orders} noch nicht berechnete "
             f"Bestellungen und {assortments} Kundensortimente.\n\nÜbernehmen?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes,
@@ -505,8 +537,8 @@ class ProductPanel(QWidget):
         usage = ""
         if open_orders or assortments:
             usage = (
-                f"\n\nSteht in {assortments} Kundensortimenten und {open_orders} offenen Bestellungen. "
-                "Offene Bestellungen behalten die Position."
+                f"\n\nSteht in {assortments} Kundensortimenten und {open_orders} noch nicht berechneten Bestellungen. "
+                "Diese Bestellungen behalten die Position."
             )
         answer = QMessageBox.question(
             self,
@@ -531,6 +563,7 @@ class ProductPanel(QWidget):
             self.current_product_id = product.id
             self.is_active.setChecked(True)
             self.loaded_form_snapshot = self._form_snapshot()
+            self.loaded_record_state = None
             self.show_products(list_products(session))
             report(self, f"Artikel wiederhergestellt: {product.name}")
         finally:
@@ -571,6 +604,7 @@ class ProductPanel(QWidget):
             self.current_product_id = product.id
             self.show_products(list_products(session))
             self.loaded_form_snapshot = self._snapshot_from_product(product)
+            self.loaded_record_state = self.loaded_form_snapshot
             self._apply_snapshot(self.loaded_form_snapshot)
             report(self, f"Änderung zurückgenommen: {product.name}")
         finally:
@@ -579,7 +613,7 @@ class ProductPanel(QWidget):
     def choose_change_to_revert(self, product_name: str, rows: list[tuple]) -> int | None:
         dialog = QDialog(self)
         dialog.setWindowTitle(f"Änderungen: {product_name}")
-        dialog.resize(640, 380)
+        fit_to_screen(dialog, 640, 380)
         layout = QVBoxLayout(dialog)
         table = QTableWidget(len(rows), 4)
         table.setHorizontalHeaderLabels(("Datum", "Feld", "Vorher", "Nachher"))
@@ -629,6 +663,7 @@ class ProductPanel(QWidget):
             self.current_product_id = product.id
             self.show_products(list_products(session))
             self.loaded_form_snapshot = self._snapshot_from_product(product)
+            self.loaded_record_state = self.loaded_form_snapshot
             self.status_label.setText(f"Letzte Änderung rückgängig gemacht: {product.name}")
         finally:
             session.close()
@@ -691,6 +726,7 @@ class ProductPanel(QWidget):
         if not self.confirm_leave_form():
             return
         self.loaded_form_snapshot = None
+        self.loaded_record_state = None
         self.product_name.clear()
         if self.current_product_id is not None:
             self.open_card(self.current_product_id)
@@ -727,6 +763,7 @@ class ProductPanel(QWidget):
         self._set_vat_rate(19.0)
         self.is_active.setChecked(True)
         self.loaded_form_snapshot = self._form_snapshot()
+        self.loaded_record_state = None
         self.status_label.setText("Neuer Artikel. Erst Speichern übernimmt die Angaben.")
         self.form_title.setText("Neuer Artikel")
         self.pages.setCurrentWidget(self.form_page)
@@ -780,6 +817,20 @@ class ProductPanel(QWidget):
     def _request_back(self) -> None:
         if self.confirm_leave_form():
             self.back_requested.emit()
+
+    def _foreign_changes(self, session) -> list[str]:
+        """Felder, die ein anderer Arbeitsplatz seit dem Laden dieses Artikels gespeichert hat."""
+        if self.loaded_record_state is None or self.current_product_id is None:
+            return []
+        current = session.get(Product, self.current_product_id)
+        if current is None:
+            return []
+        session.refresh(current)
+        changed = geaenderte_felder(self.loaded_record_state, self._snapshot_from_product(current))
+        return [PRODUCT_FIELD_LABELS.get(field, field) for field in changed]
+
+    def confirm_foreign_change(self, fields: list[str]) -> bool:
+        return ask_overwrite_foreign_change(self, "Dieser Artikel", fields)
 
     def _form_snapshot(self) -> dict:
         return {
@@ -894,7 +945,7 @@ class ProductCard(ObjectCard):
         )
         self.right_fields.set_rows(
             [
-                ("Offene Bestellungen", str(open_orders), "right"),
+                ("Noch nicht berechnete Bestellungen", str(open_orders), "right"),
                 ("Kundensortimente", str(assortments), "right"),
             ]
         )

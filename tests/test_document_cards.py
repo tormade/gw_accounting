@@ -101,7 +101,7 @@ def test_delivery_note_card_return_state(session, tmp_path):
     _order_id, delivery_note_id, _invoice_id = _invoice(session, tmp_path)
     card = DeliveryNoteCard(session_factory=lambda: session)
     card.load(delivery_note_id)
-    assert card.banner.status_pill.text() == "Abgerechnet"
+    assert card.banner.status_pill.text() == "Berechnet"
     assert card.left_fields.value("Rechnung") == "RE-K1"
     assert not card.action_bar.button("return").isEnabled()
     assert "RE-K1" in card.action_bar.button("return").toolTip()
@@ -158,7 +158,7 @@ def test_order_card_flow_view_edit_save_back(tmp_path, monkeypatch):
     card = window.order_card
     assert window.orders_workspace.currentWidget() is card
     assert card.banner.title_label.text() == "Bestellung AUF-F1"
-    assert card.banner.status_pill.text() == "Offen"
+    assert card.banner.status_pill.text() == "Bestellt"
     assert card.right_fields.value("Gesamt (ohne Lieferpauschale)") == "24,20 €"
     assert card.action_bar.button("edit").isEnabled()
 

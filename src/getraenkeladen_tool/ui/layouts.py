@@ -1,7 +1,8 @@
 import html
 from shiboken6 import isValid
 
-from PySide6.QtCore import QEvent, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter
 from collections.abc import Iterable
 
 from PySide6.QtWidgets import (
@@ -17,10 +18,13 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSplitter,
     QStackedWidget,
+    QStyledItemDelegate,
     QVBoxLayout,
     QWidget,
 )
 
+
+from .components.icons import icon
 
 DEFAULT_ACTION_BUTTON_WIDTH = 190
 # Untergrenze, damit sehr kurze Texte ("Neu") nicht winzig wirken.
@@ -63,15 +67,26 @@ class PageHeader(QWidget):
         headline = QLabel(title)
         headline.setObjectName("headline")
         title_column.addWidget(headline)
+        self.headline_label = headline
+        self.subtitle_label: QLabel | None = None
         if subtitle:
             muted = QLabel(subtitle)
             muted.setObjectName("muted")
             muted.setWordWrap(True)
             title_column.addWidget(muted)
-        layout.addLayout(title_column)
-        layout.addStretch()
+            self.subtitle_label = muted
+        # Die Titelspalte nimmt die freie Breite: Ein Untertitel brach sonst in eine
+        # schmale Spalte mit fuenf Zeilen um (Windows-Pruefung 2026-11-04).
+        layout.addLayout(title_column, 1)
         if action is not None:
-            layout.addWidget(action)
+            layout.addWidget(action, 0, Qt.AlignmentFlag.AlignTop)
+
+
+    def set_title(self, title: str, subtitle: str | None = None) -> None:
+        """Seitentitel wechseln, z. B. wenn dieselbe Seite zwei Aufgaben zeigt."""
+        self.headline_label.setText(title)
+        if subtitle is not None and self.subtitle_label is not None:
+            self.subtitle_label.setText(subtitle)
 
 
 class ContentSurface(QWidget):
@@ -271,11 +286,52 @@ class ResponsiveSplitter(QSplitter):
 
 
 SIDEBAR_WIDTH = 248
+# Symbol je Bereich (assets/icons); unbekannte Bereiche bleiben ohne Symbol.
+SIDEBAR_ICONS = {
+    "Übersicht": "uebersicht",
+    "Kunden": "kunde",
+    "Bestellungen": "bestellung",
+    "Lieferscheine": "lieferschein",
+    "Rechnungen": "rechnung",
+    "Verwaltung": "verwaltung",
+}
+BADGE_ROLE = Qt.ItemDataRole.UserRole + 20
+BADGE_TONE_ROLE = Qt.ItemDataRole.UserRole + 21
+BADGE_COLORS = {"neutral": ("#e6e6ea", "#3a3a3c"), "kritisch": ("#fde3e1", "#98211f")}
+
+
+class _SidebarItemDelegate(QStyledItemDelegate):
+    """Zeichnet rechts im Menuepunkt einen Zaehler ("6"), wenn einer gesetzt ist."""
+
+    def paint(self, painter: QPainter, option, index) -> None:  # noqa: N802 - Qt-API
+        super().paint(painter, option, index)
+        text = index.data(BADGE_ROLE)
+        if not text:
+            return
+        background, foreground = BADGE_COLORS.get(index.data(BADGE_TONE_ROLE) or "neutral", BADGE_COLORS["neutral"])
+        font = QFont(option.font)
+        font.setBold(True)
+        font.setPointSizeF(max(8.0, font.pointSizeF() - 1.5)) if font.pointSizeF() > 0 else None
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setFont(font)
+        metrics = painter.fontMetrics()
+        height = metrics.height() + 4
+        width = max(height, metrics.horizontalAdvance(str(text)) + 14)
+        rect = QRect(option.rect.right() - width - 12, option.rect.center().y() - height // 2, width, height)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(background))
+        painter.drawRoundedRect(rect, height / 2, height / 2)
+        painter.setPen(QColor(foreground))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, str(text))
+        painter.restore()
 
 
 class SidebarNavigation(QListWidget):
     def __init__(self, labels: Iterable[str]) -> None:
         super().__init__()
+        self.setItemDelegate(_SidebarItemDelegate(self))
+        self.setIconSize(QSize(18, 18))
         self.setObjectName("sidebarNavigation")
         self.setAccessibleName("Hauptnavigation")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -285,6 +341,8 @@ class SidebarNavigation(QListWidget):
         for label in labels:
             item = QListWidgetItem(label)
             item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter)
+            if label in SIDEBAR_ICONS:
+                item.setIcon(icon(SIDEBAR_ICONS[label], "#3a3a3c", 18))
             item.setToolTip(f"{label} öffnen")
             item.setData(Qt.ItemDataRole.AccessibleTextRole, label)
             item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, f"{label} öffnen")
@@ -294,6 +352,20 @@ class SidebarNavigation(QListWidget):
         # Wird vor jedem Wechsel per Maus/Pfeiltaste gefragt; False = bleiben
         # (z. B. halb erfasste Bestellung, Bedienbarkeits-Test 2026-10-17, A1).
         self.leave_guard = None
+
+    def set_badge(self, row: int, text: str, tone: str = "neutral") -> None:
+        """Zaehler rechts am Menuepunkt; leerer Text entfernt ihn."""
+        item = self.item(row)
+        if item is None:
+            return
+        item.setData(BADGE_ROLE, text)
+        item.setData(BADGE_TONE_ROLE, tone if text else "neutral")
+
+    def badge(self, row: int) -> tuple[str, str]:
+        item = self.item(row)
+        if item is None:
+            return "", "neutral"
+        return item.data(BADGE_ROLE) or "", item.data(BADGE_TONE_ROLE) or "neutral"
 
     def _may_leave(self) -> bool:
         return self.leave_guard is None or self.leave_guard()
@@ -403,6 +475,52 @@ class StatusPill(QLabel):
         self.set_tone(tone)
 
 
+class SelectionHint(QLabel):
+    """Sagt, warum die Knoepfe neben einer Liste grau sind: erst eine Zeile anklicken.
+
+    Graue Knoepfe ohne Erklaerung wirkten wie ein Fehler (Bedienbarkeits-Pruefung
+    2026-11-15). Der Hinweis steht nur da, solange die Liste Zeilen hat und keine
+    markiert ist; derselbe Satz steht dann als Tooltip an den Knoepfen.
+    """
+
+    def __init__(self, text: str, table=None, buttons=()) -> None:
+        super().__init__(text)
+        self.setObjectName("selectionHint")
+        self.setWordWrap(True)
+        self._table = None
+        self._buttons: tuple = ()
+        if table is not None:
+            self.bind(table, buttons)
+
+    def bind(self, table, buttons=()) -> None:
+        self._table = table
+        self._buttons = tuple(buttons)
+        table.itemSelectionChanged.connect(self.refresh)
+        model = table.model()
+        for signal in (model.rowsInserted, model.rowsRemoved, model.modelReset):
+            signal.connect(self._rows_changed)
+        self.refresh()
+
+    def _rows_changed(self, *_args) -> None:
+        self.refresh()
+
+    def refresh(self) -> None:
+        table = self._table
+        # Beim Schliessen einer Seite meldet das Modell noch Aenderungen, wenn die
+        # Tabelle schon abgebaut ist.
+        if table is None or not isValid(table) or not isValid(self):
+            return
+        has_rows = any(not table.isRowHidden(row) for row in range(table.rowCount()))
+        selected = bool(table.selectedItems())
+        self.setVisible(has_rows and not selected)
+        text = self.text()
+        for button in self._buttons:
+            if not selected and button.toolTip() in ("", text):
+                button.setToolTip(text)
+            elif selected and button.toolTip() == text:
+                button.setToolTip("")
+
+
 class NumberSuggestionHint(QLabel):
     """Gelber Hinweis, wenn eine eingetippte Nummer vom Vorschlag abweicht.
 
@@ -491,8 +609,25 @@ class MetricTile(QWidget):
         _fix_label_height(self.value_label)
         layout.addWidget(self.value_label)
 
+        # Zusatzzeile unter der Zahl, z. B. "davon 174,72 € ueberfaellig".
+        self.hint_label = QLabel("")
+        self.hint_label.setObjectName("metricHint")
+        _fix_label_height(self.hint_label)
+        self.hint_label.setVisible(False)
+        layout.addWidget(self.hint_label)
+        # Inhalt bleibt oben, auch wenn die Nachbarkachel durch ihre Zusatzzeile hoeher ist.
+        layout.addStretch()
+
     def set_value(self, value: str) -> None:
         self.value_label.setText(value)
+
+    def set_hint(self, text: str, tone: str = "neutral") -> None:
+        """Zusatzzeile setzen; leerer Text blendet sie aus. ``tone``: neutral oder kritisch."""
+        self.hint_label.setText(text)
+        self.hint_label.setProperty("tone", tone)
+        self.hint_label.style().unpolish(self.hint_label)
+        self.hint_label.style().polish(self.hint_label)
+        self.hint_label.setVisible(bool(text))
 
     def make_clickable(self, tooltip: str) -> None:
         """Kachel fuehrt per Klick zur passend gefilterten Liste."""
@@ -523,8 +658,13 @@ class WorkspaceCard(QWidget):
     def __init__(self, title: str, subtitle: str = "", tone: str = "default", kicker: str = "") -> None:
         super().__init__()
         self.setObjectName("workspaceCard")
+        # Ohne dieses Attribut zeichnet eine eigene Unterklasse den Stylesheet-
+        # Hintergrund nicht: Die Abschnitte lagen flach auf Grau, waehrend Kunden-
+        # und Belegkarte weisse Karten hatten (Pruefung 2026-11-14).
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setProperty("tone", tone)
         self.layout = QVBoxLayout(self)
+        self.layout.setContentsMargins(18, 16, 18, 16)
         self.layout.setSpacing(12)
 
         # Kicker (Grossbuchstaben-Zeile ueber dem Titel) werden nicht mehr angezeigt:
@@ -621,6 +761,28 @@ def set_button_role(button: QPushButton, role: str) -> QPushButton:
     button.style().unpolish(button)
     button.style().polish(button)
     return button
+
+
+def ask_overwrite_foreign_change(parent: QWidget, subject: str, fields: list[str]) -> bool:
+    """Rueckfrage, wenn ein anderer Arbeitsplatz den Datensatz inzwischen gespeichert hat.
+
+    True = die eigene Fassung trotzdem speichern. Vorgabe ist "Abbrechen", damit
+    ein schnelles Enter nichts ueberschreibt.
+    """
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setWindowTitle("Inzwischen geändert")
+    box.setText(f"{subject} wurde inzwischen an einem anderen Arbeitsplatz geändert.")
+    box.setInformativeText(
+        f"Dort geändert: {', '.join(fields)}.\n\n"
+        "„Trotzdem speichern“ ersetzt diese Änderungen durch Ihre Eingaben. "
+        "„Abbrechen“ speichert nichts – danach bitte neu öffnen, dann steht der aktuelle Stand im Formular."
+    )
+    overwrite = box.addButton("Trotzdem speichern", QMessageBox.ButtonRole.DestructiveRole)
+    cancel = box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(cancel)
+    box.exec()
+    return box.clickedButton() == overwrite
 
 
 def ask_unsaved_changes(parent: QWidget, subject: str) -> str:

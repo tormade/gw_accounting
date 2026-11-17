@@ -65,7 +65,7 @@ def data_gaps(session: Session) -> list[DataGap]:
     payment = DataGap("zahlart", "Zahlart fehlt", "Ohne Zahlart steht auf der Rechnung kein Zahlungshinweis.")
     address = DataGap("anschrift", "PLZ/Ort nicht erkennbar", "Format „Straße Nr, PLZ Ort“ – wichtig für E-Rechnung und Ladeliste.")
     phone = DataGap("telefon", "Telefon fehlt", "Für die Anrufliste.")
-    duplicates = DataGap("doppelt", "Name doppelt", "Zwei Kunden mit gleichem Namen – zusammengehörig oder unterscheiden?")
+    duplicates = DataGap("doppelt", "Name doppelt", "Zwei Kunden mit gleichem Namen – unterscheiden oder unter Verwaltung → Kunden „Zusammenführen …“.")
     names = Counter(" ".join(customer.name.casefold().split()) for customer in customers)
     for customer in customers:
         entry = GapEntry("customer", customer.id, customer.name, (customer.address or "").replace("\n", ", "))

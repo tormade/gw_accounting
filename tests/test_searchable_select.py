@@ -442,3 +442,40 @@ def test_searchable_select_escape_without_prior_selection_leaves_typed_text():
     assert select.result_list.maximumHeight() == 0
     assert select.current_value() is None
     assert select.search_input.text() == "Cafe"
+
+
+def test_search_shows_names_starting_with_the_text_first():
+    # Rueckmeldung 2026-11-08: "Ver" -> zuerst, was mit "Ver" beginnt.
+    _app()
+    from getraenkeladen_tool.ui.searchable_select import SearchableSelect
+
+    select = SearchableSelect("Kunde suchen", group_alphabetically=True)
+    select.set_items(
+        (name, index, "")
+        for index, name in enumerate(["Sportverein Eintracht", "Verlag Huber", "Hotel Vergissmeinnicht", "Vereinsheim TSV"])
+    )
+    select.search_input.setText("Ver")
+
+    assert select.visible_labels() == [
+        "Beginnt mit „Ver“",
+        "Vereinsheim TSV",
+        "Verlag Huber",
+        "Weitere Treffer",
+        "Hotel Vergissmeinnicht",
+        "Sportverein Eintracht",
+    ]
+    # Enter nimmt den besten Treffer.
+    select.select_first_visible_item()
+    assert select.current_value() == 3
+
+
+def test_search_keeps_recommended_group_first_and_ranks_inside_groups():
+    items = [
+        SearchableSelectItem("Sportlimo Silver", 1, group="Empfohlen für diesen Kunden"),
+        SearchableSelectItem("Silvaner Wein", 2, group="Empfohlen für diesen Kunden"),
+        SearchableSelectItem("Silberquelle Wasser", 3, group="Alle Artikel"),
+    ]
+
+    labels = [item.label for item in filter_searchable_items(items, "sil")]
+
+    assert labels == ["Silvaner Wein", "Sportlimo Silver", "Silberquelle Wasser"]

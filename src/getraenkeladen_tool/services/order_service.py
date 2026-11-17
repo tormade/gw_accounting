@@ -11,15 +11,18 @@ from ..kern.regeln.beleg import BelegParameter, PfandRueckgabe, Position, berech
 from ..kern.regeln.status import BEARBEITEN, LIEFERSCHEIN_ERSTELLEN, RECHNUNG_ERSTELLEN, ist_erlaubt, sperrgrund
 from ..vorgaenge.beleg_erzeugen import beleg_erzeugen
 from .contact_service import apply_delivery_to_planning, log_order_contact
+from .schreibsperre import mit_schreibsperre
 
 
+# Nummer pruefen und speichern ohne fremden PC dazwischen (Mehrplatzbetrieb).
+@mit_schreibsperre
 def create_order(session: Session, payload: OrderCreate) -> Order:
     customer = session.get(Customer, payload.customer_id)
     if customer is None:
         raise ValueError("Kunde wurde nicht gefunden.")
     order_number = payload.order_number.strip()
     if _blocking_order_number_exists(session, order_number):
-        raise ValueError("Auftragsnummer ist bereits vorhanden.")
+        raise ValueError("Bestellnummer ist bereits vorhanden.")
 
     order = Order(
         order_number=order_number,
@@ -69,7 +72,7 @@ def update_order(session: Session, order_id: int, payload: OrderCreate) -> Order
         raise ValueError(sperrgrund(order.status, BEARBEITEN))
     order_number = payload.order_number.strip()
     if _blocking_order_number_exists(session, order_number, exclude_order_id=order.id):
-        raise ValueError("Auftragsnummer ist bereits vorhanden.")
+        raise ValueError("Bestellnummer ist bereits vorhanden.")
     order.order_number = order_number
     order.customer_id = payload.customer_id
     order.order_date = payload.order_date
@@ -150,6 +153,25 @@ def latest_order_document_number(session: Session, order_id: int, document_type:
     return session.scalar(query)
 
 
+def order_fingerprint(order: Order) -> dict:
+    """Stand einer Bestellung zum Vergleichen (gleichzeitiges Bearbeiten an zwei PCs).
+
+    Die Schluessel sind die Beschriftungen, die der Sachbearbeiter in der Rueckfrage liest.
+    """
+    return {
+        "Bestellnummer": order.order_number,
+        "Kunde": order.customer_id,
+        "Lieferdatum": order.delivery_date,
+        "Zeitfenster": order.delivery_slot or "",
+        "Status": order.status,
+        "Artikel": tuple(
+            (line.product_id, line.quantity, line.unit_price_cents, line.deposit_cents, bool(line.price_is_override))
+            for line in order.lines
+        ),
+        "Leergut": tuple((item.name, item.quantity, item.deposit_cents) for item in order.deposit_returns),
+    }
+
+
 def get_order(session: Session, order_id: int) -> Order:
     order = session.scalar(
         select(Order)
@@ -161,7 +183,7 @@ def get_order(session: Session, order_id: int) -> Order:
         .where(Order.id == order_id)
     )
     if order is None:
-        raise ValueError("Auftrag wurde nicht gefunden.")
+        raise ValueError("Bestellung wurde nicht gefunden.")
     return order
 
 

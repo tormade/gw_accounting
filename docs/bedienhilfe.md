@@ -8,30 +8,53 @@ die ausfuehrlichere Version.
 
 ## Die sechs Bereiche in der Seitenleiste
 
-- **Übersicht**: erster Blick in den Arbeitstag. Drei Kennzahlen (offene
-  Bestellungen, offene Ruecklaeufe, offene Rechnungen) - ein Klick darauf oeffnet
-  die passende Liste. Darunter "Heute zu liefern" und "Heute anrufen"
+- **Übersicht**: erster Blick in den Arbeitstag. Drei Kennzahlen (Bestellungen
+  ohne Lieferschein, Lieferscheine ohne Rechnung, offene Rechnungen) - ein Klick
+  darauf oeffnet die passende Liste. Darunter "Heute zu liefern" (mit der
+  Angabe, ob der Lieferschein schon erstellt ist) und "Heute anrufen"
   (Wiedervorlagen von heute und den letzten 14 Tagen), die Kundensuche fuer
-  eine neue Bestellung und die offenen Lieferschein-Ruecklaeufe.
+  eine neue Bestellung und die Lieferscheine ohne Rechnung. Die Spalte "Wartet"
+  zeigt, wie lange ein Lieferschein schon liegt; nach 7 Tagen steht sie rot.
 - **Kunden**: die Kundenakte. Kunde suchen, Adresse/Kontakt/Zahlart pruefen,
   letzte Mengen und fruehere Bestellungen sehen, Kundenordner oeffnen.
-- **Bestellungen**: Liste aller Bestellungen mit Zustand (Offen, Lieferschein
-  raus, Berechnet, Alle) und Suche. Doppelklick oder Enter oeffnet die Karte der
+- **Bestellungen**: Liste aller Bestellungen mit Zustand (Bestellt, Geliefert,
+  Berechnet, Alle) und Suche. Doppelklick oder Enter oeffnet die Karte der
   Bestellung, "Ändern" den Bearbeitungsmodus, "Zurück" (oder Esc) fuehrt
   wieder zur Liste.
-- **Lieferscheine**: erstellte Lieferscheine mit Ruecklauf-Status ("offen" oder
-  "abgerechnet mit RE-..."). "Rücklauf abrechnen" erstellt die Rechnung.
+- **Lieferscheine**: erstellte Lieferscheine mit Status ("Geliefert", solange die
+  Rechnung fehlt, danach "Berechnet (RE-...)"). "Rücklauf abrechnen" erstellt
+  die Rechnung.
 - **Rechnungen**: offene Posten mit Restbetrag, Zahlungen erfassen (auch
   Teilzahlungen), PDF oeffnen, zur Bestellung springen, Rechnung stornieren.
 - **Verwaltung**: seltener genutzte Pflegeaufgaben (Kunden-/Artikel-
   Stammdaten, Pruefpunkte, Excel-Import, Belegarchiv, Firmendaten &
-  E-Rechnung, Einstellungen, Datenbank & Zuruecksetzen). Jede Unterseite hat
+  E-Rechnung, Einstellungen, Sicherung & mehrere PCs, Daten loeschen &
+  zuruecksetzen). Jede Unterseite hat
   oben rechts einen Button "Zurueck zur Verwaltung". Unter "Einstellungen":
-  Fenstergroesse beim Start, Standard-Rhythmus (Wochen) fuer Kunden ohne
+  Fenstergroesse beim Start, Schriftgroesse (Normal, Gross, Sehr gross),
+  Standard-Rhythmus (Wochen) fuer Kunden ohne
   eigenen Rhythmus, Zahlungsziel bei Ueberweisung, Ablageordner der
   Kundenordner, welche Dateien beim Erstellen automatisch entstehen und bis
-  zu welchem Datum Rechnungen festgeschrieben sind. Unter "Datenbank":
-  Sicherung auf USB-Stick und Zurueckholen.
+  zu welchem Datum Rechnungen festgeschrieben sind. Unter "Sicherung &
+  mehrere PCs": Sicherung auf USB-Stick, Zurueckholen und die gemeinsame
+  Datenbank auf der NAS.
+
+## Begriffe
+
+Jeder Vorgang durchlaeuft vier Schritte, und genau diese Worte stehen in Listen,
+Karten und Knoepfen:
+
+- **Bestellt**: Die Bestellung ist gespeichert, es gibt noch keinen Lieferschein.
+- **Geliefert**: Der Lieferschein ist erstellt, es gibt noch keine Rechnung.
+- **Berechnet**: Die Rechnung ist erstellt.
+- **Bezahlt**: Die Rechnung ist bezahlt.
+
+"Offen" heisst nur noch: Die Rechnung ist noch nicht (ganz) bezahlt.
+"Rücklauf abrechnen" ist der Schritt von Geliefert zu Berechnet: Der Fahrer
+bringt den Lieferschein zurueck, Mengen und Leergut werden geprueft, die
+Rechnung entsteht. "Leergut zurück" sind die leeren Kisten, die der Kunde
+zurueckgibt; ihr Pfand wird abgezogen. Eine "Gutschrift" ist nur der Beleg,
+der eine falsche Rechnung storniert.
 
 ## Listen und Karten
 
@@ -47,10 +70,16 @@ gleich aufgebaut:
 
 - oben der Kopf mit Name/Nummer, Status und den Pfeilen zum Blaettern durch
   die zuletzt gezeigte Liste ("3 von 12");
+- bei Bestellung, Lieferschein und Rechnung darunter die Fortschrittsanzeige
+  Bestellt → Geliefert → Berechnet → Bezahlt: erledigte Schritte mit gruenem
+  Haken, der naechste rot umrandet, darunter ein Satz, was als Naechstes zu tun
+  ist;
 - links die Stammdaten, rechts die Betraege;
 - darunter die Positionen;
 - die Aktionsknoepfe in einer Reihe. Ein grauer Knopf ist gerade nicht
-  moeglich - der Grund steht im Hinweis, wenn man mit der Maus darauf zeigt;
+  moeglich - der Grund steht im Hinweis, wenn man mit der Maus darauf zeigt.
+  Unter Listen steht neben grauen Knoepfen "Erst ... anklicken": Sie werden
+  aktiv, sobald eine Zeile markiert ist;
 - unten Dateien (PDF/Excel), "Gehört zu" mit den verbundenen Belegen zum
   Anklicken und der Verlauf.
 
@@ -86,6 +115,8 @@ oder Lieferscheine.
 - **Strg+N**: neuer Eintrag im aktuellen Bereich (z. B. neue Bestellung)
 - **Strg+S**: speichern in der gerade offenen Bearbeitung
 - **Strg+1 bis Strg+6**: Bereiche der Seitenleiste
+- Die Kuerzel stehen auch als Hinweis an den Knoepfen und Suchfeldern, wenn
+  die Maus kurz darauf stehen bleibt.
 - **Enter** in der Suche oder Liste: Treffer bzw. markierte Zeile oeffnen
 - **Esc**: zurueck (von der Karte zur Liste)
 
@@ -117,7 +148,7 @@ oder Lieferscheine.
 
 ## Tagesdruck und Ladeliste
 
-"Tagesdruck" in der Lieferscheinliste (mit Datumswahl) bzw. "Heute drucken"
+"Tagesdruck …" in der Lieferscheinliste (mit Datumswahl) bzw. "Tagesdruck heute"
 auf der Übersicht erzeugt ein PDF: vorne die Ladeliste (Summe je Artikel und
 alle Stopps in Tour-Reihenfolge, vormittags zuerst), danach alle Lieferscheine
 des Tages. Fehlende Lieferschein-PDFs werden dabei erzeugt. Die Datei liegt im
@@ -126,24 +157,25 @@ nach Postleitzahl und Ort sortiert; jeder Stopp zeigt Lieferhinweis und
 Telefon.
 
 "Tagesabschluss" in der Lieferscheinliste zeigt fuer einen Liefertag alle
-Lieferscheine: zurueck und abgerechnet? bezahlt? Was fehlt, ist rot.
+Lieferscheine: berechnet? bezahlt? Was fehlt, ist rot.
 
 ## Automatik: was das Programm vorbereitet
 
 Das Programm schlaegt vor - entschieden wird immer mit einem Klick. Belege,
 Zahlungen und Preise aendern sich nie unbemerkt.
 
-- **Heute zu klaeren** (Übersicht): Rueckläufe, die seit ueber 7 Tagen fehlen,
-  Rechnungen ohne PDF, doppelte Rechnungen, ueberfaellige Rechnungen, faellige
+- **Heute zu klaeren** (Übersicht): Rechnungen ohne PDF, doppelte Rechnungen, ueberfaellige Rechnungen, faellige
   Zahlungserinnerungen, offene Pruefpunkte, Monatsabschluss, faellige
   Sicherung. Doppelklick fuehrt zum Kunden, Beleg oder zur passenden Liste.
+  Lieferscheine, die seit ueber 7 Tagen auf die Rechnung warten, stehen nicht
+  hier, sondern rot in der Liste "Lieferscheine ohne Rechnung" daneben.
 - **Lieferpauschale:** Im Lieferschein-Dialog ist der Haken unter 6 Traegern
   (Kisten/Faesser mit Pfand) von selbst gesetzt, ab 6 nicht. Daneben steht
-  "automatisch: 4 Träger – unter 6". Wer den Haken selbst setzt, wird nicht
+  z. B. "4 Träger – unter 6 wird die Lieferpauschale berechnet". Wer den Haken selbst setzt, wird nicht
   mehr ueberstimmt. Schwelle und an/aus unter Einstellungen.
-- **Wie geliefert abrechnen:** In der Lieferscheinliste mehrere
-  zurueckgekommene Lieferscheine mit Strg-Klick markieren, "Wie geliefert
-  abrechnen" - die Vorschau zeigt alle Rechnungen, ein Klick erstellt sie.
+- **Mehrere wie geliefert abrechnen:** In der Lieferscheinliste mehrere
+  zurueckgekommene Lieferscheine mit Strg-Klick markieren, "Mehrere wie
+  geliefert abrechnen" - die Vorschau zeigt alle Rechnungen, ein Klick erstellt sie.
   Lieferscheine, deren Bestellung danach geaendert wurde, bleiben Einzelfall
   ("Rücklauf abrechnen").
 - **Kontoauszug einlesen** (Rechnungen): Im Online-Banking die Umsaetze als
@@ -160,7 +192,7 @@ Zahlungen und Preise aendern sich nie unbemerkt.
   (Ueberweisung) - Lastschriften nicht.
 - **Monatsabschluss:** Steht "September abschließen" unter "Heute zu
   klaeren", fuehrt ein Doppelklick durch drei Schritte: pruefen (fehlende
-  PDFs, offene Rueckläufe), Rechnungsausgangsbuch oeffnen, festschreiben.
+  PDFs, Lieferscheine ohne Rechnung), Rechnungsausgangsbuch oeffnen, festschreiben.
 
 ## Datenpflege (Verwaltung)
 
@@ -175,7 +207,7 @@ Zahlungen und Preise aendern sich nie unbemerkt.
   neueste Excel (Lastschrift oder Ueberweisung im Fusstext) und schlaegt die
   Zahlart vor.
 - Pfandstufen: zeigt die Pfandbetraege aus dem Artikelstamm mit Anzahl;
-  angehakte stehen bei "Pfand zurück" zur Auswahl.
+  angehakte stehen bei "Leergut zurück" zur Auswahl.
 - Beim Anlegen eines Kunden warnt das Programm, wenn es einen aehnlichen schon
   gibt.
 
@@ -187,19 +219,21 @@ Zahlungen und Preise aendern sich nie unbemerkt.
    pruefen. Gibt es noch keine frueheren Mengen, ist die Liste leer - dann
    unter der Mengenliste mit "+ Artikel hinzufügen" beginnen: Artikel suchen,
    anklicken, Menge eintragen, "Position hinzufügen". Ohne Menge nimmt das
-   Programm die Position nicht an. Leergut, das der Kunde zurueckgibt, unter
-   "+ Pfand zurück erfassen" (Pfandart und "Kisten zurück").
+   Programm die Position nicht an. Leergut, das der Kunde zurueckgibt, im
+   Bereich "Leergut zurück": je Pfandstufe die Anzahl eintragen.
 4. Mengen pruefen bzw. eintragen - direkt in der Liste wie in Excel
    (Doppelklick, Zahl, Enter). 0 bleibt auf dem Beleg sichtbar, nur was
    tatsaechlich geliefert wird, bekommt eine Menge groesser 0.
    Wer mitten in der Bestellung auf einen anderen Bereich klickt, wird
    gefragt: "Speichern / Verwerfen / Abbrechen".
-5. Bestellung speichern.
-6. Lieferschein erstellen. Vor dem Erstellen zeigt das Programm eine
+5. Geht die Lieferung gleich raus: "Speichern und Lieferschein erstellen" -
+   ein Klick speichert und oeffnet den Lieferschein. Wird spaeter geliefert:
+   "Bestellung speichern"; den Lieferschein dann auf der Karte der Bestellung.
+6. Lieferschein pruefen und erstellen. Vor dem Erstellen zeigt das Programm eine
    Zusammenfassung (Kunde, Positionen, Lieferpauschale, Gesamtsumme). Ein
    Hinweis fuer den Kunden ("Hinweis auf dem Lieferschein") wird nur gedruckt,
    wenn man ihn eintraegt; der Lieferhinweis des Kunden steht fuer den Fahrer
-   auf der Ladeliste ("Heute drucken"). Danach oeffnet sich der fertige Lieferschein:
+   auf der Ladeliste ("Tagesdruck"). Danach oeffnet sich der fertige Lieferschein:
    Zum Ausdrucken "PDF / Drucken" klicken (siehe "Belege und Dateien").
 7. Wenn der Lieferschein zurueckkommt: unter "Lieferscheine" (oder auf der
    Übersicht) "Rücklauf abrechnen". Die Mengen vom Lieferschein sind
@@ -299,8 +333,8 @@ es, wie viele offene Bestellungen und Kundensortimente betroffen sind;
 
 Wichtig: Archivieren statt loeschen. Dadurch verschwinden Kunden oder
 Produkte aus dem normalen Alltag, koennen aber bei einem Fehler ueber
-"Wiederherstellen" zurueckgeholt werden. Nur unter Verwaltung -> Datenbank
-lassen sich Daten wirklich unwiderruflich loeschen - das ist bewusst
+"Wiederherstellen" zurueckgeholt werden. Nur unter Verwaltung -> "Daten
+loeschen & zuruecksetzen" lassen sich Daten wirklich unwiderruflich loeschen - das ist bewusst
 abgesichert (Bestaetigung plus Eintippen von "LOESCHEN").
 
 ## Excel-Import
@@ -351,7 +385,7 @@ von heute, je Tag die letzte fuer 30 Tage und je Monat die letzte fuer 12
 Monate.
 
 Diese Kopien liegen auf demselben Rechner. Fuer den Ernstfall (Festplatte
-defekt, Diebstahl) unter Verwaltung -> Datenbank "Jetzt sichern ..." nutzen
+defekt, Diebstahl) unter Verwaltung -> Sicherung "Jetzt sichern ..." nutzen
 und einen USB-Stick oder ein anderes Laufwerk waehlen. Es entsteht eine
 ZIP-Datei `Sicherung_Getraenke_<Datum>_<Uhrzeit>.zip` mit der geprueften
 Datenbank und - wenn das Haekchen gesetzt ist - den Kundenordnern mit allen

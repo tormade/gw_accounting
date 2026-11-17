@@ -117,7 +117,12 @@ class EvaluationPanel(QWidget):
         lists_row.addWidget(customer_card, 1)
         lists_row.addWidget(article_card, 1)
         layout.addLayout(lists_row)
+        self._sections_layout = layout
         layout.addStretch()
+
+    def add_section(self, section: QWidget) -> None:
+        """Weiteren Abschnitt unten anhaengen (z. B. "Listen zum Stichtag" der Rechnungsseite)."""
+        self._sections_layout.insertWidget(self._sections_layout.count() - 1, section)
 
     def _right(self, widget: QWidget) -> QHBoxLayout:
         row = QHBoxLayout()

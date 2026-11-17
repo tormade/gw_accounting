@@ -12,7 +12,9 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..kern.regeln import begriffe
 from ..kern.regeln.beleg import summen_aus_bruttozeilen
+from ..kern.regeln.fortschritt import Schritt, naechster_schritt_text, vorgangs_fortschritt
 from ..models import DEFAULT_VAT_RATE_PERCENT, Document, DocumentLine, OpenItem, Order
 from .document_event_service import describe_event, list_document_events
 from .report_service import list_payments
@@ -41,6 +43,52 @@ class CardPayment:
 class CardLink:
     label: str
     key: str  # "order:5", "document:7"
+
+
+@dataclass(frozen=True)
+class VorgangsStand:
+    """Wo der Vorgang steht: die vier Schritte und ein Satz zum naechsten."""
+
+    schritte: tuple[Schritt, ...]
+    naechster_schritt: str
+
+
+def vorgangs_stand(session: Session, order_id: int | None) -> VorgangsStand | None:
+    """Fortschritt Bestellt -> Geliefert -> Berechnet -> Bezahlt fuer eine Bestellung.
+
+    Massgeblich sind die Belege: Eine stornierte Rechnung zaehlt nicht, der Vorgang
+    steht dann wieder bei "Geliefert". Altdaten ohne Beleg richten sich nach dem
+    Status der Bestellung.
+    """
+    order = session.get(Order, order_id) if order_id is not None else None
+    if order is None:
+        return None
+    documents = list(
+        session.scalars(
+            select(Document).where(Document.order_id == order.id).where(Document.number_released == False)  # noqa: E712
+        )
+    )
+    invoice_ids = [document.id for document in documents if document.document_type == "Rechnung"]
+    cancelled = set(
+        session.scalars(
+            select(Document.reference_document_id)
+            .where(Document.document_type == "Gutschrift")
+            .where(Document.reference_document_id.in_(invoice_ids))
+        )
+    ) if invoice_ids else set()
+    valid_invoices = [invoice_id for invoice_id in invoice_ids if invoice_id not in cancelled]
+    has_delivery_note = any(document.document_type in ("Lieferschein", "Lieferauftrag") for document in documents)
+    paid = part_paid = False
+    if valid_invoices:
+        item = session.scalar(select(OpenItem).where(OpenItem.document_id == max(valid_invoices)).limit(1))
+        paid = item is not None and item.status == "bezahlt"
+        part_paid = item is not None and item.status == "teilbezahlt"
+    schritte = vorgangs_fortschritt(
+        lieferschein=has_delivery_note or order.status == "lieferauftrag_erstellt",
+        rechnung=bool(valid_invoices) or order.status == "fakturiert",
+        bezahlt=paid,
+    )
+    return VorgangsStand(schritte, naechster_schritt_text(schritte, teilbezahlt=part_paid))
 
 
 @dataclass
@@ -86,6 +134,8 @@ class DocumentCardData:
     credit_note_id: int | None = None
     credit_note_number: str | None = None
     invoice_for_delivery_note: str | None = None
+    # Fortschritt des Vorgangs; None bei Belegen ohne Bestellung und bei Gutschriften.
+    progress: VorgangsStand | None = None
 
 
 STATUS_LABELS = {
@@ -95,8 +145,9 @@ STATUS_LABELS = {
     "bezahlt": ("Bezahlt", "erledigt"),
     "storniert": ("Storniert", "neutral"),
     "gutschrift": ("Gutschrift", "neutral"),
-    "ruecklauf_offen": ("Rücklauf offen", "offen"),
-    "abgerechnet": ("Abgerechnet", "erledigt"),
+    # Lieferschein ohne Rechnung bzw. mit Rechnung - dieselben Worte wie bei der Bestellung.
+    "ruecklauf_offen": (begriffe.GELIEFERT, "offen"),
+    "abgerechnet": (begriffe.BERECHNET, "erledigt"),
     "lieferschein": ("Lieferschein", "neutral"),
 }
 
@@ -181,6 +232,8 @@ def document_card_data(session: Session, document_id: int, today: str | None = N
     elif data.reference_document_id is not None and data.reference_number:
         data.links.append(CardLink(f"Rechnung {data.reference_number}", f"document:{data.reference_document_id}"))
     data.history = [describe_event(event) for event in list_document_events(session, document.id)]
+    if document.document_type != "Gutschrift":
+        data.progress = vorgangs_stand(session, document.order_id)
     return data
 
 
@@ -248,6 +301,7 @@ class OrderCardData:
     special_price_count: int
     links: list[CardLink] = field(default_factory=list)
     history: list[str] = field(default_factory=list)
+    progress: VorgangsStand | None = None
 
 
 def order_card_data(session: Session, order_id: int) -> OrderCardData:
@@ -301,4 +355,5 @@ def order_card_data(session: Session, order_id: int) -> OrderCardData:
         data.links.append(CardLink(f"{document.document_type} {document.document_number}", f"document:{document.document_id}"))
         history += [f"{describe_event(event)} ({document.document_number})" for event in list_document_events(session, document.document_id)]
     data.history = sorted(history)
+    data.progress = vorgangs_stand(session, order.id)
     return data

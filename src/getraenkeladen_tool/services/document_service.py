@@ -20,10 +20,14 @@ from .file_service import ensure_parent_folder, locked_file_message
 from .document_event_service import log_document_event
 from .girocode_service import girocode_konto
 from .settings_service import get_payment_term_days, is_e_invoice_enabled
+from .schreibsperre import mit_schreibsperre
+from .deposit_service import lieferschein_pfandstufen
 
 _logger = logging.getLogger("getraenkeladen_tool.belege")
 
 
+# Nummer pruefen und speichern ohne fremden PC dazwischen (Mehrplatzbetrieb).
+@mit_schreibsperre
 def create_document(
     session: Session,
     payload: DocumentCreate,
@@ -52,6 +56,8 @@ def create_document(
 
     # Rechnungsdatum (Ausstellung) getrennt vom Lieferdatum; ohne Angabe wie bisher.
     document_date = payload.document_date or payload.delivery_date or "ohne-datum"
+    # Lieferschein: Pfandstufen unten vorgedruckt, der Fahrer traegt die Anzahl ein.
+    pfand_vordruck = lieferschein_pfandstufen(session) if document_type == "Lieferschein" else ()
     payment_term_days = get_payment_term_days(session)
     footer_text = _document_footer_text(document_type, customer, payload, payment_term_days)
     due_date = _invoice_due_date(document_type, customer, document_date, payment_term_days)
@@ -101,6 +107,7 @@ def create_document(
                 lieferhinweis=payload.delivery_comment,
                 fusstext=footer_text,
                 vorlage=source_workbook_path,
+                pfand_vordruck=pfand_vordruck,
             )
 
         if "pdf" in requested_assets:
@@ -127,6 +134,7 @@ def create_document(
                 zahlart=customer.payment_method,
                 lieferdatum=payload.delivery_date,
                 girocode_konto=girocode_konto(session, document_type, customer.payment_method),
+                pfand_vordruck=pfand_vordruck,
             )
 
         document = _store_document(
@@ -152,8 +160,7 @@ def create_document(
                     document.excel_created_at = created_at
 
         if document_type in {"Rechnung", "Gutschrift"} and datev_upload_dir is not None and "pdf" in requested_assets:
-            datev_export_path = _copy_invoice_pdf_to_datev(paths.pdf_path, datev_upload_dir, document_date)
-            document.datev_export_path = str(datev_export_path)
+            document.datev_export_path = _try_copy_to_datev(paths.pdf_path, datev_upload_dir, document_date)
 
         session.commit()
     except PermissionError as error:
@@ -403,6 +410,19 @@ def _copy_invoice_pdf_to_datev(pdf_path: Path, datev_upload_dir: Path, document_
     ensure_parent_folder(target_path)
     copy2(pdf_path, target_path)
     return target_path
+
+
+def _try_copy_to_datev(pdf_path: Path, datev_upload_dir: Path, document_date: str) -> str | None:
+    """DATEV-Kopie anlegen; ist der Ordner nicht erreichbar (NAS aus), bleibt die Rechnung trotzdem gueltig.
+
+    Die fehlende Kopie zeigt der Monatsabschluss an; "Fehlende Rechnungen kopieren"
+    unter Einstellungen holt sie nach.
+    """
+    try:
+        return str(_copy_invoice_pdf_to_datev(pdf_path, datev_upload_dir, document_date))
+    except OSError as error:
+        _logger.warning("DATEV-Kopie nicht moeglich (%s): %s", datev_upload_dir, error)
+        return None
 
 
 def _latest_customer_excel(customer_folder: Path, exclude_path: Path | None = None) -> Path | None:

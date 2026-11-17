@@ -4,6 +4,7 @@ from pathlib import Path
 from PySide6.QtGui import QColor
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QHBoxLayout,
     QAbstractItemView,
     QHeaderView,
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
 from .components.format import euro
 from .components.data_table import DataTable, configure_columns
 from ..services.customer_service import list_active_customers
+from ..kern.regeln import begriffe
 from ..kern.regeln import status as status_regeln
 from ..services.report_service import (
     DeliveryReturnWorkItem,
@@ -32,19 +34,42 @@ from .components.message_bar import report
 from .contact_dialog import ask_contact_result
 from .file_open import open_in_file_manager
 from ..services.daily_print_service import build_daily_print
-from ..services.pruef_service import heute_zu_klaeren
+from ..services.pruef_service import RUECKLAUF_NACH_TAGEN, heute_zu_klaeren
 from .customer_search_items import customer_search_items
 from .date_input import to_display_date
-from .layouts import bind_table_height, ContentSurface, MetricTile, PageHeader, set_button_role
+from .layouts import bind_table_height, ContentSurface, MetricTile, PageHeader, SelectionHint, set_button_role
 from .searchable_select import SearchableSelect
 
 
-RETURN_COLUMNS = ("Kunde", "Lieferschein", "Datum", "Zeit")
-TODAY_DELIVERY_COLUMNS = ("Kunde", "Zeit", "Status")
+# "Wartet" statt Zeitfenster: Beim Abrechnen zaehlt, wie lange der Lieferschein schon liegt.
+RETURN_COLUMNS = ("Kunde", "Lieferschein", "Geliefert am", "Wartet")
+# Heute zaehlt nur, ob der Lieferschein schon da ist - nicht der Stand des ganzen Vorgangs.
+TODAY_DELIVERY_COLUMNS = ("Kunde", "Zeit", "Lieferschein")
+DELIVERY_NOTE_MISSING = "fehlt noch"
+DELIVERY_NOTE_READY = "erstellt"
+# Diese Punkte zeigt die Liste "Lieferscheine ohne Rechnung" selbst (rot markiert);
+# unter "Heute zu klaeren" standen sie sonst ein drittes Mal.
+CLARIFY_KINDS_SHOWN_ELSEWHERE = frozenset({"ruecklauf_alt"})
 TODAY_CONTACT_COLUMNS = ("Kunde", "Telefon", "Fällig")
 CLARIFY_COLUMNS = ("Was", "Details")
 # Wiedervorlagen, die laenger ueberfaellig sind, gehoeren nicht mehr in "Heute".
 CONTACT_LOOKBACK_DAYS = 14
+# Ab dieser Seitenbreite stehen die Aufgaben in zwei Spalten nebeneinander.
+TWO_COLUMN_MIN_WIDTH = 1180
+
+
+def _waiting_text(delivery_date: str | None, today: date) -> tuple[str, bool]:
+    """("seit 3 Tagen", zu lange?) fuer einen Lieferschein ohne Rechnung."""
+    try:
+        days = (today - date.fromisoformat(delivery_date or "")).days
+    except ValueError:
+        return "", False
+    if days < 0:
+        return "noch nicht geliefert", False
+    if days == 0:
+        return "seit heute", False
+    text = "seit gestern" if days == 1 else f"seit {days} Tagen"
+    return text, days >= RUECKLAUF_NACH_TAGEN
 
 
 class WorkStartPanel(QWidget):
@@ -76,9 +101,10 @@ class WorkStartPanel(QWidget):
         root_layout.addWidget(surface)
         layout = surface.layout
 
+        # Volle Inhaltsbreite: Auf Full-HD blieb sonst die rechte Haelfte leer,
+        # waehrend die Listen scrollen mussten (Pruefung 2026-11-14).
         work_column = QWidget()
         work_column.setObjectName("workStartColumn")
-        work_column.setMaximumWidth(980)
         work_column.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         column_layout = QVBoxLayout(work_column)
         column_layout.setContentsMargins(0, 0, 0, 0)
@@ -91,31 +117,48 @@ class WorkStartPanel(QWidget):
 
         # Kennzahlen zuerst: Beim Blick auf den Bildschirm soll sofort klar sein,
         # wie viel Arbeit heute offen ist.
-        self.metric_orders = MetricTile("Offene Bestellungen", "0")
-        self.metric_returns = MetricTile("Offene Rückläufe", "0")
-        self.metric_invoices = MetricTile("Offene Rechnungen", "0,00 €")
+        self.metric_orders = MetricTile(begriffe.BESTELLUNGEN_OHNE_LIEFERSCHEIN, "0")
+        self.metric_returns = MetricTile(begriffe.LIEFERSCHEINE_OHNE_RECHNUNG, "0")
+        self.metric_invoices = MetricTile(begriffe.OFFENE_RECHNUNGEN, "0,00 €")
         metric_row = QHBoxLayout()
         metric_row.setSpacing(16)
         for tile in (self.metric_orders, self.metric_returns, self.metric_invoices):
             metric_row.addWidget(tile, 1)
         column_layout.addLayout(metric_row)
-        self.metric_orders.make_clickable("Offene Bestellungen anzeigen")
-        self.metric_returns.make_clickable("Lieferscheine mit offenem Rücklauf anzeigen")
-        self.metric_invoices.make_clickable("Offene Rechnungen anzeigen")
+        self.metric_orders.make_clickable("Bestellt, aber noch kein Lieferschein – Liste anzeigen")
+        self.metric_returns.make_clickable("Geliefert, aber noch keine Rechnung – Liste anzeigen")
+        self.metric_invoices.make_clickable("Berechnet, aber noch nicht bezahlt – Liste anzeigen")
         self.metric_orders.clicked.connect(self.open_orders_requested.emit)
         self.metric_returns.clicked.connect(self.open_returns_requested.emit)
         self.metric_invoices.clicked.connect(self.open_invoices_requested.emit)
 
-        work_flow = QVBoxLayout()
-        work_flow.setSpacing(16)
-        work_flow.addWidget(self._today_task())
-        work_flow.addWidget(self._clarify_task())
-        work_flow.addWidget(self._customer_task())
-        work_flow.addWidget(self._returns_task())
-        column_layout.addLayout(work_flow)
+        # Breites Fenster: links der Tag (Heute, Klaeren), rechts die Arbeit
+        # (Bestellung aufnehmen, Ruecklaeufe). Schmal: alles untereinander.
+        self.work_flow = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self.work_flow.setSpacing(16)
+        for tasks in ((self._today_task(), self._clarify_task()), (self._customer_task(), self._returns_task())):
+            side = QWidget()
+            side_layout = QVBoxLayout(side)
+            side_layout.setContentsMargins(0, 0, 0, 0)
+            side_layout.setSpacing(16)
+            for task in tasks:
+                side_layout.addWidget(task)
+            side_layout.addStretch()
+            self.work_flow.addWidget(side, 1)
+        column_layout.addLayout(self.work_flow)
         layout.addStretch()
 
         self.refresh()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt-API
+        super().resizeEvent(event)
+        wide = self.width() >= TWO_COLUMN_MIN_WIDTH
+        direction = QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom
+        if self.work_flow.direction() != direction:
+            self.work_flow.setDirection(direction)
+            self.today_lists.setDirection(
+                QBoxLayout.Direction.TopToBottom if wide else QBoxLayout.Direction.LeftToRight
+            )
 
     def _task_panel(self, title: str, subtitle: str, kicker: str) -> tuple[QWidget, QVBoxLayout]:
         panel = QWidget()
@@ -139,11 +182,14 @@ class WorkStartPanel(QWidget):
             "Heutige Lieferungen und fällige Anrufe. Doppelklick öffnet Bestellung bzw. Kunde.",
             "TAGESARBEIT",
         )
-        lists = QHBoxLayout()
+        # Nebeneinander, solange die Karte die ganze Breite hat; in der zweispaltigen
+        # Ansicht untereinander, sonst werden die Kundennamen abgeschnitten.
+        lists = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.today_lists = lists
         lists.setSpacing(16)
         self.today_deliveries_table = self._compact_table(TODAY_DELIVERY_COLUMNS)
         self.today_contacts_table = self._compact_table(TODAY_CONTACT_COLUMNS)
-        self.today_deliveries_empty = QLabel("Heute keine offenen Lieferungen.")
+        self.today_deliveries_empty = QLabel("Heute steht keine Lieferung an.")
         self.today_contacts_empty = QLabel("Heute keine fälligen Anrufe.")
         for title, table, empty in (
             ("Heute zu liefern", self.today_deliveries_table, self.today_deliveries_empty),
@@ -158,7 +204,8 @@ class WorkStartPanel(QWidget):
             column.addWidget(empty)
             if table is self.today_deliveries_table:
                 # Tagesdruck: Ladeliste + alle Lieferscheine von heute in einem PDF.
-                self.print_today_button = QPushButton("Heute drucken")
+                self.print_today_button = QPushButton(f"{begriffe.TAGESDRUCK} heute")
+                self.print_today_button.setToolTip("Ladeliste und alle Lieferscheine von heute als ein PDF.")
                 set_button_role(self.print_today_button, "secondary")
                 self.print_today_button.clicked.connect(lambda _checked=False: self.print_today())
                 print_row = QHBoxLayout()
@@ -178,7 +225,12 @@ class WorkStartPanel(QWidget):
                 self.prepare_order_button.setEnabled(False)
                 self.prepare_order_button.clicked.connect(lambda _checked=False: self.prepare_order())
                 call_row = QHBoxLayout()
-                call_row.addStretch()
+                self.call_hint = SelectionHint(
+                    "Erst einen Kunden in der Liste anklicken.",
+                    table,
+                    (self.call_done_button, self.prepare_order_button),
+                )
+                call_row.addWidget(self.call_hint, 1)
                 call_row.addWidget(self.call_done_button)
                 call_row.addWidget(self.prepare_order_button)
                 column.addLayout(call_row)
@@ -275,7 +327,14 @@ class WorkStartPanel(QWidget):
             self.today_deliveries_table,
             self.today_deliveries_empty,
             [
-                (order.id, (order.customer.name, order.delivery_slot or "", status_regeln.anzeige(order.status)))
+                (
+                    order.id,
+                    (
+                        order.customer.name,
+                        order.delivery_slot or "",
+                        DELIVERY_NOTE_MISSING if order.status == status_regeln.GEPLANT else DELIVERY_NOTE_READY,
+                    ),
+                )
                 for order in orders
             ],
         )
@@ -325,7 +384,7 @@ class WorkStartPanel(QWidget):
 
     def _returns_task(self) -> QWidget:
         panel, panel_layout = self._task_panel(
-            "Offene Lieferschein-Rückläufe",
+            begriffe.LIEFERSCHEINE_OHNE_RECHNUNG,
             "Zurückgebrachte Lieferscheine auswählen, Mengen prüfen und Rechnung erstellen.",
             "RÜCKLAUF",
         )
@@ -342,17 +401,25 @@ class WorkStartPanel(QWidget):
         self.returns_table.doubleClicked.connect(self.open_selected_return)
         panel_layout.addWidget(self.returns_table)
 
-        self.returns_empty_label = QLabel("Keine offenen Rückläufe.")
+        self.returns_empty_label = QLabel("Alle Lieferscheine sind berechnet.")
         self.returns_empty_label.setObjectName("muted")
         self.returns_empty_label.setWordWrap(True)
         panel_layout.addWidget(self.returns_empty_label)
 
-        self.open_return_button = QPushButton("Rücklauf bearbeiten")
+        self.open_return_button = QPushButton(begriffe.RUECKLAUF_ABRECHNEN)
         set_button_role(self.open_return_button, "primary")
         self.open_return_button.setFixedWidth(max(190, self.open_return_button.sizeHint().width()))
         self.open_return_button.setEnabled(False)
         self.open_return_button.clicked.connect(self.open_selected_return)
-        panel_layout.addWidget(self.open_return_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.return_hint = SelectionHint(
+            "Erst einen Lieferschein anklicken – Doppelklick öffnet ihn direkt.",
+            self.returns_table,
+            (self.open_return_button,),
+        )
+        return_row = QHBoxLayout()
+        return_row.addWidget(self.open_return_button)
+        return_row.addWidget(self.return_hint, 1)
+        panel_layout.addLayout(return_row)
         return panel
 
     def refresh(self) -> None:
@@ -379,7 +446,13 @@ class WorkStartPanel(QWidget):
             self.show_today(
                 list_orders_for_delivery_date(session, today), list_contacts_due_until(session, today, since), today
             )
-            self.show_clarify_points(heute_zu_klaeren(session, date.today()))
+            self.show_clarify_points(
+                [
+                    point
+                    for point in heute_zu_klaeren(session, date.today())
+                    if point.kind not in CLARIFY_KINDS_SHOWN_ELSEWHERE
+                ]
+            )
         finally:
             if session is not None:
                 session.close()
@@ -439,6 +512,10 @@ class WorkStartPanel(QWidget):
         self.metric_orders.set_value(str(summary.open_orders))
         self.metric_returns.set_value(str(len(returns)))
         self.metric_invoices.set_value(euro(summary.open_invoice_amount_cents))
+        if summary.overdue_invoice_amount_cents > 0:
+            self.metric_invoices.set_hint(f"davon {euro(summary.overdue_invoice_amount_cents)} überfällig", "kritisch")
+        else:
+            self.metric_invoices.set_hint("")
 
     def open_selected_customer(self) -> None:
         if self._is_refreshing:
@@ -447,27 +524,41 @@ class WorkStartPanel(QWidget):
         if customer_id is not None:
             self.customer_selected.emit(int(customer_id))
 
-    def show_returns(self, items: list[DeliveryReturnWorkItem]) -> None:
+    def show_returns(self, items: list[DeliveryReturnWorkItem], today: date | None = None) -> None:
         self.return_items = items
+        today = today or date.today()
         self.returns_table.setRowCount(0)
         for row, item in enumerate(items):
             self.returns_table.insertRow(row)
+            waiting, late = _waiting_text(item.delivery_date, today)
             for column, value in enumerate(
                 (
                     item.customer_name,
                     item.delivery_note_number,
                     to_display_date(item.delivery_date),
-                    item.delivery_slot or "",
+                    waiting,
                 )
             ):
                 cell = QTableWidgetItem(value)
                 if column == 0:
                     cell.setData(Qt.ItemDataRole.UserRole, item.order_id)
+                if late and column == 3:
+                    # Liegt schon lange: rot, statt eines eigenen Punkts unter "Heute zu klaeren".
+                    cell.setForeground(QColor("#98211f"))
+                    cell.setToolTip(f"Seit über {RUECKLAUF_NACH_TAGEN} Tagen geliefert und noch nicht berechnet.")
                 self.returns_table.setItem(row, column, cell)
         self.returns_empty_label.setVisible(not items)
         self.returns_table.setVisible(bool(items))
         self.open_return_button.setVisible(bool(items))
         self.update_return_button()
+
+    def late_return_rows(self) -> list[int]:
+        """Zeilen, deren Lieferschein schon lange auf die Rechnung wartet."""
+        return [
+            row
+            for row in range(self.returns_table.rowCount())
+            if self.returns_table.item(row, 3) is not None and self.returns_table.item(row, 3).toolTip()
+        ]
 
     def update_return_button(self) -> None:
         self.open_return_button.setEnabled(self._selected_return_order_id() is not None)

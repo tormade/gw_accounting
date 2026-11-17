@@ -232,3 +232,33 @@ def test_customer_form_edits_rhythm_priority_and_abo(session, tmp_path):
     panel.save_customer()
     session.expire_all()
     assert session.get(Customer, customer_id).rhythm_weeks is None
+
+
+def test_customer_list_search_puts_names_starting_with_the_text_first(tmp_path):
+    # Rueckmeldung 2026-11-08: "Ver" -> zuerst, was mit "Ver" beginnt.
+    _app()
+    from getraenkeladen_tool.app import create_runtime
+    from getraenkeladen_tool.schemas import CustomerCreate
+    from getraenkeladen_tool.services.customer_service import create_customer
+    from getraenkeladen_tool.ui.customer_panel import CustomerPanel
+
+    runtime = create_runtime(tmp_path)
+    session = runtime.session_factory()
+    try:
+        for name in ("Sportverein Eintracht", "Verlag Huber", "Hotel Vergissmeinnicht", "Café am Markt"):
+            create_customer(session, CustomerCreate(name=name, folder_path=f"Kunden/{name}"))
+    finally:
+        session.close()
+    panel = CustomerPanel(session_factory=runtime.session_factory)
+    panel.refresh_customers()
+    panel.search_field.setText("Ver")
+    panel.apply_list_filter()
+
+    assert [row[0] for row in panel.customers_table.visible_rows()] == [
+        "Verlag Huber",
+        "Hotel Vergissmeinnicht",
+        "Sportverein Eintracht",
+    ]
+    panel.search_field.clear()
+    panel.apply_list_filter()
+    assert [row[0] for row in panel.customers_table.visible_rows()][:2] == ["Café am Markt", "Hotel Vergissmeinnicht"]
