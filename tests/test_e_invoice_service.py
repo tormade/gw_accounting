@@ -351,6 +351,29 @@ def test_xml_zahlungsart_folgt_der_zahlart_des_kunden():
     assert "<ram:TypeCode>58</ram:TypeCode>" in ueberweisung
 
 
+def test_xml_steuersatz_7_prozent_ohne_gleitkommarest():
+    # Pruefbericht E-Rechnung 2026-11-26, A1: 0.07 * 100 ergab in der XML
+    # "7.000000000000001" - ein formal falscher Steuersatz (BMF: Inhaltsfehler), mit dem
+    # die Buchhaltung des Kunden keinen Steuerschluessel findet.
+    import re
+    from decimal import Decimal
+
+    xml_text = _xml(
+        positionen=[
+            {"name": "Apfelschorle", "quantity": 4, "unit_price_cents": 1149, "deposit_cents": 330, "vat_rate_percent": 19.0},
+            {"name": "H-Milch", "quantity": 3, "unit_price_cents": 1393, "deposit_cents": 0, "vat_rate_percent": 7.0},
+        ],
+        pfand_rueckgaben=[{"name": "Kasten", "quantity": 2, "deposit_cents": 330}],
+        lieferpauschale_aktiv=True,
+    )
+
+    saetze = re.findall(r"<ram:RateApplicablePercent>([^<]*)</ram:RateApplicablePercent>", xml_text)
+    # Zwei Positionen, Rueckgabe, Pauschale und zwei Zeilen Steueraufschluesselung.
+    assert len(saetze) == 6
+    assert {Decimal(satz) for satz in saetze} == {Decimal("7"), Decimal("19")}
+    assert all(len(satz.split(".")[-1]) <= 2 for satz in saetze), saetze
+
+
 def test_xml_kaeuferanschrift_mit_plz_und_ort():
     # F11: PLZ und Ort aus "Strasse Nr, PLZ Ort" in die eigenen Felder.
     xml_text = _xml(kundenadresse="Marktplatz 4, 85354 Freising")

@@ -119,7 +119,7 @@ def build_invoice_xml(
             # das PDF zeigt sie als Hinweis, die E-Rechnung braucht sie nicht.
             continue
         line_id += 1
-        _add_line_item(doc, line_id, position["name"], quantity, gross_cents, zeile, zeile.mwst_satz * 100)
+        _add_line_item(doc, line_id, position["name"], quantity, gross_cents, zeile, _satz_prozent(zeile.mwst_satz))
 
     for rueckgabe, gross_cents in zip(pfand_rueckgaben, beleg.ruecknahme_summen_cents):
         zeile = next(zeilen)
@@ -128,13 +128,13 @@ def build_invoice_xml(
             continue
         line_id += 1
         _add_line_item(
-            doc, line_id, f"Pfand-Rückgabe: {rueckgabe['name']}", quantity, gross_cents, zeile, zeile.mwst_satz * 100
+            doc, line_id, f"Pfand-Rückgabe: {rueckgabe['name']}", quantity, gross_cents, zeile, _satz_prozent(zeile.mwst_satz)
         )
 
     if beleg.lieferpauschale_cents:
         zeile = next(zeilen)
         line_id += 1
-        _add_line_item(doc, line_id, "Lieferpauschale", 1, beleg.lieferpauschale_cents, zeile, zeile.mwst_satz * 100)
+        _add_line_item(doc, line_id, "Lieferpauschale", 1, beleg.lieferpauschale_cents, zeile, _satz_prozent(zeile.mwst_satz))
 
     leistungsdatum = _parse_date(lieferdatum or belegdatum)
     if leistungsdatum is not None:
@@ -149,7 +149,7 @@ def build_invoice_xml(
                 type_code="VAT",
                 basis_amount=_cents_to_euro(gruppe.netto_cents),
                 category_code=VAT_CATEGORY_STANDARD,
-                rate_applicable_percent=gruppe.mwst_satz * 100,
+                rate_applicable_percent=_satz_prozent(gruppe.mwst_satz),
             )
         )
 
@@ -370,6 +370,16 @@ def _add_line_item(
 
 def _cents_to_euro(cents: int) -> float:
     return cents / 100
+
+
+def _satz_prozent(satz: float) -> float:
+    """Steuersatz als Anteil (0.07) -> Prozent fuer BT-119/BT-152 (7.0).
+
+    Ohne Rundung ergibt 0.07 * 100 in Gleitkomma 7.000000000000001 - der stuende dann
+    woertlich in der XML: ein formal falscher Steuersatz, mit dem die Buchhaltung des
+    Kunden keinen Steuerschluessel findet.
+    """
+    return round(satz * 100, 2)
 
 
 def _parse_date(value: str) -> date | None:
