@@ -1,5 +1,7 @@
 import time
 
+import pytest
+
 from getraenkeladen_tool.ui.main_window import (
     CLAIM_PATH,
     LOGO_PATH,
@@ -1046,6 +1048,7 @@ def test_product_panel_marks_missing_required_name_inline():
     assert "self.product_name.setFocus()" in source
 
 
+@pytest.mark.stilwechsel
 def test_customer_card_fields_do_not_overlap(session, tmp_path):
     """Kundenkarte: Felder im Raster duerfen sich mit echtem Stylesheet nicht ueberlagern."""
     from getraenkeladen_tool.config import AppConfig

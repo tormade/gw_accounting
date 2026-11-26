@@ -33,6 +33,7 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 markers = [
+  "stilwechsel: wechselt den Stil des ganzen Programms; laeuft zuerst (siehe tests/conftest.py)",
   "echte_daten: braucht die echten Beispieldateien im Mac-Ordner Input (Golden-Werte); im Windows-Test ohne Kundendaten ausgelassen",
 ]
 

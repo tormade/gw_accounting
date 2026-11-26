@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from conftest import breiten_nur_mit_echter_schrift
+
 
 def _app():
     import os
@@ -153,6 +155,7 @@ def _app():
     return QApplication.instance() or QApplication([])
 
 
+@breiten_nur_mit_echter_schrift
 def test_overview_uses_two_columns_on_wide_windows_and_one_on_narrow():
     """Pruefung 2026-11-14: Die Uebersicht nutzte auf Full-HD nur die halbe Breite."""
     from PySide6.QtWidgets import QBoxLayout

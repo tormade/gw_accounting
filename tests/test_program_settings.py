@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 
+import pytest
 from PySide6.QtCore import QRect
 
 from getraenkeladen_tool.kern.regeln.zahlung import faelligkeitsdatum, fusstext
@@ -208,6 +209,7 @@ def test_settings_are_grouped_and_save_stays_visible(session):
     assert panel.section_cards["Rechnung und Zahlung"].isAncestorOf(panel.reminder_text)
 
 
+@pytest.mark.stilwechsel
 def test_main_window_applies_font_size_to_the_whole_application(session):
     app = _app()
     from getraenkeladen_tool.ui.main_window import MainWindow

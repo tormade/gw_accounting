@@ -1,5 +1,7 @@
 """Feinschliff nach der Oberflaechen-Pruefung 2026-11-14 (Optik und Bedienung)."""
 
+import pytest
+
 
 def _app():
     import os
@@ -290,6 +292,7 @@ def test_day_lists_live_under_evaluations_not_on_the_invoice_page(session):
         window.close()
 
 
+@pytest.mark.stilwechsel
 def test_admin_lists_fit_150_percent_scaling_even_with_very_large_font():
     from getraenkeladen_tool.ui.customer_panel import CustomerPanel
     from getraenkeladen_tool.ui.layouts import SIDEBAR_WIDTH

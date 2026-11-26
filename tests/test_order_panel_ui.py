@@ -1,5 +1,9 @@
 from pathlib import Path
+
+import pytest
 from PySide6.QtCore import Qt
+
+from conftest import breiten_nur_mit_echter_schrift
 
 
 def _app():
@@ -1169,6 +1173,8 @@ def test_new_order_suggests_delivery_slot_from_last_order_or_customer(session):
     assert panel.delivery_slot.currentText() == "ganztags"
 
 
+@pytest.mark.stilwechsel
+@breiten_nur_mit_echter_schrift
 def test_order_page_fits_a_full_hd_screen_at_150_percent_scaling():
     """Bei 150 % bleiben neben der Seitenleiste rund 1030 Punkte - die Fussleiste darf nicht breiter sein."""
     from getraenkeladen_tool.ui.layouts import SIDEBAR_WIDTH
