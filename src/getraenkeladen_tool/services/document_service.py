@@ -424,8 +424,11 @@ def cancel_invoice(
     datev_upload_dir: Path | None = None,
     ausgabe: BelegAusgabe | None = None,
     assets: set[str] | None = None,
+    document_date: str | None = None,
 ) -> Document:
     """Rechnung stornieren: Gutschrift mit denselben Positionen, Posten "storniert".
+
+    ``document_date``: Datum der Gutschrift, leer = heute.
 
     Leitlinie wie Dolibarr: Eine erstellte Rechnung wird nicht geaendert, sondern
     per Gutschrift aufgehoben. Danach ist die Bestellung wieder abrechenbar - mit
@@ -455,8 +458,8 @@ def cancel_invoice(
         order_id=invoice.order_id,
         document_type="Gutschrift",
         document_number=credit_note_number,
-        # Gutschrift ist heute ausgestellt; das Lieferdatum bleibt das der Rechnung.
-        document_date=date.today().isoformat(),
+        # Gutschrift ist heute ausgestellt (oder am uebergebenen Tag); das Lieferdatum bleibt das der Rechnung.
+        document_date=document_date or date.today().isoformat(),
         delivery_date=invoice.delivery_date,
         delivery_slot=invoice.delivery_slot,
         line_items=[

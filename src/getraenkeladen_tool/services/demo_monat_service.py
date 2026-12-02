@@ -568,7 +568,7 @@ def _storno_und_neu(session: Session, kunden, zaehler, heute: date) -> int:
     if open_item is not None and open_item.status != "offen":
         return 0
     zaehler["gs"] += 1
-    cancel_invoice(session, rechnung.id, f"G{heute:%y%m}{zaehler['gs']:03d}")
+    cancel_invoice(session, rechnung.id, f"G{heute:%y%m}{zaehler['gs']:03d}", document_date=heute.isoformat())
     order = session.get(Order, rechnung.order_id)
     zeilen = _document_line_items(order)
     zeilen[0] = zeilen[0].model_copy(update={"quantity": max(1, zeilen[0].quantity - 1)})
