@@ -144,7 +144,7 @@ def test_returns_as_delivered_are_billed_in_one_run(session):
 
     invoices = sammel_abrechnen(session, preview, document_date="2026-10-17", assets=set())
 
-    assert [invoice.document_number for invoice in invoices] == ["RE-20261017-1", "RE-20261017-2"]
+    assert [invoice.document_number for invoice in invoices] == ["RE-2026-000001", "RE-2026-000002"]
     session.expire_all()
     invoice_a = session.get(Document, invoices[0].id)
     assert invoice_a.order_id == order_a.id and invoice_a.document_date == "2026-10-17"
@@ -199,7 +199,7 @@ def test_tagesabschluss_shows_return_invoice_and_payment(session):
 
     rows = {row.delivery_note_number: row for row in tagesabschluss(session, DAY)}
     assert (rows["LS-1"].returned, rows["LS-1"].invoice_number, rows["LS-1"].paid) == (False, None, False)
-    assert (rows["LS-2"].returned, rows["LS-2"].invoice_number, rows["LS-2"].paid) == (True, "RE-20261016-1", True)
+    assert (rows["LS-2"].returned, rows["LS-2"].invoice_number, rows["LS-2"].paid) == (True, "RE-2026-000001", True)
 
 
 def test_customer_form_saves_self_reporting_and_abo(session):

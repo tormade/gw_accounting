@@ -1,7 +1,13 @@
 """Nummernvorschlaege fuer Bestellungen und Belege.
 
 Leitplanke: Nummern werden nur vorgeschlagen und bleiben frei ueberschreibbar.
-Wie Odoo (``sequence.mixin``) erkennt der Vorschlag ein Datum in der letzten
+
+Belege (Rechnung, Lieferschein, Gutschrift) folgen dem Nummernformat des
+Geschaeftsjahres (``kern/regeln/belegnummer.py``), Standard ``RE-2027-000001``.
+Jede Belegart zaehlt fuer sich, im neuen Jahr beginnt der Zaehler wieder bei 1.
+Altnummern in anderen Formaten bleiben gueltig, zaehlen aber nicht mit.
+
+Bestellnummern: wie Odoo (``sequence.mixin``) erkennt der Vorschlag ein Datum in der letzten
 Nummer: Tag (JJJJMMTT), Monat (JJJJ-MM) oder Jahr (JJJJ). Beginnt ein neuer
 Zeitraum, wird das Datum auf das Belegdatum gesetzt und der Zaehler beginnt bei 1.
 Bereits vergebene Nummern werden uebersprungen.
@@ -10,10 +16,18 @@ Bereits vergebene Nummern werden uebersprungen.
 from datetime import date
 import re
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..kern.regeln.belegnummer import (
+    FormatStand,
+    Nummernformat,
+    format_fuer_jahr,
+    frueheste_gueltigkeit,
+    staende_mit,
+)
 from ..models import Document, Order
+from .settings_service import get_number_format_staende, set_number_format_staende
 
 _DAILY = re.compile(r"^(?P<prefix>.*?)(?P<year>(19|20|21)\d{2})(?P<month>0[1-9]|1[0-2])(?P<day>0[1-9]|[12]\d|3[01])(?P<sep>\D+)(?P<seq>\d+)(?P<suffix>\D*)$")
 _MONTHLY = re.compile(r"^(?P<prefix>.*?)(?P<year>(19|20|21)\d{2})(?P<sep1>\D?)(?P<month>0[1-9]|1[0-2])(?P<sep>\D+)(?P<seq>\d+)(?P<suffix>\D*)$")
@@ -38,16 +52,56 @@ def suggest_document_number(
     prefix: str | None = None,
     fallback_date: str | None = None,
 ) -> str:
-    effective_prefix = prefix or {"Rechnung": "RE-", "Gutschrift": "GS-"}.get(document_type, "LS-")
-    latest = session.scalar(
+    """Naechste Nummer im Format des Geschaeftsjahres, z. B. ``RE-2027-000042``."""
+    year = (_parse_date(fallback_date) or date.today()).year
+    fmt = format_fuer_jahr(get_number_format_staende(session), year)
+    series = fmt.serie(document_type, year, prefix)
+    numbers = session.scalars(
         select(Document.document_number)
         .where(Document.document_type == document_type)
         .where(Document.number_released == False)  # noqa: E712
-        .order_by(Document.id.desc())
-        .limit(1)
+        .where(Document.document_number.like(f"{series}%"))
     )
+    counters = [counter for number in numbers if (counter := fmt.zaehler_aus(document_type, year, number, prefix))]
+    candidate = fmt.nummer(document_type, year, max(counters, default=0) + 1, prefix)
     taken = lambda number: _document_number_exists(session, document_type, number)  # noqa: E731
-    return _free_number(_next_number(latest, effective_prefix, fallback_date), taken)
+    return _free_number(candidate, taken)
+
+
+def current_number_format(session: Session, today: date | None = None) -> Nummernformat:
+    return format_fuer_jahr(get_number_format_staende(session), (today or date.today()).year)
+
+
+def pending_number_format(session: Session, today: date | None = None) -> FormatStand | None:
+    """Ein beschlossenes, aber erst kuenftig geltendes Format (z. B. ab 2028)."""
+    year = (today or date.today()).year
+    return next((stand for stand in get_number_format_staende(session) if stand.ab_jahr > year), None)
+
+
+def gueltig_ab_bei_aenderung(session: Session, today: date | None = None) -> int:
+    """Ab welchem Jahr ein jetzt geaendertes Format gelten wuerde."""
+    return frueheste_gueltigkeit((today or date.today()).year, _last_document_year(session))
+
+
+def aendere_belegnummer_format(session: Session, fmt: Nummernformat, today: date | None = None) -> int:
+    """Format speichern; gilt sofort oder - wenn es schon Belege gibt - ab dem naechsten Jahr."""
+    today = today or date.today()
+    fmt = fmt.bereinigt()
+    errors = fmt.fehler()
+    if errors:
+        raise ValueError(" ".join(errors))
+    ab_jahr = gueltig_ab_bei_aenderung(session, today)
+    staende = staende_mit(get_number_format_staende(session), FormatStand(ab_jahr, fmt))
+    set_number_format_staende(session, staende, today.isoformat())
+    return ab_jahr
+
+
+def _last_document_year(session: Session) -> int | None:
+    value = session.scalar(
+        select(func.max(func.substr(func.coalesce(Document.document_date, Document.delivery_date), 1, 4)))
+        .where(Document.number_released == False)  # noqa: E712
+    )
+    return int(value) if value and str(value).isdigit() else None
 
 
 def _next_number(latest: str | None, prefix: str, fallback_date: str | None) -> str:

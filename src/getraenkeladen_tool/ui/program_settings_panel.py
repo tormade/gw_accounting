@@ -5,6 +5,7 @@ fuer Ueberweisungs-Rechnungen, der Ablageordner der Kundenordner und der Ordner
 fuer die DATEV-Kopien der Rechnungen. Werte sind Konfiguration (AppSetting), kein Code.
 """
 
+from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import QDate, Qt, Signal
@@ -65,6 +66,13 @@ from ..services.settings_service import (
     set_window_size_option,
 )
 from ..services.company_profile_service import get_company_profile
+from ..services.number_suggestion_service import (
+    aendere_belegnummer_format,
+    current_number_format,
+    gueltig_ab_bei_aenderung,
+    pending_number_format,
+)
+from .belegnummer_dialog import BelegnummerFormatDialog
 from ..services.girocode_service import konto_aus_firmendaten
 from ..services.belegausgabe_service import datev_ordner_auffuellen
 from .components.message_bar import report
@@ -238,6 +246,18 @@ class ProgramSettingsPanel(QWidget):
         lock_row.addWidget(self.lock_date)
         lock_row.addStretch()
         self._row("Rechnung und Zahlung", "Abgeschlossener Zeitraum", lock_row)
+        # Belegnummern: nur Anzeige; Aendern ueber einen eigenen Dialog mit Bestaetigung,
+        # wirksam erst zum naechsten Geschaeftsjahr, sobald es Belege gibt.
+        self.number_format_label = QLabel("–")
+        self.number_format_label.setObjectName("fieldValue")
+        self.number_format_label.setWordWrap(True)
+        self.change_number_format_button = QPushButton("Ändern …")
+        set_button_role(self.change_number_format_button, "quiet")
+        self.change_number_format_button.clicked.connect(self.change_number_format)
+        number_format_row = QHBoxLayout()
+        number_format_row.addWidget(self.number_format_label, 1)
+        number_format_row.addWidget(self.change_number_format_button)
+        self._row("Rechnung und Zahlung", "Belegnummern", number_format_row)
         # GiroCode: Standard aus; erscheint nur mit echten Firmendaten und gueltiger IBAN.
         self.girocode_box = QCheckBox("GiroCode (QR-Code zum Bezahlen) auf Überweisungs-Rechnungen")
         self.girocode_hint = QLabel("")
@@ -374,6 +394,7 @@ class ProgramSettingsPanel(QWidget):
             self.reminder_text.setPlainText(get_reminder_text(session))
             self._auto_backup_target = get_auto_backup_target(session)
             konto = konto_aus_firmendaten(get_company_profile(session))
+            self.number_format_label.setText(self._number_format_text(session))
             lock_date = get_lock_date(session)
             self.lock_enabled_box.setChecked(lock_date is not None)
             self.lock_date.setEnabled(lock_date is not None)
@@ -396,6 +417,61 @@ class ProgramSettingsPanel(QWidget):
             if konto is None
             else f"Konto im Code: {konto.name}, IBAN {konto.iban} – muss zur Bankverbindung auf dem Briefbogen passen."
         )
+
+    @staticmethod
+    def _number_format_text(session) -> str:
+        today = date.today()
+        fmt = current_number_format(session, today)
+        text = "   ".join(fmt.nummer(art, today.year, 1) for art in ("Rechnung", "Lieferschein", "Gutschrift"))
+        pending = pending_number_format(session, today)
+        if pending is not None:
+            text += f"\nAb 1.1.{pending.ab_jahr}: " + "   ".join(
+                pending.format.nummer(art, pending.ab_jahr, 1) for art in ("Rechnung", "Lieferschein", "Gutschrift")
+            )
+        return text
+
+    def change_number_format(self) -> None:
+        if self.session_factory is None:
+            return
+        today = date.today()
+        session = self.session_factory()
+        try:
+            pending = pending_number_format(session, today)
+            aktuell = pending.format if pending is not None else current_number_format(session, today)
+            gueltig_ab = gueltig_ab_bei_aenderung(session, today)
+        finally:
+            session.close()
+        dialog = BelegnummerFormatDialog(self, aktuell, gueltig_ab, today.year)
+        if not self._exec_number_format_dialog(dialog):
+            return
+        fmt = dialog.format()
+        if not self._confirm_number_format(fmt, gueltig_ab, today.year):
+            return
+        session = self.session_factory()
+        try:
+            ab_jahr = aendere_belegnummer_format(session, fmt, today)
+            self.number_format_label.setText(self._number_format_text(session))
+        except ValueError as error:
+            report(self, str(error), "error")
+            return
+        finally:
+            session.close()
+        report(self, f"Belegnummern-Format gespeichert, gilt ab {ab_jahr}.", "ok")
+
+    def _exec_number_format_dialog(self, dialog) -> bool:
+        return dialog.exec() == BelegnummerFormatDialog.DialogCode.Accepted
+
+    def _confirm_number_format(self, fmt, gueltig_ab: int, current_year: int) -> bool:
+        wann = f"ab 1.1.{gueltig_ab}" if gueltig_ab > current_year else "ab sofort"
+        answer = QMessageBox.question(
+            self,
+            "Belegnummern ändern",
+            f"Die nächste Rechnung {wann} trägt die Nummer {fmt.nummer('Rechnung', gueltig_ab, 1)}.\n\n"
+            "Bereits vergebene Nummern bleiben unverändert. Wirklich ändern?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     def _lock_toggled(self, checked: bool) -> None:
         self.lock_date.setEnabled(checked)

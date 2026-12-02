@@ -95,8 +95,8 @@ def test_cancel_is_refused_twice_and_with_payments(session, tmp_path):
 
 def test_credit_note_number_suggestion_uses_gs_prefix(session, tmp_path):
     _order_id, invoice = _invoice(session, tmp_path)
-    cancel_invoice(session, invoice.id, "GS-0007")
-    assert suggest_document_number(session, "Gutschrift") == "GS-0008"
+    cancel_invoice(session, invoice.id, "GS-2026-000007")
+    assert suggest_document_number(session, "Gutschrift", fallback_date="2026-12-02") == "GS-2026-000008"
 
 
 def test_credit_note_xml_is_type_381_with_reference_and_positive_amounts():

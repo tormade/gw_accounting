@@ -219,6 +219,18 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
 
 ## In Arbeit
 
+- Belegnummern neu (02.12.2026, committet, wartet auf Thomas' Abnahme in der App):
+  - Format: Kuerzel-Jahr-6-stelliger Zaehler, z. B. `RE-2027-000001`, `LS-2027-000001`, `GS-2027-000001`.
+    - Ohne Tagesdatum; jede Belegart zaehlt fuer sich.
+    - Der Zaehler beginnt mit dem Jahr des Belegdatums neu.
+    - Altnummern (`RE-JJJJMMTT-n`, Excel-Nummern) bleiben gueltig, zaehlen aber nicht mit.
+  - Rechtsgrundlage: § 14 Abs. 4 Nr. 4 UStG, UStAE 14.5 Abs. 10/11. Pflicht ist eine einmalige, fortlaufende Nummer; mehrere Nummernkreise sind erlaubt.
+  - Einstellungen -> Rechnung und Zahlung -> Belegnummern:
+    - Nur Anzeige; "Aendern …" oeffnet einen eigenen Dialog fuer Kuerzel, Trenner (Bindestrich/ohne) und 4-8 Stellen.
+    - Speichern erst mit Haken "mit der Buchhaltung abgestimmt" und Rueckfrage.
+    - Gibt es im laufenden Jahr schon Belege, gilt das neue Format erst ab 1.1. des Folgejahres.
+    - Gespeichert als Staende "gilt ab Jahr" in `belegnummer.format`, Regel in `kern/regeln/belegnummer.py`.
+  - Nachweis: 1070 Tests gruen (neu `tests/test_belegnummer_format.py`).
 - Christianes Feedback vom 30.11.2026, Pakete A bis D (wartet auf Thomas' Abnahme, nichts committet). Beispiele: Pauli (bar), WISAG (Bestell-/Komm.-Nr.), Scott (netto, SEPA), Acrelec (Lieferadresse, Ueberweisung). Migration 17 umfasst alle neuen Spalten.
   - A: Lieferpauschale 5,90 EUR als Einstellung (Verwaltung -> Einstellungen, neben "entfaellt ab"), Merkmal "Zahlt keine Lieferpauschale" am Kunden; ueber dem Leergutblock jedes Belegs "Pfandrückgabe"; Barzahler: "Rechnungsbetrag bar erhalten am <Datum>" (keine eigene Quittung); Pfandsaetze der gelieferten Ware zuerst, dann die Stufen, hoechstens 6, auf Lieferschein UND Rechnung vorgedruckt (`kern/regeln/leergut.pfandstufen_fuer_beleg`). Golden Pauli 98,34 EUR.
   - B: "Komm.-Nr. des Kunden" an der Bestellung (neben "Bestellnr. des Kunden"); beide stehen jetzt auch auf dem Lieferschein, auf der Rechnung die Komm.-Nr. hinter der Bestellnr. (`belegkopf_angaben`). Pruefliste: Adresskonflikt Liste/Kunden-Excel -> "Excel-Adresse als Lieferanschrift" (Rechnung an die Liste). Dabei behoben: Die Knoepfe "Zentrale Liste/Kunden-Excel nutzen" und "Artikel zuordnen" wurden fuer die Pruefpunkte des Onboardings nie eingeblendet (Typnamen "merge_conflict"/"product_match" passten nicht).

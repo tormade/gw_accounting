@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from sqlalchemy import select
@@ -380,3 +381,49 @@ def _add_option_if_missing(session: Session, category: str, value: str, sort_ord
     )
     if not exists:
         session.add(DropdownOption(category=category, value=value, sort_order=sort_order, is_active=True))
+
+
+# Belegnummern-Format je Geschaeftsjahr (JSON-Liste von Staenden "gilt ab Jahr").
+# Ohne Eintrag gilt der Standard RE-2027-000001. Aendern nur ueber
+# number_suggestion_service.aendere_belegnummer_format (Geschaeftsjahr-Sperre).
+NUMBER_FORMAT_SETTING_KEY = "belegnummer.format"
+
+
+def get_number_format_staende(session: Session) -> tuple["FormatStand", ...]:
+    from ..kern.regeln.belegnummer import FormatStand, Nummernformat
+
+    value = get_setting(session, NUMBER_FORMAT_SETTING_KEY)
+    if not value:
+        return ()
+    try:
+        eintraege = json.loads(value)
+        staende = []
+        for eintrag in eintraege:
+            fmt = Nummernformat(
+                rechnung=str(eintrag["rechnung"]),
+                lieferschein=str(eintrag["lieferschein"]),
+                gutschrift=str(eintrag["gutschrift"]),
+                trenner=str(eintrag["trenner"]),
+                stellen=int(eintrag["stellen"]),
+            )
+            if not fmt.fehler():
+                staende.append(FormatStand(int(eintrag["ab_jahr"]), fmt))
+    except (ValueError, KeyError, TypeError):
+        return ()
+    return tuple(sorted(staende, key=lambda stand: stand.ab_jahr))
+
+
+def set_number_format_staende(session: Session, staende, geaendert_am: str) -> None:
+    eintraege = [
+        {
+            "ab_jahr": stand.ab_jahr,
+            "rechnung": stand.format.rechnung,
+            "lieferschein": stand.format.lieferschein,
+            "gutschrift": stand.format.gutschrift,
+            "trenner": stand.format.trenner,
+            "stellen": stand.format.stellen,
+            "geaendert_am": geaendert_am,
+        }
+        for stand in staende
+    ]
+    set_setting(session, NUMBER_FORMAT_SETTING_KEY, json.dumps(eintraege, ensure_ascii=False))
