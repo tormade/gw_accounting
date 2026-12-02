@@ -34,6 +34,7 @@ from PIL import ImageCms
 
 from ..models import CompanyProfile, DEFAULT_VAT_RATE_PERCENT
 from ..kern.regeln.beleg import BelegParameter, MwstZeile, PfandRueckgabe, Position, berechne_beleg
+from ..kern.regeln.rechnungsbezug import Rechnungsbezug
 from ..kern.regeln.zahlung import ist_sepa
 
 PDFA_OUTPUT_CONDITION = "sRGB IEC61966-2.1"
@@ -65,6 +66,8 @@ def build_invoice_xml(
     bezug: tuple[str, str | None] | None = None,
     zahlart: str | None = None,
     lieferdatum: str | None = None,
+    rechnungsbezug: Rechnungsbezug | None = None,
+    preise_netto: bool = False,
 ) -> bytes:
     """Baut die EN16931-XML als Bytes. Wirft bei ungueltiger XML (check_xsd).
 
@@ -83,8 +86,10 @@ def build_invoice_xml(
         reference.issuer_assigned_id = bezug[0]
         reference.issue_date_time = _parse_date(bezug[1] or "") or date.today()
 
-    _fill_seller(doc, company_profile)
-    _fill_buyer(doc, kundenname, kundenadresse)
+    bezug = rechnungsbezug or Rechnungsbezug()
+    _fill_seller(doc, company_profile, bezug)
+    _fill_buyer(doc, bezug.empfaenger_name(kundenname), kundenadresse, bezug.empfaenger_zusatz)
+    _fill_references(doc, bezug)
 
     # Ein Rechenweg fuer PDF und XML: Netto/MwSt. je Zeile aus berechne_beleg, der
     # Rundungsrest ist dort schon auf eine Zeile verteilt (BR-CO-10 stimmt so immer).
@@ -107,6 +112,7 @@ def build_invoice_xml(
             lieferpauschale_aktiv=lieferpauschale_aktiv,
             lieferpauschale_cents=lieferpauschale_cents,
             mwst_satz=DEFAULT_VAT_RATE_PERCENT / 100,
+            preise_netto=preise_netto,
         ),
     )
     zeilen = iter(beleg.zeilen)
@@ -237,6 +243,8 @@ def build_and_embed_invoice(
     bezug: tuple[str, str | None] | None = None,
     zahlart: str | None = None,
     lieferdatum: str | None = None,
+    rechnungsbezug: Rechnungsbezug | None = None,
+    preise_netto: bool = False,
 ) -> None:
     xml_bytes = build_invoice_xml(
         belegnummer=belegnummer,
@@ -253,12 +261,17 @@ def build_and_embed_invoice(
         bezug=bezug,
         zahlart=zahlart,
         lieferdatum=lieferdatum,
+        rechnungsbezug=rechnungsbezug,
+        preise_netto=preise_netto,
     )
     embed_invoice_pdf(pdf_path, xml_bytes)
 
 
-def _fill_seller(doc: ZugferdDocument, company_profile: CompanyProfile) -> None:
+def _fill_seller(doc: ZugferdDocument, company_profile: CompanyProfile, bezug: Rechnungsbezug) -> None:
     seller = doc.trade.agreement.seller
+    if bezug.lieferantennummer:
+        # BT-29: unsere Nummer im System des Kunden (z. B. WISAG-Kreditorennummer).
+        seller.id = bezug.lieferantennummer
     seller.name = company_profile.legal_name
     seller.address.postcode = company_profile.postal_code
     seller.address.line_one = company_profile.street
@@ -268,11 +281,30 @@ def _fill_seller(doc: ZugferdDocument, company_profile: CompanyProfile) -> None:
         seller.tax_registrations.add(TaxRegistration(id=("VA", company_profile.ust_id_nr)))
     if company_profile.steuernummer:
         seller.tax_registrations.add(TaxRegistration(id=("FC", company_profile.steuernummer)))
+    email = (company_profile.email or "").strip()
+    if email:
+        # BT-34 und Kontakt-E-Mail: dorthin schicken Kunden Ablehnungen und Rueckfragen.
+        seller.contact.email.address = email
+        seller.electronic_address.uri_ID = ("EM", email)
 
 
-def _fill_buyer(doc: ZugferdDocument, kundenname: str, kundenadresse: str | None) -> None:
+def _fill_references(doc: ZugferdDocument, bezug: Rechnungsbezug) -> None:
+    """BT-10, BT-13 und BT-19 - je Feld genau eine Nummer, nichts sonst."""
+    if bezug.kaeuferreferenz:
+        doc.trade.agreement.buyer_reference = bezug.kaeuferreferenz
+    if bezug.bestellnummer:
+        doc.trade.agreement.buyer_order.issuer_assigned_id = bezug.bestellnummer
+    if bezug.kostenstelle:
+        doc.trade.settlement.accounting_account.id = bezug.kostenstelle
+
+
+def _fill_buyer(
+    doc: ZugferdDocument, kundenname: str, kundenadresse: str | None, zusatz: str | None = None
+) -> None:
     buyer = doc.trade.agreement.buyer
     buyer.name = kundenname
+    if zusatz:
+        buyer.address.line_two = zusatz
     if kundenadresse:
         line, postcode, city = split_address(kundenadresse)
         buyer.address.line_one = line

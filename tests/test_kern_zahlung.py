@@ -34,7 +34,7 @@ def test_fusstext_folgt_der_zahlart():
     assert fusstext("Rechnung", "Überweisung", "2026-07-01") == (
         "Bitte überweisen Sie den Rechnungsbetrag bis zum 08.07.2026."
     )
-    assert fusstext("Rechnung", "Bar", "2026-07-01") is None
+    assert fusstext("Rechnung", "Bar", "2026-07-01") == "Rechnungsbetrag bar erhalten am 01.07.2026"
 
 
 def test_lieferschein_bekommt_keinen_zahlungshinweis():

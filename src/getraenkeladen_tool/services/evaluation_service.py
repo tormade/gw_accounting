@@ -90,7 +90,7 @@ def _documents(session: Session, date_from: str, date_to: str) -> list[_Amounts]
         day = _date_of(document)
         if not day or not (date_from <= day <= date_to):
             continue
-        brutto, netto, groups = snapshot_totals(list(document.lines))
+        brutto, netto, groups = snapshot_totals(list(document.lines), bool(document.prices_net))
         sign = -1 if document.document_type == "Gutschrift" else 1
         result.append(_Amounts(document, sign, brutto, netto, groups))
     return sorted(result, key=lambda item: (_date_of(item.document), item.document.document_number))

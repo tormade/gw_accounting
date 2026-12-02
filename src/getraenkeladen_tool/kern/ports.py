@@ -11,6 +11,7 @@ from typing import Protocol, TYPE_CHECKING
 if TYPE_CHECKING:
     from ..models import CompanyProfile
     from .regeln.girocode import GiroKonto
+    from .regeln.rechnungsbezug import Rechnungsbezug
 
 
 class BelegAusgabe(Protocol):
@@ -33,6 +34,8 @@ class BelegAusgabe(Protocol):
         vorlage: Path | None,
         # Nur Lieferschein: Pfandstufen, die unten vorgedruckt werden (Fahrer traegt ein).
         pfand_vordruck: tuple[int, ...] = (),
+        # Netto-Beleg (Gewerbekunde): Betraege netto, MwSt. obendrauf.
+        preise_netto: bool = False,
     ) -> None:
         ...
 
@@ -66,5 +69,10 @@ class BelegAusgabe(Protocol):
         girocode_konto: "GiroKonto | None" = None,
         # Nur Lieferschein: Pfandstufen, die unten vorgedruckt werden (Fahrer traegt ein).
         pfand_vordruck: tuple[int, ...] = (),
+        # Nummern des Kunden im Belegkopf (Bestell-/Komm.-Nr. ...), siehe belegkopf_angaben.
+        kopfangaben: tuple[str, ...] | None = None,
+        preise_netto: bool = False,
+        # Nur Rechnung/Gutschrift: Empfaenger-Firmierung und Referenzen des Kunden.
+        rechnungsbezug: "Rechnungsbezug | None" = None,
     ) -> None:
         ...

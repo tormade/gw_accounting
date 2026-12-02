@@ -11,6 +11,7 @@ from ..kern.regeln.leergut import lieferschein_leergutzeilen
 from .file_service import ensure_parent_folder
 
 
+NUMMER_LABEL = "Nr."
 TEMPLATE_PATH = Path(__file__).resolve().parents[3] / "templates" / "vorlage_liefern_bar.xlsx"
 FIRST_ITEM_ROW = 13
 MAX_ITEM_ROW = 30
@@ -33,6 +34,7 @@ def build_invoice_workbook(
     invoice_footer_text: str | None = None,
     source_workbook_path: Path | None = None,
     document_title: str = "Rechnung",
+    preise_netto: bool = False,
 ) -> None:
     _build_document_workbook(
         output_path,
@@ -47,6 +49,7 @@ def build_invoice_workbook(
         None,
         invoice_footer_text,
         source_workbook_path,
+        preise_netto=preise_netto,
     )
 
 
@@ -63,6 +66,7 @@ def build_delivery_note_workbook(
     footer_text: str | None = None,
     source_workbook_path: Path | None = None,
     deposit_stages: tuple[int, ...] = (),
+    preise_netto: bool = False,
 ) -> None:
     _build_document_workbook(
         output_path,
@@ -78,6 +82,7 @@ def build_delivery_note_workbook(
         footer_text or DELIVERY_NOTE_FOOTER,
         source_workbook_path,
         deposit_stages=tuple(deposit_stages),
+        preise_netto=preise_netto,
     )
 
 
@@ -95,6 +100,7 @@ def _build_document_workbook(
     footer_text: str | None,
     source_workbook_path: Path | None,
     deposit_stages: tuple[int, ...] = (),
+    preise_netto: bool = False,
 ) -> None:
     ensure_parent_folder(output_path)
 
@@ -107,6 +113,9 @@ def _build_document_workbook(
     sheet = workbook.active
 
     sheet["A8"] = document_title
+    # Auch in alte Kundendateien ("Re. Nr." stand sogar auf Lieferscheinen): Die Nummer
+    # traegt ihr Kuerzel selbst, das Etikett heisst fuer alle Belege nur "Nr.".
+    sheet["E8"] = NUMMER_LABEL
     sheet["F8"] = document_number
     sheet["B10"] = customer_name
     sheet["C5"] = _document_date_value(document_date)
@@ -138,7 +147,9 @@ def _build_document_workbook(
             )
             for deposit_return in deposit_returns
         ],
-        parameter=BelegParameter(lieferpauschale_aktiv=delivery_fee_enabled, lieferpauschale_cents=delivery_fee_cents),
+        parameter=BelegParameter(
+            lieferpauschale_aktiv=delivery_fee_enabled, lieferpauschale_cents=delivery_fee_cents, preise_netto=preise_netto
+        ),
     )
 
     cached_formula_values = {}
@@ -184,8 +195,15 @@ def _build_document_workbook(
         line_total_cents = beleg_summen.positionssummen_cents[index]
         sheet.cell(row=target_row, column=1, value=quantity if quantity > 0 else None)
         sheet.cell(row=target_row, column=2, value=item["name"])
+        if item.get("is_heading"):
+            # Zwischenueberschrift: nur Text, keine Betraege.
+            sheet.cell(row=target_row, column=3, value=None)
+            sheet.cell(row=target_row, column=4, value=None)
+            continue
         sheet.cell(row=target_row, column=3, value=deposit)
         sheet.cell(row=target_row, column=4, value=unit_price)
+        if item.get("note"):
+            sheet.cell(row=target_row, column=6, value=item["note"])
         sheet.cell(row=target_row, column=5, value=f"=(C{target_row}+D{target_row})*A{target_row}")
         cached_formula_values[f"E{target_row}"] = _cents_to_euro(line_total_cents)
 
@@ -229,7 +247,15 @@ def _build_document_workbook(
     sheet["A32"] = f"=SUM(A{FIRST_ITEM_ROW}:A{MAX_ITEM_ROW})"
     sheet["F32"] = f"=SUM(E{FIRST_ITEM_ROW}:E31)"
     sheet["F40"] = f"=SUM(E{FIRST_RETURN_ROW}:E{MAX_RETURN_ROW})"
-    if [gruppe.mwst_satz for gruppe in beleg_summen.mwst_gruppen] in ([], [0.19]):
+    if preise_netto:
+        # Netto-Beleg: Summe der Zeilen ist netto, MwSt. obendrauf (gleich wie PDF).
+        sheet["F41"] = "=F32+F40"
+        sheet["F42"] = (
+            "=ROUND(F41*0.19,2)"
+            if [gruppe.mwst_satz for gruppe in beleg_summen.mwst_gruppen] in ([], [0.19])
+            else _cents_to_euro(beleg_summen.mwst_cents)
+        )
+    elif [gruppe.mwst_satz for gruppe in beleg_summen.mwst_gruppen] in ([], [0.19]):
         sheet["F41"] = "=ROUND(F43/1.19,2)"
         sheet["F42"] = "=F43-F41"
     else:
@@ -237,7 +263,7 @@ def _build_document_workbook(
         # deshalb die fertig berechneten Werte (gleich wie PDF und E-Rechnung).
         sheet["F41"] = _cents_to_euro(beleg_summen.netto_cents)
         sheet["F42"] = _cents_to_euro(beleg_summen.mwst_cents)
-    sheet["F43"] = "=F32+F40"
+    sheet["F43"] = "=F41+F42" if preise_netto else "=F32+F40"
 
     cached_formula_values.update(
         {

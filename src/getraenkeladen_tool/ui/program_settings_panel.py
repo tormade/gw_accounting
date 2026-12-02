@@ -11,6 +11,7 @@ from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
@@ -28,6 +29,8 @@ from ..services.settings_service import (
     get_calls_per_day,
     get_datev_folder,
     set_datev_folder,
+    get_fee_cents,
+    get_sepa_folder,
     get_fee_threshold,
     get_reminder_days,
     get_reminder_text,
@@ -35,6 +38,8 @@ from ..services.settings_service import (
     set_auto_backup_target,
     set_auto_fee_enabled,
     set_calls_per_day,
+    set_fee_cents,
+    set_sepa_folder,
     set_fee_threshold,
     set_reminder_days,
     set_reminder_text,
@@ -195,6 +200,32 @@ class ProgramSettingsPanel(QWidget):
         datev_column.addWidget(datev_hint)
         datev_column.addLayout(datev_fill_row)
         self._row("Ablage und Sicherung", "DATEV-Ordner (nur Rechnungen)", datev_column)
+        # SEPA-Ordner (Christiane, 30.11.2026): Rechnungen mit Lastschrift zusaetzlich hierher.
+        self._sepa_folder: Path | None = None
+        self.sepa_folder_label = QLabel("–")
+        self.sepa_folder_label.setObjectName("fieldValue")
+        self.sepa_folder_label.setWordWrap(True)
+        self.choose_sepa_button = QPushButton("Ändern …")
+        set_button_role(self.choose_sepa_button, "secondary")
+        self.choose_sepa_button.clicked.connect(self.choose_sepa_folder)
+        self.clear_sepa_button = QPushButton("Keine Kopie")
+        set_button_role(self.clear_sepa_button, "quiet")
+        self.clear_sepa_button.clicked.connect(lambda _checked=False: self._set_sepa_folder(None))
+        sepa_row = QHBoxLayout()
+        sepa_row.addWidget(self.sepa_folder_label, 1)
+        sepa_row.addWidget(self.choose_sepa_button)
+        sepa_row.addWidget(self.clear_sepa_button)
+        sepa_hint = QLabel(
+            "Rechnungen von Kunden mit Zahlart SEPA-Lastschrift werden beim Erstellen zusätzlich hierher kopiert, "
+            "sortiert nach Monat – als Grundlage für den Lastschrifteinzug."
+        )
+        sepa_hint.setObjectName("muted")
+        sepa_hint.setWordWrap(True)
+        sepa_column = QVBoxLayout()
+        sepa_column.setSpacing(4)
+        sepa_column.addLayout(sepa_row)
+        sepa_column.addWidget(sepa_hint)
+        self._row("Ablage und Sicherung", "SEPA-Ordner (Lastschrift)", sepa_column)
         # Festschreibung (Odoo-Sperrdatum): Rechnungen/Gutschriften bis zu diesem Datum
         # lassen sich nicht mehr loeschen, nur stornieren. Ohne Haekchen: wie bisher.
         self.lock_enabled_box = QCheckBox("Rechnungen festschreiben bis")
@@ -225,7 +256,15 @@ class ProgramSettingsPanel(QWidget):
         self.fee_threshold = QSpinBox()
         self.fee_threshold.setRange(1, 99)
         self.fee_threshold.setSuffix(" Trägern")
+        # Betrag der Pauschale (Christiane, 30.11.2026: 5,90 EUR); am Beleg weiter aenderbar.
+        self.fee_amount = QDoubleSpinBox()
+        self.fee_amount.setRange(0.01, 99.99)
+        self.fee_amount.setDecimals(2)
+        self.fee_amount.setSuffix(" €")
+        self.fee_amount.setAccessibleName("Betrag der Lieferpauschale")
         fee_row = QHBoxLayout()
+        fee_row.addWidget(QLabel("Betrag"))
+        fee_row.addWidget(self.fee_amount)
         fee_row.addWidget(self.auto_fee_box)
         fee_row.addWidget(self.fee_threshold)
         fee_row.addStretch()
@@ -326,6 +365,8 @@ class ProgramSettingsPanel(QWidget):
             self.letterhead_paper_box.setChecked(is_letterhead_paper(session))
             self.auto_fee_box.setChecked(is_auto_fee_enabled(session))
             self.fee_threshold.setValue(get_fee_threshold(session))
+            self.fee_amount.setValue(get_fee_cents(session) / 100)
+            self._set_sepa_folder(get_sepa_folder(session))
             self.calls_per_day.setValue(get_calls_per_day(session))
             first, second = get_reminder_days(session)
             self.reminder_first.setValue(first)
@@ -379,6 +420,17 @@ class ProgramSettingsPanel(QWidget):
         if chosen:
             self._storage_root = Path(chosen)
             self.storage_root_label.setText(chosen)
+
+    # --- SEPA-Ordner ---------------------------------------------------------------------
+    def _set_sepa_folder(self, folder: Path | None) -> None:
+        self._sepa_folder = folder
+        self.sepa_folder_label.setText(str(folder) if folder else "– (keine Kopie)")
+
+    def choose_sepa_folder(self) -> None:
+        start = str(self._sepa_folder or Path.home())
+        chosen = QFileDialog.getExistingDirectory(self, "SEPA-Ordner wählen (Rechnungen mit Lastschrift)", start)
+        if chosen:
+            self._set_sepa_folder(Path(chosen))
 
     # --- DATEV-Ordner --------------------------------------------------------------------
     def effective_datev_folder(self) -> Path | None:
@@ -459,6 +511,8 @@ class ProgramSettingsPanel(QWidget):
             set_letterhead_paper(session, self.letterhead_paper_box.isChecked())
             set_auto_fee_enabled(session, self.auto_fee_box.isChecked())
             set_fee_threshold(session, self.fee_threshold.value())
+            set_fee_cents(session, round(self.fee_amount.value() * 100))
+            set_sepa_folder(session, self._sepa_folder)
             set_calls_per_day(session, self.calls_per_day.value())
             set_reminder_days(session, self.reminder_first.value(), self.reminder_second.value())
             set_reminder_text(session, self.reminder_text.toPlainText())

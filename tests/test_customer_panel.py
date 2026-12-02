@@ -262,3 +262,28 @@ def test_customer_list_search_puts_names_starting_with_the_text_first(tmp_path):
     panel.search_field.clear()
     panel.apply_list_filter()
     assert [row[0] for row in panel.customers_table.visible_rows()][:2] == ["Café am Markt", "Hotel Vergissmeinnicht"]
+
+
+def test_customer_panel_speichert_den_rechnungsbezug(session):
+    """Firmierung und Referenzen fuer die E-Rechnung (z. B. WISAG) im Kundenformular."""
+    _app()
+    customer = create_customer(
+        session,
+        CustomerCreate(name="WISAG", folder_path="Kunden/WISAG", cost_center="1234567890"),
+    )
+    panel = _load_customer_into_panel(session, customer)
+
+    # Gefuellte Angaben klappen den Bereich auf, damit sie nicht uebersehen werden.
+    assert panel.additional_details_content.isVisibleTo(panel)
+    assert panel.cost_center.text() == "1234567890"
+
+    panel.invoice_recipient_name.setText("WISAG Facility Service Süd GmbH & Co. KG")
+    panel.supplier_number.setText(" 7123456 ")
+    panel.order_reference_required.setChecked(True)
+    panel.save_customer()
+
+    stored = session.query(Customer).filter(Customer.name == "WISAG").one()
+    assert stored.invoice_recipient_name == "WISAG Facility Service Süd GmbH & Co. KG"
+    assert stored.supplier_number == "7123456"
+    assert stored.cost_center == "1234567890"
+    assert stored.order_reference_required is True

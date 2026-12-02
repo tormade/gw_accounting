@@ -57,6 +57,9 @@ DEFAULT_DEPOSIT_STAGES = (150, 310, 450)
 AUTO_FEE_SETTING_KEY = "lieferpauschale.automatisch"
 FEE_THRESHOLD_SETTING_KEY = "lieferpauschale.ab_traegern"
 DEFAULT_FEE_THRESHOLD = 6
+# Betrag der Lieferpauschale (Christiane, 30.11.2026: jetzt 5,90 EUR, vorher 3,90 EUR).
+FEE_AMOUNT_SETTING_KEY = "lieferpauschale.betrag_cent"
+DEFAULT_FEE_CENTS = 590
 REMINDER_DAYS_SETTING_KEY = "erinnerung.tage_erste"
 REMINDER_SECOND_DAYS_SETTING_KEY = "erinnerung.tage_zweite"
 DEFAULT_REMINDER_DAYS = 14
@@ -184,6 +187,14 @@ def set_fee_threshold(session: Session, value: int) -> None:
     set_setting(session, FEE_THRESHOLD_SETTING_KEY, str(max(1, int(value))))
 
 
+def get_fee_cents(session: Session) -> int:
+    return _positive_int_setting(session, FEE_AMOUNT_SETTING_KEY, DEFAULT_FEE_CENTS)
+
+
+def set_fee_cents(session: Session, cents: int) -> None:
+    set_setting(session, FEE_AMOUNT_SETTING_KEY, str(max(1, int(cents))))
+
+
 def get_reminder_days(session: Session) -> tuple[int, int]:
     return (
         _positive_int_setting(session, REMINDER_DAYS_SETTING_KEY, DEFAULT_REMINDER_DAYS),
@@ -216,6 +227,20 @@ def get_datev_folder(session: Session) -> Path | None:
 
 def set_datev_folder(session: Session, path: Path | None) -> None:
     set_setting(session, DATEV_FOLDER_SETTING_KEY, str(path) if path else None)
+
+
+# Ordner fuer Rechnungen mit SEPA-Lastschrift (Christiane, 30.11.2026): Von dort
+# werden die Lastschriften eingezogen. Leer = keine Kopie.
+SEPA_FOLDER_SETTING_KEY = "sepa.ordner"
+
+
+def get_sepa_folder(session: Session) -> Path | None:
+    value = get_setting(session, SEPA_FOLDER_SETTING_KEY)
+    return Path(value) if value else None
+
+
+def set_sepa_folder(session: Session, path: Path | None) -> None:
+    set_setting(session, SEPA_FOLDER_SETTING_KEY, str(path) if path else None)
 
 
 def get_auto_backup_target(session: Session) -> Path | None:

@@ -276,7 +276,7 @@ def test_delivery_note_has_no_vat_lines_but_a_signature_and_empties_box(tmp_path
     delivery_note = text_of("Lieferschein")
     assert "Mehrwertsteuer" not in delivery_note and "Netto" not in delivery_note
     assert "Gesamtbetrag" in delivery_note
-    assert "Leergut zurück" in delivery_note
+    assert "Pfandrückgabe" in delivery_note
     assert "Bemerkungen" in delivery_note
     assert "Datum, Unterschrift" in delivery_note
 

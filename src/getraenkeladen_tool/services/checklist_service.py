@@ -77,16 +77,25 @@ def confirm_product_alias(session: Session, issue_id: int, product_id: int) -> O
 
 
 def resolve_customer_conflict(session: Session, issue_id: int, source: str) -> OnboardingIssue:
-    if source not in {"list", "folder"}:
+    """``source``: "list" oder "folder" uebernimmt einen Wert; "delivery" (nur Anschrift)
+    behaelt die Anschrift der Liste als Rechnungsanschrift und macht die der Kunden-Excel
+    zur Lieferanschrift - so standen abweichende Lieferadressen bisher in den Ordnerdateien."""
+    if source not in {"list", "folder", "delivery"}:
         raise ValueError("Quelle fuer Kundendaten ist ungueltig.")
     issue = _issue_or_error(session, issue_id)
     if issue.issue_type != "merge_conflict":
         raise ValueError("Dieser Pruefpunkt ist kein Kundendaten-Konflikt.")
     if issue.field_name not in _CUSTOMER_CONFLICT_FIELDS:
         raise ValueError("Dieses Kundenfeld kann noch nicht automatisch uebernommen werden.")
+    if source == "delivery" and issue.field_name != "address":
+        raise ValueError("Nur eine Anschrift kann Lieferanschrift werden.")
     customer = _customer_for_issue(session, issue)
-    value = issue.list_value if source == "list" else issue.folder_value
-    setattr(customer, issue.field_name, value)
+    if source == "delivery":
+        customer.address = issue.list_value
+        customer.delivery_address = issue.folder_value
+    else:
+        value = issue.list_value if source == "list" else issue.folder_value
+        setattr(customer, issue.field_name, value)
     issue.status = "erledigt"
     session.commit()
     session.refresh(issue)

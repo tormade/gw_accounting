@@ -10,8 +10,11 @@ from sqlalchemy.orm import Session
 
 from ..adapter.beleg_ausgabe import DateiBelegAusgabe
 from ..kern.ports import BelegAusgabe
-from ..kern.regeln.beleg import BelegParameter, BelegSummen, PfandRueckgabe, Position, berechne_beleg
-from ..kern.regeln.zahlung import faelligkeitsdatum, fusstext
+from ..kern.regeln.leergut import pfandstufen_fuer_beleg
+from ..kern.regeln.lieferanschrift import abweichende_lieferanschrift, anschrift_auf_beleg, kopfhinweis
+from ..kern.regeln.beleg import BelegParameter, BelegSummen, PfandRueckgabe, Position, berechne_beleg, nettopreis
+from ..kern.regeln.rechnungsbezug import Rechnungsbezug, belegkopf_angaben, bereinigt, fehlende_bestellnummer
+from ..kern.regeln.zahlung import faelligkeitsdatum, fusstext, ist_sepa
 from ..models import Customer, DEFAULT_VAT_RATE_PERCENT, Document, DocumentLine, OpenItem, Order, Payment
 from ..schemas import DepositReturnCreate, DocumentCreate, DocumentLineItem
 from .company_profile_service import get_company_profile
@@ -19,7 +22,7 @@ from .file_naming_service import DocumentPaths, build_document_paths
 from .file_service import ensure_parent_folder, locked_file_message
 from .document_event_service import log_document_event
 from .girocode_service import girocode_konto
-from .settings_service import get_payment_term_days, is_e_invoice_enabled
+from .settings_service import get_payment_term_days, get_sepa_folder, is_e_invoice_enabled
 from .schreibsperre import mit_schreibsperre
 from .deposit_service import lieferschein_pfandstufen
 
@@ -49,6 +52,11 @@ def create_document(
     document_type = payload.document_type.strip()
     document_number = payload.document_number.strip()
     document = _existing_document(session, document_type, document_number)
+    # Gewerbekunde mit Netto-Preisen: Die Artikelpreise (brutto im Stamm) werden hier
+    # einmal in Nettopreise umgerechnet; alles Weitere rechnet mit Nettobetraegen.
+    preise_netto = bool(document.prices_net) if document is not None else bool(customer.prices_net)
+    if preise_netto:
+        payload = _netto_payload(payload)
     if document is not None and not is_partial_generation:
         raise ValueError(_duplicate_number_message(document_type))
     if document is not None and (document.customer_id != customer.id or document.order_id != payload.order_id):
@@ -57,7 +65,13 @@ def create_document(
     # Rechnungsdatum (Ausstellung) getrennt vom Lieferdatum; ohne Angabe wie bisher.
     document_date = payload.document_date or payload.delivery_date or "ohne-datum"
     # Lieferschein: Pfandstufen unten vorgedruckt, der Fahrer traegt die Anzahl ein.
-    pfand_vordruck = lieferschein_pfandstufen(session) if document_type == "Lieferschein" else ()
+    # Lieferschein und Rechnung: Pfandsaetze der gelieferten Ware unten vorgedruckt
+    # (Christiane, 30.11.2026), der Fahrer bzw. das Buero traegt nur die Anzahl ein.
+    pfand_vordruck = (
+        pfandstufen_fuer_beleg(lieferschein_pfandstufen(session), [item.deposit_cents for item in payload.line_items])
+        if document_type in {"Lieferschein", "Rechnung"}
+        else ()
+    )
     payment_term_days = get_payment_term_days(session)
     footer_text = _document_footer_text(document_type, customer, payload, payment_term_days)
     due_date = _invoice_due_date(document_type, customer, document_date, payment_term_days)
@@ -79,9 +93,11 @@ def create_document(
     if document_type not in {"Rechnung", "Lieferauftrag", "Lieferschein", "Gutschrift"}:
         raise ValueError("Belegtyp muss Rechnung, Lieferschein oder Gutschrift sein.")
     bezug = _credit_note_reference(session, payload) if document_type == "Gutschrift" else None
+    rechnungsbezug = _rechnungsbezug(session, customer, payload, document_type, document)
+    bestellnummer, kommissionsnummer = _kundennummern(session, payload, document_type, document, rechnungsbezug)
 
     if document is not None and is_partial_generation and _has_snapshot(session, document.id):
-        expected_lines = _document_snapshot_lines(document.id, payload)
+        expected_lines = _document_snapshot_lines(document.id, payload, preise_netto)
         if not _snapshot_matches_payload(session, document.id, expected_lines):
             raise ValueError("Belegdaten passen nicht zum bereits erzeugten Teil-Export. Bitte Excel und PDF zusammen neu erzeugen.")
 
@@ -108,6 +124,7 @@ def create_document(
                 fusstext=footer_text,
                 vorlage=source_workbook_path,
                 pfand_vordruck=pfand_vordruck,
+                preise_netto=preise_netto,
             )
 
         if "pdf" in requested_assets:
@@ -123,10 +140,12 @@ def create_document(
                 line_items,
                 belegdatum=document_date,
                 pfand_rueckgaben=deposit_returns,
-                kundenadresse=customer.address,
+                kundenadresse=anschrift_auf_beleg(document_type, customer.address, customer.delivery_address),
                 lieferpauschale_aktiv=payload.delivery_fee_enabled,
                 lieferpauschale_cents=payload.delivery_fee_cents,
-                lieferhinweis=payload.delivery_comment,
+                lieferhinweis=kopfhinweis(
+                    document_type, customer.address, customer.delivery_address, payload.delivery_comment
+                ),
                 fusstext=footer_text,
                 company_profile=e_invoice_company_profile,
                 faelligkeitsdatum=due_date,
@@ -135,6 +154,9 @@ def create_document(
                 lieferdatum=payload.delivery_date,
                 girocode_konto=girocode_konto(session, document_type, customer.payment_method),
                 pfand_vordruck=pfand_vordruck,
+                rechnungsbezug=rechnungsbezug,
+                kopfangaben=belegkopf_angaben(document_type, rechnungsbezug, bestellnummer, kommissionsnummer),
+                preise_netto=preise_netto,
             )
 
         document = _store_document(
@@ -147,7 +169,12 @@ def create_document(
             paths,
             footer_text,
             due_date,
+            preise_netto,
         )
+        _store_rechnungsbezug(document, rechnungsbezug)
+        if document_type not in RECHNUNGSARTIGE_BELEGE:
+            document.customer_order_reference = bestellnummer
+        document.commission_number = kommissionsnummer
 
         created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         for asset, temp_path in temp_paths.items():
@@ -161,6 +188,11 @@ def create_document(
 
         if document_type in {"Rechnung", "Gutschrift"} and datev_upload_dir is not None and "pdf" in requested_assets:
             document.datev_export_path = _try_copy_to_datev(paths.pdf_path, datev_upload_dir, document_date)
+        sepa_folder = get_sepa_folder(session)
+        if document_type == "Rechnung" and ist_sepa(customer.payment_method) and sepa_folder and "pdf" in requested_assets:
+            # Zweite Ablage fuer den Lastschrifteinzug, gleiche Monatsordner wie DATEV.
+            if _try_copy_to_datev(paths.pdf_path, sepa_folder, document_date) is not None:
+                log_document_event(session, document.id, "sepa_ordner", str(sepa_folder))
 
         session.commit()
     except PermissionError as error:
@@ -195,6 +227,7 @@ def _store_document(
     paths,
     footer_text: str | None,
     due_date: str | None,
+    preise_netto: bool = False,
 ) -> Document:
     if document is None:
         document = Document(
@@ -215,6 +248,8 @@ def _store_document(
             reference_document_id=payload.reference_document_id,
             customer_name=customer.name,
             customer_address=customer.address,
+            delivery_address=abweichende_lieferanschrift(customer.address, customer.delivery_address),
+            prices_net=preise_netto,
             payment_method=customer.payment_method,
             due_date=due_date,
         )
@@ -233,7 +268,7 @@ def _store_document(
         document.delivery_comment = payload.delivery_comment
         document.footer_text = footer_text
 
-    snapshot_lines = _document_snapshot_lines(document.id, payload)
+    snapshot_lines = _document_snapshot_lines(document.id, payload, preise_netto)
     session.query(DocumentLine).filter(DocumentLine.document_id == document.id).delete()
     session.add_all(snapshot_lines)
     snapshot_total_cents = snapshot_lines[-1].total_cents
@@ -263,6 +298,102 @@ def _store_document(
             open_item.payment_method = customer.payment_method or "unbekannt"
     session.flush()
     return document
+
+
+RECHNUNGSARTIGE_BELEGE = {"Rechnung", "Gutschrift"}
+
+
+def beleg_rechnungsbezug(document: Document) -> Rechnungsbezug:
+    """Rechnungsbezug, wie er beim Erstellen des Belegs gespeichert wurde."""
+    return Rechnungsbezug.aus(
+        empfaenger=document.invoice_recipient_name,
+        empfaenger_zusatz=document.invoice_recipient_line2,
+        kaeuferreferenz=document.buyer_reference,
+        bestellnummer=document.customer_order_reference,
+        kostenstelle=document.cost_center,
+        lieferantennummer=document.supplier_number,
+    )
+
+
+def kunden_rechnungsbezug(customer: Customer, bestellnummer: str | None = None) -> Rechnungsbezug:
+    return Rechnungsbezug.aus(
+        empfaenger=customer.invoice_recipient_name,
+        empfaenger_zusatz=customer.invoice_recipient_line2,
+        kaeuferreferenz=customer.buyer_reference,
+        bestellnummer=bestellnummer,
+        kostenstelle=customer.cost_center,
+        lieferantennummer=customer.supplier_number,
+    )
+
+
+def bestellnummer_hinweis(customer: Customer, order: Order | None) -> str | None:
+    """Hinweis vor der Rechnung, wenn der Kunde seine Bestellnummer verlangt und sie fehlt."""
+    bezug = kunden_rechnungsbezug(customer, order.customer_order_reference if order is not None else None)
+    if not fehlende_bestellnummer(customer.order_reference_required, bezug):
+        return None
+    return f"Bestellnummer fehlt – „{customer.name}“ verlangt sie auf jeder Rechnung (Bestellung → Weitere Angaben)."
+
+
+def _rechnungsbezug(
+    session: Session,
+    customer: Customer,
+    payload: DocumentCreate,
+    document_type: str,
+    document: Document | None,
+) -> Rechnungsbezug:
+    """Nur Rechnung und Gutschrift tragen den Bezug; Lieferscheine bleiben wie bisher.
+
+    Ein schon gespeicherter Beleg behaelt seinen Bezug, eine Gutschrift uebernimmt den
+    der stornierten Rechnung - beides unabhaengig von spaeteren Stammdatenaenderungen.
+    """
+    if document_type not in RECHNUNGSARTIGE_BELEGE:
+        return Rechnungsbezug()
+    if document is not None and not beleg_rechnungsbezug(document).ist_leer:
+        return beleg_rechnungsbezug(document)
+    if document_type == "Gutschrift" and payload.reference_document_id is not None:
+        invoice = session.get(Document, payload.reference_document_id)
+        if invoice is not None:
+            return beleg_rechnungsbezug(invoice)
+    bestellnummer = payload.customer_order_reference
+    if not (bestellnummer or "").strip() and payload.order_id is not None:
+        order = session.get(Order, payload.order_id)
+        bestellnummer = order.customer_order_reference if order is not None else None
+    return kunden_rechnungsbezug(customer, bestellnummer)
+
+
+def _kundennummern(
+    session: Session,
+    payload: DocumentCreate,
+    document_type: str,
+    document: Document | None,
+    bezug: Rechnungsbezug,
+) -> tuple[str | None, str | None]:
+    """(Bestellnummer, Kommissionsnummer) des Kunden fuer den Belegkopf.
+
+    Ein gespeicherter Beleg behaelt seine Nummern, eine Gutschrift uebernimmt die der
+    Rechnung; sonst gilt die Angabe beim Erstellen, ersatzweise die der Bestellung.
+    """
+    if document is not None and (document.customer_order_reference or document.commission_number):
+        return document.customer_order_reference, document.commission_number
+    if document_type == "Gutschrift" and payload.reference_document_id is not None:
+        invoice = session.get(Document, payload.reference_document_id)
+        if invoice is not None:
+            return invoice.customer_order_reference, invoice.commission_number
+    order = session.get(Order, payload.order_id) if payload.order_id is not None else None
+    bestellnummer = bezug.bestellnummer if document_type in RECHNUNGSARTIGE_BELEGE else (
+        bereinigt(payload.customer_order_reference) or (order.customer_order_reference if order is not None else None)
+    )
+    kommission = bereinigt(payload.commission_number) or (order.commission_number if order is not None else None)
+    return bestellnummer, kommission
+
+
+def _store_rechnungsbezug(document: Document, bezug: Rechnungsbezug) -> None:
+    document.invoice_recipient_name = bezug.empfaenger
+    document.invoice_recipient_line2 = bezug.empfaenger_zusatz
+    document.buyer_reference = bezug.kaeuferreferenz
+    document.customer_order_reference = bezug.bestellnummer
+    document.cost_center = bezug.kostenstelle
+    document.supplier_number = bezug.lieferantennummer
 
 
 def _credit_note_reference(session: Session, payload: DocumentCreate) -> tuple[str, str | None]:
@@ -443,7 +574,21 @@ def _latest_customer_excel(customer_folder: Path, exclude_path: Path | None = No
     return max(candidates, key=lambda path: (path.stat().st_mtime, path.name.lower()))
 
 
-def _document_calculation(payload: DocumentCreate) -> BelegSummen:
+def _netto_payload(payload: DocumentCreate) -> DocumentCreate:
+    """Brutto-Artikelpreise und Pauschale -> Nettopreise je Steuersatz; Pfand bleibt
+    beim Nennbetrag (im Zwischenhandel ist Pfand netto, zuzueglich USt.)."""
+    return payload.model_copy(
+        update={
+            "line_items": [
+                item.model_copy(update={"unit_price_cents": nettopreis(item.unit_price_cents, item.vat_rate_percent / 100)})
+                for item in payload.line_items
+            ],
+            "delivery_fee_cents": nettopreis(payload.delivery_fee_cents, DEFAULT_VAT_RATE_PERCENT / 100),
+        }
+    )
+
+
+def _document_calculation(payload: DocumentCreate, preise_netto: bool = False) -> BelegSummen:
     return berechne_beleg(
         positionen=[
             Position(item.name, item.quantity, item.unit_price_cents, item.deposit_cents, item.vat_rate_percent / 100)
@@ -456,19 +601,20 @@ def _document_calculation(payload: DocumentCreate) -> BelegSummen:
         parameter=BelegParameter(
             lieferpauschale_aktiv=payload.delivery_fee_enabled,
             lieferpauschale_cents=payload.delivery_fee_cents,
+            preise_netto=preise_netto,
         ),
     )
 
 
-def _document_snapshot_lines(document_id: int, payload: DocumentCreate) -> list[DocumentLine]:
-    result = _document_calculation(payload)
+def _document_snapshot_lines(document_id: int, payload: DocumentCreate, preise_netto: bool = False) -> list[DocumentLine]:
+    result = _document_calculation(payload, preise_netto)
     lines: list[DocumentLine] = []
     sort_order = 0
     for item, total_cents in zip(payload.line_items, result.positionssummen_cents, strict=True):
         lines.append(
             DocumentLine(
                 document_id=document_id,
-                line_type="position",
+                line_type="heading" if item.is_heading else "position",
                 name=item.name,
                 quantity=item.quantity,
                 unit_price_cents=item.unit_price_cents,
@@ -477,6 +623,7 @@ def _document_snapshot_lines(document_id: int, payload: DocumentCreate) -> list[
                 sort_order=sort_order,
                 vat_rate_percent=item.vat_rate_percent,
                 product_id=item.product_id,
+                note=(item.note or "").strip() or None,
             )
         )
         sort_order += 1

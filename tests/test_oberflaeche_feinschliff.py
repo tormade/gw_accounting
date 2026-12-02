@@ -42,7 +42,7 @@ def test_invoice_card_separates_payment_output_and_destructive_actions():
     card = InvoiceCard()
 
     assert _order_of(card.action_bar) == [
-        "payment", "paid", "|", "print", "pdf", "excel", "order", "|", "delete_payment", "cancel",
+        "payment", "paid", "|", "print", "pdf", "mail", "excel", "order", "|", "delete_payment", "cancel",
     ]
 
 

@@ -10,7 +10,7 @@ from getraenkeladen_tool.models import Customer
 from getraenkeladen_tool.schemas import CustomerCreate
 from getraenkeladen_tool.services.customer_service import create_customer
 
-INPUT_DIR = Path("/Users/thomasrumel/Documents/Codex/2026-06-20/Input")
+INPUT_DIR = Path(__file__).resolve().parents[1] / "Input"
 
 
 def test_customer_stores_both_email_addresses(session):

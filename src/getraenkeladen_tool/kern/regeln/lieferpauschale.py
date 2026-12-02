@@ -11,6 +11,10 @@ def traeger(positionen: list[tuple[int, int]]) -> int:
     return sum(max(menge, 0) for menge, pfand in positionen if pfand > 0)
 
 
-def lieferpauschale_vorschlag(anzahl_traeger: int, ab_traegern: int) -> bool:
-    """True = Pauschale berechnen (weniger Traeger als die Schwelle)."""
+def lieferpauschale_vorschlag(anzahl_traeger: int, ab_traegern: int, kunde_zahlt_keine: bool = False) -> bool:
+    """True = Pauschale berechnen (weniger Traeger als die Schwelle).
+
+    Manche Kunden zahlen grundsaetzlich keine Pauschale (Merkmal am Kunden)."""
+    if kunde_zahlt_keine:
+        return False
     return anzahl_traeger < ab_traegern

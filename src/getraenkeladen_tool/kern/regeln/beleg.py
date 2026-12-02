@@ -25,6 +25,19 @@ class BelegParameter:
     lieferpauschale_aktiv: bool = False
     lieferpauschale_cents: int = 390
     mwst_satz: float = 0.19
+    # Netto-Beleg fuer Gewerbekunden (Christiane, 30.11.2026, Beispiel Scott): Preise,
+    # Pfand und Pauschale sind Nettobetraege, die MwSt. kommt je Satz obendrauf.
+    preise_netto: bool = False
+
+
+def nettopreis(brutto_cents: int, mwst_satz: float) -> int:
+    """Netto-Einzelpreis zum Brutto-Artikelpreis, auf den Cent gerundet (11,01 -> 9,25)."""
+    return round(brutto_cents / (1 + mwst_satz))
+
+
+def bruttopreis(netto_cents: int, mwst_satz: float) -> int:
+    """Umkehrung von ``nettopreis``: nettopreis(bruttopreis(n)) == n fuer jeden Preis."""
+    return round(netto_cents * (1 + mwst_satz))
 
 
 @dataclass(frozen=True)
@@ -80,7 +93,7 @@ def berechne_beleg(
     lieferwert_cents = sum(positionssummen)
     lieferpauschale_cents = parameter.lieferpauschale_cents if parameter.lieferpauschale_aktiv else 0
     pfand_rueckgabe_cents = sum(ruecknahme_summen)
-    brutto_cents = lieferwert_cents + lieferpauschale_cents + pfand_rueckgabe_cents
+    summe_cents = lieferwert_cents + lieferpauschale_cents + pfand_rueckgabe_cents
 
     standard = parameter.mwst_satz
     bruttozeilen = [
@@ -93,10 +106,19 @@ def berechne_beleg(
     ]
     if lieferpauschale_cents:
         bruttozeilen.append((lieferpauschale_cents, standard))
-    zeilen = verteile_mwst(bruttozeilen)
-    gruppen = berechne_mwst_aufschluesselung(zeilen)
-    netto_cents = sum(gruppe.netto_cents for gruppe in gruppen)
-    mwst_cents = brutto_cents - netto_cents
+    if parameter.preise_netto:
+        # Die Zeilensummen sind netto: MwSt. je Satz = round(Netto * Satz).
+        zeilen = verteile_mwst_auf_netto(bruttozeilen)
+        gruppen = berechne_mwst_aufschluesselung(zeilen)
+        netto_cents = summe_cents
+        mwst_cents = sum(gruppe.mwst_cents for gruppe in gruppen)
+        brutto_cents = netto_cents + mwst_cents
+    else:
+        zeilen = verteile_mwst(bruttozeilen)
+        gruppen = berechne_mwst_aufschluesselung(zeilen)
+        brutto_cents = summe_cents
+        netto_cents = sum(gruppe.netto_cents for gruppe in gruppen)
+        mwst_cents = brutto_cents - netto_cents
     return BelegSummen(
         mengen_summe=sum(position.menge for position in positionen),
         positionssummen_cents=positionssummen,
@@ -130,6 +152,30 @@ def verteile_mwst(bruttozeilen: list[tuple[int, float]]) -> list[MwstZeile]:
             netto = zeilen[groesste].netto_cents + rest
             zeilen[groesste] = MwstZeile(netto, bruttozeilen[groesste][0] - netto, satz)
     return zeilen
+
+
+def verteile_mwst_auf_netto(nettozeilen: list[tuple[int, float]]) -> list[MwstZeile]:
+    """MwSt. je Nettozeile, so dass jede Satzgruppe exakt round(Netto * Satz) ergibt.
+
+    Gegenstueck zu ``verteile_mwst`` fuer Netto-Belege: erst je Zeile runden, den
+    Rundungsrest der Gruppe auf die betragsmaessig groesste Zeile legen.
+    """
+    zeilen = [MwstZeile(netto, round(netto * satz), satz) for netto, satz in nettozeilen]
+    for satz in {satz for _netto, satz in nettozeilen}:
+        indizes = [index for index, (_netto, zeilensatz) in enumerate(nettozeilen) if zeilensatz == satz]
+        ziel = round(sum(nettozeilen[index][0] for index in indizes) * satz)
+        rest = ziel - sum(zeilen[index].mwst_cents for index in indizes)
+        if rest:
+            groesste = max(indizes, key=lambda index: abs(nettozeilen[index][0]))
+            zeilen[groesste] = MwstZeile(zeilen[groesste].netto_cents, zeilen[groesste].mwst_cents + rest, satz)
+    return zeilen
+
+
+def summen_aus_nettozeilen(nettozeilen: list[tuple[int, float]]) -> tuple[int, int, list[MwstGruppe]]:
+    """(netto, mwst, gruppen) fuer gespeicherte Zeilen eines Netto-Belegs."""
+    gruppen = berechne_mwst_aufschluesselung(verteile_mwst_auf_netto(nettozeilen))
+    netto = sum(netto for netto, _satz in nettozeilen)
+    return netto, sum(gruppe.mwst_cents for gruppe in gruppen), gruppen
 
 
 def summen_aus_bruttozeilen(bruttozeilen: list[tuple[int, float]]) -> tuple[int, int, list[MwstGruppe]]:

@@ -10,7 +10,7 @@ from getraenkeladen_tool.services.excel_service import (
     build_invoice_workbook,
 )
 
-INPUT_DIR = Path("/Users/thomasrumel/Documents/Codex/2026-06-20/Input")
+INPUT_DIR = Path(__file__).resolve().parents[1] / "Input"
 
 
 def test_winklmeier_template_is_available():

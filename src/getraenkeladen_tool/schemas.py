@@ -24,6 +24,18 @@ class CustomerCreate(BaseModel):
     order_hint: str | None = None
     self_reporting: bool = False
     abo_active: bool = False
+    delivery_address: str | None = None
+    delivery_document_note: str | None = None
+    no_delivery_fee: bool = False
+    surcharge_label: str | None = None
+    surcharge_cents: int = Field(default=0, ge=0)
+    prices_net: bool = False
+    invoice_recipient_name: str | None = None
+    invoice_recipient_line2: str | None = None
+    buyer_reference: str | None = None
+    cost_center: str | None = None
+    supplier_number: str | None = None
+    order_reference_required: bool = False
     is_active: bool = True
     source_file: str | None = None
     source_row: int | None = None
@@ -50,6 +62,10 @@ class DocumentLineItem(BaseModel):
     # gilt fuer jede Position der volle Satz.
     vat_rate_percent: float = Field(default=DEFAULT_VAT_RATE_PERCENT, ge=0, le=100)
     product_id: int | None = None
+    # Vermerk rechts neben der Summe, z. B. "nicht lieferbar" (Christiane, 30.11.2026).
+    note: str | None = None
+    # Zwischenueberschrift (z. B. zweiter Lieferort "Showroom Parkring"): nur Text.
+    is_heading: bool = False
 
 
 class DepositReturnCreate(BaseModel):
@@ -75,6 +91,9 @@ class DocumentCreate(BaseModel):
     delivery_comment: str | None = None
     footer_text: str | None = None
     order_id: int | None = Field(default=None, gt=0)
+    # Bestellnummer des Kunden (BT-13); leer = die der Bestellung.
+    customer_order_reference: str | None = None
+    commission_number: str | None = None
 
 
 class OrderLineCreate(BaseModel):
@@ -94,6 +113,8 @@ class OrderCreate(BaseModel):
     delivery_date: str = Field(min_length=1)
     delivery_slot: str | None = None
     tour_area: str | None = None
+    customer_order_reference: str | None = None
+    commission_number: str | None = None
     status: str = "geplant"
     lines: list[OrderLineCreate] = Field(min_length=1)
     deposit_returns: list[DepositReturnCreate] = Field(default_factory=list)

@@ -175,12 +175,18 @@ def onboard_customer_from_sources(
         invoice_email=list_snapshot.invoice_email,
         payment_method=folder_snapshot.payment_method,
         next_contact_date=list_snapshot.next_contact_date,
-        delivery_notes=_join_notes(list_snapshot.delivery_notes, folder_snapshot.delivery_comment),
+        # Bemerkungen der Lieferkunden-Liste sind intern (Fahrer); der Hinweis aus der
+        # Kunden-Excel (D1) war auf dem Lieferschein gedruckt und bekommt sein eigenes Feld.
+        delivery_notes=list_snapshot.delivery_notes,
         opening_hours=list_snapshot.opening_hours,
         internal_notes=list_snapshot.internal_notes,
         source_file=folder_snapshot.source_file,
         source_row=list_snapshot.source_row,
     )
+    if folder_snapshot.delivery_comment:
+        # Nur setzen, wenn die Excel einen hat: ein gepflegter Hinweis bleibt sonst stehen.
+        payload = payload.model_copy(update={"delivery_document_note": folder_snapshot.delivery_comment})
+        payload.model_fields_set.add("delivery_document_note")
     customer, identity_issue = _find_existing_customer(session, list_snapshot)
     if customer is None:
         customer = create_customer(session, payload)
@@ -491,7 +497,8 @@ def _find_document_number(sheet) -> str | None:
     for row in sheet.iter_rows(min_row=1, max_row=12):
         for cell in row:
             text = _clean_text(cell.value)
-            if text and "re. nr" in text.lower():
+            # "Re. Nr." in alten Ordnerdateien, "Nr." in den vom Programm erzeugten.
+            if text and ("re. nr" in text.lower() or text.lower() in {"nr.", "nr"}):
                 value = sheet.cell(row=cell.row, column=cell.column + 1).value
                 return _clean_text(value)
     return None
@@ -736,11 +743,6 @@ def _persist_issue_once(session: Session, issue: OnboardingIssue) -> OnboardingI
         return existing
     session.add(issue)
     return issue
-
-
-def _join_notes(*values: str | None) -> str | None:
-    notes = [value for value in values if value]
-    return " | ".join(notes) if notes else None
 
 
 def _normalize_compare(value: str) -> str:

@@ -1,5 +1,6 @@
 from PySide6.QtWidgets import (
     QCheckBox,
+    QDoubleSpinBox,
     QTabBar,
     QFileDialog,
     QFormLayout,
@@ -124,6 +125,7 @@ class CustomerPanel(QWidget):
         self.address = QLineEdit()
         self.next_contact_date = DateInput()
         self.delivery_notes = QLineEdit()
+        self.delivery_notes.setPlaceholderText("für Fahrer und Tourliste, z. B. Kellerabgang links")
         self.phone = QLineEdit()
         self.phone.setPlaceholderText("z. B. 089 123456")
         self.contact_name = QLineEdit()
@@ -132,11 +134,41 @@ class CustomerPanel(QWidget):
         self.contact_email.setPlaceholderText("kontakt@kunde.de")
         self.invoice_email = QLineEdit()
         self.invoice_email.setPlaceholderText("rechnung@kunde.de (falls abweichend)")
+        # Rechnungsbezug (E-Rechnung, BT-44/51/10/19/29): nur fuer Kunden, die das verlangen.
+        self.invoice_recipient_name = QLineEdit()
+        self.invoice_recipient_name.setPlaceholderText("Firmierung laut Handelsregister, leer = Kundenname")
+        self.invoice_recipient_line2 = QLineEdit()
+        self.invoice_recipient_line2.setPlaceholderText("z. B. Rest der Firmierung oder Niederlassung")
+        self.buyer_reference = QLineEdit()
+        self.buyer_reference.setPlaceholderText("nur die Nummer, z. B. Kostenstelle 1234567890")
+        self.cost_center = QLineEdit()
+        self.cost_center.setPlaceholderText("nur die Nummer, ohne Leerzeichen")
+        self.supplier_number = QLineEdit()
+        self.supplier_number.setPlaceholderText("unsere Kreditoren-/Lieferantennummer beim Kunden")
+        self.order_reference_required = QCheckBox("Bestellnummer muss auf jeder Rechnung stehen")
         # Feste Auswahl, damit Fusstext und Faelligkeit sicher erkannt werden;
         # eine eigene Schreibweise (z. B. aus dem Import) bleibt erhalten.
         self.payment_method = ChoiceField(PAYMENT_METHOD_CHOICES, "Zahlart wählen")
         self.opening_hours = QLineEdit()
         self.opening_hours.setPlaceholderText("z. B. Mo-Fr 08:00-16:00")
+        # Abweichende Lieferanschrift: steht auf dem Lieferschein und der Ladeliste,
+        # die Rechnung geht weiter an die Adresse oben (kern/regeln/lieferanschrift).
+        self.delivery_address = QLineEdit()
+        self.delivery_address.setPlaceholderText("nur falls abweichend, z. B. Gutenbergstr. 5, 85716 Unterschleißheim")
+        self.delivery_document_note = QLineEdit()
+        self.delivery_document_note.setPlaceholderText("wird auf den Lieferschein gedruckt, z. B. 7.30-16 Uhr, II. Stock")
+        self.no_delivery_fee = QCheckBox("Zahlt keine Lieferpauschale")
+        # Gewerbekunde: Rechnung mit Netto-Preisen, MwSt. obendrauf (Beispiel Scott).
+        self.prices_net = QCheckBox("Preise netto, MwSt. obendrauf (Gewerbekunde)")
+        # Fester Zuschlag je Lieferung (z. B. Stockwerk) - kommt als aenderbare Belegzeile.
+        self.surcharge_label = QLineEdit()
+        self.surcharge_label.setPlaceholderText("z. B. Stockwerkszuschlag")
+        self.surcharge_amount = QDoubleSpinBox()
+        self.surcharge_amount.setRange(0, 999.99)
+        self.surcharge_amount.setDecimals(2)
+        self.surcharge_amount.setSuffix(" €")
+        self.surcharge_amount.setSpecialValueText("kein Zuschlag")
+        self.surcharge_amount.setAccessibleName("Betrag des Zuschlags je Lieferung")
         self.internal_notes = QLineEdit()
         self.internal_notes.setPlaceholderText("Interner Hinweis, nicht auf Belegen")
         # Rhythmus in Wochen wie in der Lieferkunden-Liste; 0 = Standard aus den Einstellungen.
@@ -213,7 +245,9 @@ class CustomerPanel(QWidget):
         anruf_column.addWidget(self.abo_active)
         form.addRow("Anrufliste", anruf_column)
         form.addRow("Hinweis bei Bestellung", self.order_hint)
-        form.addRow("Lieferhinweise", self.delivery_notes)
+        # Beide Lieferanweisungen zusammen, benannt wie im Lieferschein-Fenster.
+        form.addRow("Lieferhinweise (Fahrer, nicht gedruckt)", self.delivery_notes)
+        form.addRow("Hinweis auf Lieferschein (gedruckt)", self.delivery_document_note)
         edit_layout.addLayout(form)
 
         self.additional_details_button = QPushButton("Weitere Kundendaten")
@@ -232,9 +266,28 @@ class CustomerPanel(QWidget):
         additional_details_form.addRow("Kontakt-E-Mail", self.contact_email)
         additional_details_form.addRow("Rechnungs-E-Mail", self.invoice_email)
         additional_details_form.addRow("Öffnungszeiten", self.opening_hours)
+        delivery_title = QLabel("Lieferung")
+        delivery_title.setObjectName("cardSectionTitle")
+        additional_details_form.addRow(delivery_title)
+        additional_details_form.addRow("Lieferanschrift", self.delivery_address)
+        additional_details_form.addRow("Lieferpauschale", self.no_delivery_fee)
+        additional_details_form.addRow("Preise", self.prices_net)
+        surcharge_row = QHBoxLayout()
+        surcharge_row.addWidget(self.surcharge_label, 1)
+        surcharge_row.addWidget(self.surcharge_amount)
+        additional_details_form.addRow("Zuschlag je Lieferung", surcharge_row)
         additional_details_form.addRow("Interne Notizen", self.internal_notes)
         additional_details_form.addRow("Priorität", self.priority)
         additional_details_form.addRow("Abo", self.abo_note)
+        invoice_reference_title = QLabel("Angaben auf der Rechnung (E-Rechnung)")
+        invoice_reference_title.setObjectName("cardSectionTitle")
+        additional_details_form.addRow(invoice_reference_title)
+        additional_details_form.addRow("Rechnungsempfänger", self.invoice_recipient_name)
+        additional_details_form.addRow("Empfänger Zusatzzeile", self.invoice_recipient_line2)
+        additional_details_form.addRow("Käuferreferenz", self.buyer_reference)
+        additional_details_form.addRow("Kostenstelle", self.cost_center)
+        additional_details_form.addRow("Unsere Lieferantennr.", self.supplier_number)
+        additional_details_form.addRow("Bestellnummer", self.order_reference_required)
         edit_layout.addWidget(self.additional_details_content)
 
         self.new_button = self._button("newCustomerButton")
@@ -510,10 +563,17 @@ class CustomerPanel(QWidget):
             self.contact_name.setText(customer.contact_name or "")
             self.contact_email.setText(customer.contact_email or "")
             self.invoice_email.setText(customer.invoice_email or "")
+            self._set_invoice_reference_fields(customer)
             self.payment_method.setText(customer.payment_method or "")
             self.next_contact_date.set_iso_date(customer.next_contact_date)
             self.delivery_notes.setText(customer.delivery_notes or "")
             self.opening_hours.setText(customer.opening_hours or "")
+            self.delivery_address.setText(customer.delivery_address or "")
+            self.delivery_document_note.setText(customer.delivery_document_note or "")
+            self.no_delivery_fee.setChecked(bool(customer.no_delivery_fee))
+            self.prices_net.setChecked(bool(customer.prices_net))
+            self.surcharge_label.setText(customer.surcharge_label or "")
+            self.surcharge_amount.setValue((customer.surcharge_cents or 0) / 100)
             self.internal_notes.setText(customer.internal_notes or "")
             self.rhythm_weeks.setValue(customer.rhythm_weeks or 0)
             self.priority.setValue(customer.priority or 0)
@@ -654,10 +714,22 @@ class CustomerPanel(QWidget):
             contact_name=self.contact_name.text().strip() or None,
             contact_email=self.contact_email.text().strip() or None,
             invoice_email=self.invoice_email.text().strip() or None,
+            invoice_recipient_name=self.invoice_recipient_name.text().strip() or None,
+            invoice_recipient_line2=self.invoice_recipient_line2.text().strip() or None,
+            buyer_reference=self.buyer_reference.text().strip() or None,
+            cost_center=self.cost_center.text().strip() or None,
+            supplier_number=self.supplier_number.text().strip() or None,
+            order_reference_required=self.order_reference_required.isChecked(),
             payment_method=self.payment_method.text().strip() or None,
             next_contact_date=self.next_contact_date.iso_date() or None,
             delivery_notes=self.delivery_notes.text().strip() or None,
             opening_hours=self.opening_hours.text().strip() or None,
+            delivery_address=self.delivery_address.text().strip() or None,
+            delivery_document_note=self.delivery_document_note.text().strip() or None,
+            no_delivery_fee=self.no_delivery_fee.isChecked(),
+            prices_net=self.prices_net.isChecked(),
+            surcharge_label=self.surcharge_label.text().strip() or None,
+            surcharge_cents=round(self.surcharge_amount.value() * 100),
             internal_notes=self.internal_notes.text().strip() or None,
             rhythm_weeks=self.rhythm_weeks.value() or None,
             priority=self.priority.value() or None,
@@ -700,10 +772,17 @@ class CustomerPanel(QWidget):
         self.contact_name.clear()
         self.contact_email.clear()
         self.invoice_email.clear()
+        self._set_invoice_reference_fields(None)
         self.payment_method.setText("")
         self.next_contact_date.set_iso_date(None)
         self.delivery_notes.clear()
         self.opening_hours.clear()
+        self.delivery_address.clear()
+        self.delivery_document_note.clear()
+        self.no_delivery_fee.setChecked(False)
+        self.prices_net.setChecked(False)
+        self.surcharge_label.clear()
+        self.surcharge_amount.setValue(0)
         self.internal_notes.clear()
         self.rhythm_weeks.setValue(0)
         self.priority.setValue(0)
@@ -792,10 +871,22 @@ class CustomerPanel(QWidget):
             "contact_name": self.contact_name.text(),
             "contact_email": self.contact_email.text(),
             "invoice_email": self.invoice_email.text(),
+            "invoice_recipient_name": self.invoice_recipient_name.text(),
+            "invoice_recipient_line2": self.invoice_recipient_line2.text(),
+            "buyer_reference": self.buyer_reference.text(),
+            "cost_center": self.cost_center.text(),
+            "supplier_number": self.supplier_number.text(),
+            "order_reference_required": self.order_reference_required.isChecked(),
             "payment_method": self.payment_method.text(),
             "next_contact_date": self.next_contact_date.iso_date(),
             "delivery_notes": self.delivery_notes.text(),
             "opening_hours": self.opening_hours.text(),
+            "delivery_address": self.delivery_address.text(),
+            "delivery_document_note": self.delivery_document_note.text(),
+            "no_delivery_fee": self.no_delivery_fee.isChecked(),
+            "prices_net": self.prices_net.isChecked(),
+            "surcharge_label": self.surcharge_label.text(),
+            "surcharge_cents": round(self.surcharge_amount.value() * 100),
             "internal_notes": self.internal_notes.text(),
             "rhythm_weeks": self.rhythm_weeks.value(),
             "priority": self.priority.value(),
@@ -817,10 +908,22 @@ class CustomerPanel(QWidget):
             "contact_name": customer.contact_name or "",
             "contact_email": customer.contact_email or "",
             "invoice_email": customer.invoice_email or "",
+            "invoice_recipient_name": customer.invoice_recipient_name or "",
+            "invoice_recipient_line2": customer.invoice_recipient_line2 or "",
+            "buyer_reference": customer.buyer_reference or "",
+            "cost_center": customer.cost_center or "",
+            "supplier_number": customer.supplier_number or "",
+            "order_reference_required": bool(customer.order_reference_required),
             "payment_method": customer.payment_method or "",
             "next_contact_date": customer.next_contact_date or "",
             "delivery_notes": customer.delivery_notes or "",
             "opening_hours": customer.opening_hours or "",
+            "delivery_address": customer.delivery_address or "",
+            "delivery_document_note": customer.delivery_document_note or "",
+            "no_delivery_fee": bool(customer.no_delivery_fee),
+            "prices_net": bool(customer.prices_net),
+            "surcharge_label": customer.surcharge_label or "",
+            "surcharge_cents": customer.surcharge_cents or 0,
             "internal_notes": customer.internal_notes or "",
             "rhythm_weeks": customer.rhythm_weeks or 0,
             "priority": customer.priority or 0,
@@ -841,10 +944,22 @@ class CustomerPanel(QWidget):
         self.contact_name.setText(snapshot["contact_name"])
         self.contact_email.setText(snapshot["contact_email"])
         self.invoice_email.setText(snapshot["invoice_email"])
+        self.invoice_recipient_name.setText(snapshot.get("invoice_recipient_name", ""))
+        self.invoice_recipient_line2.setText(snapshot.get("invoice_recipient_line2", ""))
+        self.buyer_reference.setText(snapshot.get("buyer_reference", ""))
+        self.cost_center.setText(snapshot.get("cost_center", ""))
+        self.supplier_number.setText(snapshot.get("supplier_number", ""))
+        self.order_reference_required.setChecked(snapshot.get("order_reference_required", False))
         self.payment_method.setText(snapshot["payment_method"])
         self.next_contact_date.set_iso_date(snapshot["next_contact_date"])
         self.delivery_notes.setText(snapshot["delivery_notes"])
         self.opening_hours.setText(snapshot["opening_hours"])
+        self.delivery_address.setText(snapshot.get("delivery_address", ""))
+        self.delivery_document_note.setText(snapshot.get("delivery_document_note", ""))
+        self.no_delivery_fee.setChecked(snapshot.get("no_delivery_fee", False))
+        self.prices_net.setChecked(snapshot.get("prices_net", False))
+        self.surcharge_label.setText(snapshot.get("surcharge_label", ""))
+        self.surcharge_amount.setValue(snapshot.get("surcharge_cents", 0) / 100)
         self.internal_notes.setText(snapshot["internal_notes"])
         self.rhythm_weeks.setValue(snapshot["rhythm_weeks"])
         self.priority.setValue(snapshot["priority"])
@@ -853,6 +968,14 @@ class CustomerPanel(QWidget):
         self.self_reporting.setChecked(snapshot.get("self_reporting", False))
         self.abo_active.setChecked(snapshot.get("abo_active", False))
         self._set_additional_details_expanded(snapshot["additional_details_expanded"])
+
+    def _set_invoice_reference_fields(self, customer: Customer | None) -> None:
+        self.invoice_recipient_name.setText((customer.invoice_recipient_name if customer else None) or "")
+        self.invoice_recipient_line2.setText((customer.invoice_recipient_line2 if customer else None) or "")
+        self.buyer_reference.setText((customer.buyer_reference if customer else None) or "")
+        self.cost_center.setText((customer.cost_center if customer else None) or "")
+        self.supplier_number.setText((customer.supplier_number if customer else None) or "")
+        self.order_reference_required.setChecked(bool(customer.order_reference_required) if customer else False)
 
     def _set_additional_details_expanded(self, expanded: bool) -> None:
         self.additional_details_button.setChecked(expanded)
@@ -865,7 +988,18 @@ class CustomerPanel(QWidget):
                 customer.contact_name,
                 customer.contact_email,
                 customer.invoice_email,
+                customer.invoice_recipient_name,
+                customer.invoice_recipient_line2,
+                customer.buyer_reference,
+                customer.cost_center,
+                customer.supplier_number,
+                customer.order_reference_required,
                 customer.opening_hours,
+                customer.delivery_address,
+                customer.delivery_document_note,
+                customer.no_delivery_fee,
+                customer.prices_net,
+                customer.surcharge_cents,
                 customer.internal_notes,
             )
         )

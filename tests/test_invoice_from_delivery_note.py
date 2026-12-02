@@ -275,9 +275,9 @@ def test_summary_is_shown_before_creating_and_can_cancel(session, tmp_path, monk
     assert started == []
     assert "Lieferschein LS-SUM-1 für Cafe Nord" in summaries[0]
     assert "1 Positionen mit Menge" in summaries[0]
-    assert "Lieferpauschale 3,90 €" in summaries[0]
+    assert "Lieferpauschale 5,90 €" in summaries[0]
     # 2 x (12,99 Preis + 3,30 Pfand) + 3,90 Pauschale
-    assert "Gesamt: 36,48 €" in summaries[0]
+    assert "Gesamt: 38,48 €" in summaries[0]  # 5,90 statt 3,90 Pauschale
     assert "nicht erstellt" in panel.status_label.text()
 
 

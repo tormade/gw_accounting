@@ -658,14 +658,14 @@ def test_document_workflow_preview_uses_shared_core_calculation():
     source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
 
     assert "berechne_beleg" in source
-    assert "lieferpauschale_aktiv=self._delivery_fee_enabled()" in source
-    assert "lieferpauschale_cents=self._delivery_fee_cents()" in source
+    # Vorschau ueber denselben Parameterbau wie der Beleg (auch Netto-Kunden).
+    assert "self._vorschau_parameter(self._delivery_fee_enabled(), self._delivery_fee_cents())" in source
 
 
 def test_document_workflow_uses_clearer_deposit_and_delivery_fee_labels():
     source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
 
-    assert 'DOCUMENT_LINE_COLUMNS = ("Artikel", "Menge", "Preis je Stück €", "Pfand je Stück €", "Summe €")' in source
+    assert 'DOCUMENT_LINE_COLUMNS = ("Artikel", "Menge", "Preis je Stück €", "Pfand je Stück €", "Summe €", "Vermerk")' in source
     assert "Je Pfandstufe nur die Anzahl eintippen." in source
     assert 'QCheckBox("Lieferpauschale berechnen")' in source
     assert "Nur Beleg-Korrektur" in source

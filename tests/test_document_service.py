@@ -8,7 +8,7 @@ from getraenkeladen_tool.schemas import CustomerCreate, DepositReturnCreate, Doc
 from getraenkeladen_tool.services.customer_service import create_customer
 from getraenkeladen_tool.services.document_service import create_document, latest_invoice_number
 
-INPUT_DIR = Path("/Users/thomasrumel/Documents/Codex/2026-06-20/Input")
+INPUT_DIR = Path(__file__).resolve().parents[1] / "Input"
 
 
 def test_document_outputs_use_shared_core_calculation():

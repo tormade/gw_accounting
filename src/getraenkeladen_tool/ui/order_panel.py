@@ -221,6 +221,14 @@ class OrderPanel(QWidget):
         self.order_number_hint = NumberSuggestionHint(self.order_number)
         self.order_number.setPlaceholderText("z. B. 2606196 oder LS-3001")
         self.order_number.setMaximumWidth(520)
+        # Bestellnummer des Kunden (BT-13) - nicht unsere eigene Nummer oben.
+        self.customer_order_reference = QLineEdit()
+        self.customer_order_reference.setPlaceholderText("nur die Nummer, z. B. 8123456 oder BE11-123456")
+        self.customer_order_reference.setMaximumWidth(520)
+        # Kommissionsnummer des Kunden (z. B. WISAG), steht auf Lieferschein und Rechnung.
+        self.commission_number = QLineEdit()
+        self.commission_number.setPlaceholderText("nur die Nummer, z. B. 7837125502")
+        self.commission_number.setMaximumWidth(520)
         self.suggest_order_number_button = self._button("suggestOrderNumberButton")
         self.suggest_order_number_button.setFixedWidth(
             max(130, self.suggest_order_number_button.sizeHint().width())
@@ -378,6 +386,8 @@ class OrderPanel(QWidget):
         order_number_row.addStretch()
         more_form.addRow("Bestellnummer", order_number_row)
         more_form.addRow("", self.order_number_hint)
+        more_form.addRow("Bestellnr. des Kunden", self.customer_order_reference)
+        more_form.addRow("Komm.-Nr. des Kunden", self.commission_number)
         more_layout.addLayout(more_form)
         customer_actions = QHBoxLayout()
         customer_actions.addWidget(self.refresh_data_button)
@@ -635,6 +645,8 @@ class OrderPanel(QWidget):
         self.linked_documents_label.set_links(None, [])
         self._set_mode_title("Neue Bestellung")
         self.order_number.clear()
+        self.customer_order_reference.clear()
+        self.commission_number.clear()
         self.order_number_hint.set_suggestion(None)
         self.delivery_date.set_iso_date(date.today().isoformat())
         self.delivery_slot.setCurrentText("")
@@ -1057,6 +1069,8 @@ class OrderPanel(QWidget):
                 order_date=self.delivery_date.iso_date() or "ohne-datum",
                 delivery_date=self.delivery_date.iso_date() or "ohne-datum",
                 delivery_slot=self.delivery_slot.currentText() or None,
+                customer_order_reference=self.customer_order_reference.text().strip() or None,
+                commission_number=self.commission_number.text().strip() or None,
                 lines=order_lines,
                 deposit_returns=self._deposit_returns_from_table(),
             )
@@ -1215,6 +1229,8 @@ class OrderPanel(QWidget):
             self.customer_select.current_value(),
             self.delivery_date.iso_date(),
             self.delivery_slot.currentText(),
+            self.customer_order_reference.text().strip(),
+            self.commission_number.text().strip(),
             table_rows(self.order_lines_table),
             table_rows(self.deposit_returns_table),
         )
@@ -1254,6 +1270,8 @@ class OrderPanel(QWidget):
         self.current_order_status = order.status
         self._loaded_order_state = order_fingerprint(order)
         self.order_number.setText(order.order_number)
+        self.customer_order_reference.setText(order.customer_order_reference or "")
+        self.commission_number.setText(order.commission_number or "")
         self.customer_select.select_value(order.customer_id)
         self.delivery_date.set_iso_date(order.delivery_date)
         self.delivery_slot.setCurrentText(order.delivery_slot or "")
@@ -1300,6 +1318,9 @@ class OrderPanel(QWidget):
         self.update_document_action_state()
         self._set_mode_title(f"Kopie aus Bestellung {original_number}")
         self.order_number.clear()
+        # Eine neue Lieferung hat beim Kunden eine neue Bestellnummer.
+        self.customer_order_reference.clear()
+        self.commission_number.clear()
         self.delivery_date.set_iso_date(date.today().isoformat())
         self._prefill_order_number()
         self.open_order_dialog(f"Bestellung aus {original_number} kopieren")
@@ -1375,6 +1396,8 @@ class OrderPanel(QWidget):
         """Berechnete Bestellungen nur ansehen: sonst laufen Bestellung und Rechnung auseinander."""
         for widget in (
             self.order_number,
+            self.customer_order_reference,
+            self.commission_number,
             self.suggest_order_number_button,
             self.customer_select,
             self.delivery_date,

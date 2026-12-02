@@ -12,6 +12,7 @@ die rote Seitenleiste. Die abgelegten Lieferschein-PDFs behalten den Briefbogen.
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 from pypdf import PdfWriter
 from reportlab.lib import colors
@@ -22,6 +23,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..kern.regeln.lieferanschrift import abweichende_lieferanschrift
 from ..models import Document, DocumentLine
 from .belegausgabe_service import beleg_ausgeben
 from .e_invoice_service import split_address
@@ -53,8 +55,16 @@ def delivery_notes_for_day(session: Session, target_date: str) -> list[Document]
     )
 
 
+def _stop_address(document: Document) -> str:
+    """Wohin der Fahrer faehrt: die Lieferanschrift des Lieferscheins, sonst die Kundenanschrift."""
+    if document.customer_name:
+        return document.delivery_address or document.customer_address or ""
+    customer = document.customer
+    return abweichende_lieferanschrift(customer.address, customer.delivery_address) or customer.address or ""
+
+
 def _postcode_and_city(document: Document) -> tuple[str, str]:
-    address = (document.customer_address if document.customer_name else document.customer.address) or ""
+    address = _stop_address(document)
     _street, postcode, city = split_address(address)
     return (postcode or "99999", (city or "").lower())
 
@@ -128,7 +138,7 @@ def _write_loading_list(
     stop_rows = [["#", "Zeit", "Kunde / Anschrift", "Lieferschein", "Hinweis"]]
     for number, document in enumerate(documents, start=1):
         name = document.customer_name or document.customer.name
-        address = (document.customer_address if document.customer_name else document.customer.address) or ""
+        address = _stop_address(document)
         phone = document.customer.phone or ""
         contact = f"<b>{name}</b><br/>{address}" + (f"<br/>Tel. {phone}" if phone else "")
         stop_rows.append(
@@ -137,9 +147,9 @@ def _write_loading_list(
                 (document.delivery_slot or "").capitalize(),
                 Paragraph(contact, normal),
                 document.document_number,
-                # Hinweis vom Lieferschein, sonst der Lieferhinweis des Kunden - die
+                # Hinweis vom Lieferschein und der interne Lieferhinweis des Kunden - die
                 # Ladeliste ist nur fuer den Fahrer (Bedienbarkeits-Test 2026-10-17, A7).
-                Paragraph(document.delivery_comment or document.customer.delivery_notes or "", normal),
+                Paragraph(_fahrerhinweis(document.delivery_comment, document.customer.delivery_notes), normal),
             ]
         )
     story.append(_table(stop_rows, [width * scale for width in (8 * mm, 22 * mm, 72 * mm, 32 * mm, 38 * mm)]))
@@ -171,3 +181,13 @@ def _german(iso_date: str) -> str:
         return date.fromisoformat(iso_date).strftime("%d.%m.%Y")
     except ValueError:
         return iso_date
+
+
+def _fahrerhinweis(lieferschein_hinweis: str | None, lieferhinweise: str | None) -> str:
+    """Beide Hinweise fuer den Fahrer, gleicher Text nur einmal (01.12.2026)."""
+    teile: list[str] = []
+    for text in (lieferschein_hinweis, lieferhinweise):
+        text = (text or "").strip()
+        if text and text.casefold() not in (teil.casefold() for teil in teile):
+            teile.append(escape(text))
+    return "<br/>".join(teile)

@@ -14,3 +14,6 @@ Kunden/
 tmp/screenshots/
 Tagesdruck/
 tmp/anleitung/
+# Echte Kundendaten (Beispiel-Excel fuer Golden-Tests) und erzeugte Mail-Entwuerfe
+Input/
+Mail-Entwürfe/

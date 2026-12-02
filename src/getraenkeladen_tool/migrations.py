@@ -380,6 +380,62 @@ def migration_15_kundenordner_windowstauglich(connection) -> None:
             )
 
 
+def migration_16_rechnungsbezug(connection) -> None:
+    """Referenzfelder fuer die E-Rechnung (BT-10/13/19/29/44/51) an Kunde, Bestellung, Beleg."""
+    _add_columns(
+        connection,
+        "customers",
+        {
+            "invoice_recipient_name": "VARCHAR(200)",
+            "invoice_recipient_line2": "VARCHAR(200)",
+            "buyer_reference": "VARCHAR(100)",
+            "cost_center": "VARCHAR(100)",
+            "supplier_number": "VARCHAR(100)",
+            "order_reference_required": "BOOLEAN DEFAULT 0 NOT NULL",
+        },
+    )
+    _add_columns(connection, "orders", {"customer_order_reference": "VARCHAR(100)"})
+    _add_columns(
+        connection,
+        "documents",
+        {
+            "invoice_recipient_name": "VARCHAR(200)",
+            "invoice_recipient_line2": "VARCHAR(200)",
+            "buyer_reference": "VARCHAR(100)",
+            "customer_order_reference": "VARCHAR(100)",
+            "cost_center": "VARCHAR(100)",
+            "supplier_number": "VARCHAR(100)",
+        },
+    )
+
+
+def migration_17_lieferanschrift(connection) -> None:
+    """Abweichende Lieferanschrift und Lieferschein-Hinweis am Kunden, Snapshot am Beleg."""
+    _add_columns(connection, "customers", {"delivery_address": "TEXT", "delivery_document_note": "TEXT"})
+    _add_columns(connection, "documents", {"delivery_address": "TEXT"})
+
+
+def migration_18_winklmeier_feedback(connection) -> None:
+    """Feedback 30.11.2026: Pauschale, Netto-Preise, Zuschlag, Komm.-Nr. und Vermerk.
+
+    Eigener Stand, weil Stand 17 auf echten Datenbanken schon lief, bevor diese
+    Spalten dazukamen. ``_add_columns`` ueberspringt Vorhandenes.
+    """
+    _add_columns(
+        connection,
+        "customers",
+        {
+            "no_delivery_fee": "BOOLEAN DEFAULT 0 NOT NULL",
+            "prices_net": "BOOLEAN DEFAULT 0 NOT NULL",
+            "surcharge_label": "VARCHAR(100)",
+            "surcharge_cents": "INTEGER DEFAULT 0 NOT NULL",
+        },
+    )
+    _add_columns(connection, "document_lines", {"note": "TEXT"})
+    _add_columns(connection, "documents", {"commission_number": "VARCHAR(100)", "prices_net": "BOOLEAN DEFAULT 0 NOT NULL"})
+    _add_columns(connection, "orders", {"commission_number": "VARCHAR(100)"})
+
+
 def _add_columns(connection, table: str, columns: dict[str, str]) -> None:
     if table not in set(inspect(connection).get_table_names()):
         return
@@ -405,6 +461,9 @@ MIGRATIONS = (
     migration_13_teilbezahlt_ohne_zahlung,
     migration_14_selbstmelder_und_abo,
     migration_15_kundenordner_windowstauglich,
+    migration_16_rechnungsbezug,
+    migration_17_lieferanschrift,
+    migration_18_winklmeier_feedback,
 )
 
 

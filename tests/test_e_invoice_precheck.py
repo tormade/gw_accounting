@@ -86,5 +86,5 @@ def test_invoice_summary_lists_the_e_invoice_hints(session, tmp_path, monkeypatc
     monkeypatch.setattr(panel, "confirm_document_summary", lambda summary: summaries.append(summary) or False)
     panel._confirm_before_creation(panel._document_creation_request({"excel", "pdf"}))
 
-    assert "Hinweise zur E-Rechnung" in summaries[0]
+    assert "Hinweise zur Rechnung" in summaries[0]
     assert "PLZ und Ort" in summaries[0]

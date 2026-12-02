@@ -12,7 +12,7 @@ from getraenkeladen_tool.services.onboarding_service import onboard_customer_fro
 from getraenkeladen_tool.services.order_service import create_order, create_order_delivery_order, create_order_invoice
 
 
-INPUT_DIR = Path("/Users/thomasrumel/Documents/Codex/2026-06-20/Input")
+INPUT_DIR = Path(__file__).resolve().parents[1] / "Input"
 
 
 @pytest.mark.echte_daten

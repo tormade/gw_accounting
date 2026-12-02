@@ -15,6 +15,7 @@ from ..kern.regeln import status as status_regeln
 from ..models import Document, Order
 from .belegausgabe_service import beleg_ausgeben
 from .document_archive_service import document_totals
+from .document_service import bestellnummer_hinweis
 from .number_suggestion_service import suggest_document_number
 from .order_service import create_order_invoice, delivery_note_content, delivery_note_matches_order
 from .schreibsperre import schreibsperre
@@ -49,7 +50,11 @@ def sammel_vorschau(session: Session, delivery_note_ids: list[int]) -> list[Samm
                 reason = "neuerer Lieferschein vorhanden – einzeln abrechnen"
             elif not delivery_note_matches_order(content, order):
                 reason = "Bestellung nach dem Lieferschein geändert – einzeln abrechnen"
-        hint = "" if (note.customer.payment_method or "").strip() else "Zahlart fehlt"
+        hints = [] if (note.customer.payment_method or "").strip() else ["Zahlart fehlt"]
+        order_hint = bestellnummer_hinweis(note.customer, order)
+        if order_hint:
+            hints.append("Bestellnummer fehlt")
+        hint = ", ".join(hints)
         proposals.append(
             SammelVorschlag(note.id, note.order_id, note.document_number, name, totals.get(note.id, 0), not reason, reason, hint)
         )

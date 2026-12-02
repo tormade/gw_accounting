@@ -36,7 +36,7 @@ def test_delivery_note_pdf_shows_the_deposit_stages_for_the_driver(tmp_path):
     text = _pdf_text(target)
     stellen = [text.index(betrag) for betrag in ("-3,10 €", "-4,50 €", "-1,50 €")]
     assert stellen == sorted(stellen), "Reihenfolge wie vorgegeben"
-    assert "Leergut zurück" in text
+    assert "Pfandrückgabe" in text
 
 
 def test_known_return_fills_its_stage_row(tmp_path):
@@ -50,10 +50,18 @@ def test_known_return_fills_its_stage_row(tmp_path):
     assert "-4,50 €" in text and "-1,50 €" in text
 
 
-def test_invoice_pdf_lists_only_actual_returns(tmp_path):
+def test_invoice_pdf_prints_the_stages_too(tmp_path):
+    # Christiane (30.11.2026): Auch auf der Rechnung stehen die Pfandsaetze vorgedruckt.
     target = tmp_path / "re.pdf"
     build_document_pdf(target, "Rechnung", "Gasthof Zur Linde", "RE-1", LINES, deposit_returns=[],
                        document_date="2026-11-08", deposit_stages=STUFEN)
+    assert "-4,50 €" in _pdf_text(target)
+
+
+def test_invoice_pdf_without_stages_lists_only_actual_returns(tmp_path):
+    target = tmp_path / "re.pdf"
+    build_document_pdf(target, "Rechnung", "Gasthof Zur Linde", "RE-1", LINES, deposit_returns=[],
+                       document_date="2026-11-08")
     assert "-4,50 €" not in _pdf_text(target)
 
 

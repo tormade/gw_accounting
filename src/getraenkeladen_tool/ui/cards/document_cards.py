@@ -16,6 +16,7 @@ from ...kern.regeln import begriffe
 from ...kern.regeln import status as status_regeln
 from ...services.belegausgabe_service import beleg_ausgeben
 from ...services.druck_service import DRUCK_ORDNER, beleg_drucken
+from ...services.rechnungsmail_service import MAIL_ORDNER, rechnungsmail_entwurf
 from ...services.settings_service import get_auto_outputs
 from ...services.document_service import cancel_invoice
 from ...services.document_view_service import STATUS_LABELS, document_card_data
@@ -157,6 +158,27 @@ class DocumentCard(ObjectCard):
     def open_excel(self) -> None:
         self._output_and_open("excel")
 
+    def send_by_mail(self) -> None:
+        """Mail-Entwurf mit der Rechnungs-PDF im Mailprogramm oeffnen (nichts wird gesendet)."""
+        if self.data is None or self.session_factory is None:
+            return
+        session = self.session_factory()
+        try:
+            path = rechnungsmail_entwurf(
+                session,
+                self.data.document_id,
+                ziel_ordner=getattr(self, "mail_dir", MAIL_ORDNER),
+                datev_upload_dir=getattr(self, "datev_upload_dir", None),
+            )
+        except Exception as error:  # noqa: BLE001 - Meldung statt Absturz
+            report(self, f"Mail-Entwurf konnte nicht angelegt werden: {error}", "error")
+            return
+        finally:
+            session.close()
+        self._open_file(str(path))
+        report(self, "Mail-Entwurf geöffnet – bitte prüfen und im Mailprogramm senden.")
+        self.reload()
+
     def _output_and_open(self, asset: str) -> None:
         """Belegausgabe: vorhandene Datei oeffnen, sonst aus dem Beleg erzeugen und oeffnen."""
         if self.data is None or self.session_factory is None:
@@ -191,6 +213,8 @@ class InvoiceCard(DocumentCard):
         bar.add_action("paid", "Als bezahlt markieren", self.mark_paid, icon_name="ok")
         bar.add_separator()
         _add_print_actions(bar, self)
+        # Christiane (30.11.2026): Rechnung per Mail - Entwurf mit PDF, gesendet wird von Hand.
+        bar.add_action("mail", "Per E-Mail", self.send_by_mail, icon_name="mail")
         bar.add_action("excel", "Als Excel", self.open_excel, icon_name="excel")
         bar.add_action("order", "Zur Bestellung", self.open_order, icon_name="bestellung")
         bar.add_separator()

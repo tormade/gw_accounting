@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..kern.regeln import begriffe
-from ..kern.regeln.beleg import summen_aus_bruttozeilen
+from ..kern.regeln.beleg import summen_aus_bruttozeilen, summen_aus_nettozeilen
 from ..kern.regeln.fortschritt import Schritt, naechster_schritt_text, vorgangs_fortschritt
 from ..models import DEFAULT_VAT_RATE_PERCENT, Document, DocumentLine, OpenItem, Order
 from .document_event_service import describe_event, list_document_events
@@ -152,7 +152,7 @@ STATUS_LABELS = {
 }
 
 
-def snapshot_totals(snapshot: list[DocumentLine]) -> tuple[int, int, list]:
+def snapshot_totals(snapshot: list[DocumentLine], preise_netto: bool = False) -> tuple[int, int, list]:
     """(brutto, netto, MwSt.-Gruppen) eines Belegs aus seinen gespeicherten Zeilen.
 
     Dasselbe Rechenergebnis wie PDF und E-Rechnung (Rundungsrest verteilt, je Satz).
@@ -160,10 +160,12 @@ def snapshot_totals(snapshot: list[DocumentLine]) -> tuple[int, int, list]:
     summary = next((line for line in snapshot if line.line_type == "summary"), None)
     positions = [line for line in snapshot if line.line_type != "summary"]
     brutto = summary.total_cents if summary is not None else sum(line.total_cents for line in positions)
-    netto, _mwst, gruppen = summen_aus_bruttozeilen(
-        [(line.total_cents, (line.vat_rate_percent or DEFAULT_VAT_RATE_PERCENT) / 100) for line in positions]
-        or [(brutto, DEFAULT_VAT_RATE_PERCENT / 100)]
-    )
+    zeilen = [(line.total_cents, (line.vat_rate_percent or DEFAULT_VAT_RATE_PERCENT) / 100) for line in positions]
+    if preise_netto:
+        # Netto-Beleg: Zeilen sind netto, die Summenzeile traegt schon das Brutto.
+        netto, _mwst, gruppen = summen_aus_nettozeilen(zeilen)
+        return brutto, netto, gruppen
+    netto, _mwst, gruppen = summen_aus_bruttozeilen(zeilen or [(brutto, DEFAULT_VAT_RATE_PERCENT / 100)])
     return brutto, netto, gruppen
 
 
@@ -182,7 +184,7 @@ def document_card_data(session: Session, document_id: int, today: str | None = N
         for line in snapshot
         if line.line_type != "summary"
     ]
-    brutto, netto, gruppen = snapshot_totals(snapshot)
+    brutto, netto, gruppen = snapshot_totals(snapshot, bool(document.prices_net))
     order = session.get(Order, document.order_id) if document.order_id is not None else None
     customer = document.customer
 

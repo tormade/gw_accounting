@@ -340,3 +340,38 @@ def test_migration_makes_stored_customer_folders_valid_on_windows(tmp_path: Path
     folders = dict(connection.execute("SELECT name, folder_path FROM customers").fetchall())
     connection.close()
     assert folders == {"Design >S<": "Kunden/Design -S-", "Cafe Nord": "Kunden/Cafe Nord"}
+
+
+def test_feedback_spalten_kommen_auch_wenn_stand_17_schon_lief(tmp_path: Path):
+    """Echte Datenbank vom 30.11.2026: Stand 17 lief, als er nur die Lieferanschrift kannte."""
+    config = AppConfig(base_dir=tmp_path)
+    bootstrap_database(config)
+    connection = sqlite3.connect(config.database_path)
+    for table, column in [
+        ("customers", "no_delivery_fee"),
+        ("customers", "prices_net"),
+        ("customers", "surcharge_label"),
+        ("customers", "surcharge_cents"),
+        ("document_lines", "note"),
+        ("documents", "commission_number"),
+        ("documents", "prices_net"),
+        ("orders", "commission_number"),
+    ]:
+        connection.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    connection.execute("DELETE FROM schema_version")
+    connection.execute("INSERT INTO schema_version (version) VALUES (17)")
+    connection.commit()
+    connection.close()
+
+    bootstrap_database(config)
+
+    connection = sqlite3.connect(config.database_path)
+    customers = {row[1] for row in connection.execute("PRAGMA table_info(customers)")}
+    documents = {row[1] for row in connection.execute("PRAGMA table_info(documents)")}
+    orders = {row[1] for row in connection.execute("PRAGMA table_info(orders)")}
+    lines = {row[1] for row in connection.execute("PRAGMA table_info(document_lines)")}
+    connection.close()
+    assert {"no_delivery_fee", "prices_net", "surcharge_label", "surcharge_cents"} <= customers
+    assert {"commission_number", "prices_net"} <= documents
+    assert "commission_number" in orders
+    assert "note" in lines

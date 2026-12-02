@@ -472,7 +472,7 @@ def _document_number_from_cells(rows: list[tuple]) -> str | None:
     for row in rows:
         for index, value in enumerate(row):
             text = str(value).strip() if value is not None else ""
-            if text.lower().replace(" ", "") in {"re.nr.", "renr.", "renr", "lsnr.", "lsnr"}:
+            if text.lower().replace(" ", "") in {"nr.", "nr", "re.nr.", "renr.", "renr", "lsnr.", "lsnr"}:
                 for neighbor in row[index + 1 : index + 4]:
                     if neighbor not in (None, ""):
                         return str(neighbor).strip()

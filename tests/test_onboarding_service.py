@@ -13,7 +13,7 @@ from getraenkeladen_tool.services.master_data_import_service import import_maste
 from getraenkeladen_tool.services.checklist_service import resolve_price_mismatch
 
 
-INPUT_DIR = Path("/Users/thomasrumel/Documents/Codex/2026-06-20/Input")
+INPUT_DIR = Path(__file__).resolve().parents[1] / "Input"
 
 
 def test_agent_instructions_and_progress_queue_capture_onboarding_loop():
@@ -368,3 +368,41 @@ def test_unknown_customer_stays_unmatched(session):
 
     assert found is None
     assert issue is None
+
+
+@pytest.mark.echte_daten
+def test_gedruckter_excel_hinweis_wird_hinweis_auf_lieferschein(session):
+    """Der Hinweis aus der Kunden-Excel (D1) war gedruckt: er gehoert ins Feld
+    "Hinweis auf Lieferschein", nicht zu den internen Lieferhinweisen (01.12.2026)."""
+    import_master_data_from_folder(session, INPUT_DIR)
+
+    result = onboard_customer_from_sources(
+        session,
+        customer_name="Metzgerei Karl",
+        customer_list_path=INPUT_DIR / "Lieferkunden Liste.xlsx",
+        workbook_path=INPUT_DIR / "_ LS 0525 Metzgerei Karl .xlsx",
+    )
+
+    assert result.customer.delivery_document_note == "bis13Uhr und ab 15 Uhr"
+    assert "bis13Uhr" not in (result.customer.delivery_notes or "")
+
+
+@pytest.mark.echte_daten
+def test_excel_ohne_hinweis_loescht_gepflegten_hinweis_nicht(session):
+    import_master_data_from_folder(session, INPUT_DIR)
+    first = onboard_customer_from_sources(
+        session,
+        customer_name="Metzgerei Karl",
+        customer_list_path=INPUT_DIR / "Lieferkunden Liste.xlsx",
+        workbook_path=INPUT_DIR / "_ RE 0525 Metzgerei Karl .xlsx",
+    )
+    first.customer.delivery_document_note = "Hintereingang"
+    session.commit()
+
+    again = onboard_customer_from_sources(
+        session,
+        customer_name="Metzgerei Karl",
+        customer_list_path=INPUT_DIR / "Lieferkunden Liste.xlsx",
+        workbook_path=INPUT_DIR / "_ RE 0525 Metzgerei Karl .xlsx",
+    )
+    assert again.customer.delivery_document_note == "Hintereingang"

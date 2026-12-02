@@ -46,6 +46,7 @@ class DateiBelegAusgabe:
         fusstext: str | None,
         vorlage: Path | None,
         pfand_vordruck: tuple[int, ...] = (),
+        preise_netto: bool = False,
     ) -> None:
         if belegart in RECHNUNGSARTIGE:
             build_invoice_workbook(
@@ -60,6 +61,7 @@ class DateiBelegAusgabe:
                 invoice_footer_text=fusstext,
                 source_workbook_path=vorlage,
                 document_title=belegart,
+                preise_netto=preise_netto,
             )
             return
         build_delivery_note_workbook(
@@ -75,6 +77,7 @@ class DateiBelegAusgabe:
             footer_text=fusstext,
             source_workbook_path=vorlage,
             deposit_stages=pfand_vordruck,
+            preise_netto=preise_netto,
         )
 
     def schreibe_pdf(
@@ -99,6 +102,9 @@ class DateiBelegAusgabe:
         lieferdatum: str | None = None,
         girocode_konto=None,
         pfand_vordruck: tuple[int, ...] = (),
+        rechnungsbezug=None,
+        kopfangaben: tuple[str, ...] | None = None,
+        preise_netto: bool = False,
     ) -> None:
         # Eingebettete Schriften nur, wenn die E-Rechnung tatsaechlich folgt: PDF/A-3
         # verlangt sie, alle anderen Belege bleiben bei der Standardschrift.
@@ -120,6 +126,9 @@ class DateiBelegAusgabe:
             delivery_date=lieferdatum,
             girocode_konto=girocode_konto,
             deposit_stages=pfand_vordruck,
+            rechnungsbezug=rechnungsbezug if belegart in RECHNUNGSARTIGE else None,
+            kopfangaben=kopfangaben,
+            preise_netto=preise_netto,
         )
         if e_rechnung_folgt:
             e_invoice_service.build_and_embed_invoice(
@@ -142,4 +151,6 @@ class DateiBelegAusgabe:
                 bezug=bezug,
                 zahlart=zahlart,
                 lieferdatum=lieferdatum,
+                rechnungsbezug=rechnungsbezug,
+                preise_netto=preise_netto,
             )

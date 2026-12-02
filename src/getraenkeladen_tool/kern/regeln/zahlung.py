@@ -9,6 +9,7 @@ from datetime import date, timedelta
 
 
 SEPA_FUSSTEXT = "Rechnungsbetrag wird per Sepa Basis Lastschrift Mandat eingezogen."
+BAR_FUSSTEXT = "Rechnungsbetrag bar erhalten am"
 UEBERWEISUNG_ZAHLUNGSZIEL_TAGE = 7
 RECHNUNG = "Rechnung"
 
@@ -16,6 +17,10 @@ RECHNUNG = "Rechnung"
 def ist_ueberweisung(zahlart: str | None) -> bool:
     normalisiert = (zahlart or "").lower().replace("ü", "ue")
     return "ueberweisung" in normalisiert
+
+
+def ist_bar(zahlart: str | None) -> bool:
+    return (zahlart or "").strip().lower().startswith("bar")
 
 
 def ist_sepa(zahlart: str | None) -> bool:
@@ -62,6 +67,13 @@ def fusstext(
         return "Bitte überweisen Sie den Rechnungsbetrag."
     if ist_sepa(zahlart):
         return SEPA_FUSSTEXT
+    if ist_bar(zahlart):
+        # Christianes Barzahler-Rechnung: keine eigene Quittung mehr, der Satz bestaetigt
+        # den Empfang. Datum = Rechnungsdatum (= Lieferdatum, an dem der Fahrer kassiert).
+        try:
+            return f"{BAR_FUSSTEXT} {_deutsches_datum(belegdatum)}"
+        except ValueError:
+            return BAR_FUSSTEXT
     return None
 
 

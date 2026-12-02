@@ -20,7 +20,7 @@ def test_document_workflow_offers_visible_change_order_action_after_selection(mo
     selected_order = SimpleNamespace(
         id=17,
         order_number="BEST-17",
-        customer=SimpleNamespace(name="Cafe Nord"),
+        customer=SimpleNamespace(name="Cafe Nord", delivery_document_note=None),
         delivery_date="2026-07-09",
         lines=[SimpleNamespace(product_name="Wasser", quantity=2, unit_price_cents=700, deposit_cents=330, price_is_override=False, product=None)],
         deposit_returns=[SimpleNamespace(name="Pfand 3,10 EUR", quantity=1, deposit_cents=310)],

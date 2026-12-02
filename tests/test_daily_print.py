@@ -116,3 +116,48 @@ def test_overview_prints_today(session, tmp_path, monkeypatch):
     panel.print_today()
 
     assert opened and opened[0].name == f"Tagesdruck_{date.today().isoformat()}.pdf"
+
+
+def test_tourliste_zeigt_gedruckten_und_internen_hinweis(session, tmp_path):
+    """Fahrer brauchen beides: den Hinweis vom Lieferschein und die internen Lieferhinweise."""
+    first, _second = _customers(session, tmp_path)
+    first.delivery_notes = "Kellerabgang links"
+    session.commit()
+    create_document(
+        session,
+        DocumentCreate(
+            customer_id=first.id,
+            document_type="Lieferschein",
+            document_number="LS-H1",
+            delivery_date="2026-10-16",
+            delivery_comment="Nur vormittags",
+            line_items=[DocumentLineItem(name="Wasser 12x0,7", quantity=2, unit_price_cents=1000)],
+        ),
+        assets=set(),
+    )
+
+    path = build_daily_print(session, "2026-10-16", tmp_path / "Tagesdruck")
+    text = "".join(PdfReader(path).pages[0].extract_text().split())  # Spalte bricht um
+    assert "Nurvormittags" in text and "Kellerabganglinks" in text
+
+
+def test_tourliste_nennt_gleichen_hinweis_nur_einmal(session, tmp_path):
+    first, _second = _customers(session, tmp_path)
+    first.delivery_notes = "Nur vormittags"
+    session.commit()
+    create_document(
+        session,
+        DocumentCreate(
+            customer_id=first.id,
+            document_type="Lieferschein",
+            document_number="LS-H2",
+            delivery_date="2026-10-16",
+            delivery_comment="Nur vormittags",
+            line_items=[DocumentLineItem(name="Wasser 12x0,7", quantity=2, unit_price_cents=1000)],
+        ),
+        assets=set(),
+    )
+
+    path = build_daily_print(session, "2026-10-16", tmp_path / "Tagesdruck")
+    text = "".join(page.extract_text() for page in PdfReader(path).pages[:1])
+    assert text.count("Nur vormittags") == 1

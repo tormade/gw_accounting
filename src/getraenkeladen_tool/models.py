@@ -30,6 +30,20 @@ class Customer(Base):
     next_contact_date: Mapped[str | None] = mapped_column(String(20), nullable=True)
     delivery_notes: Mapped[str | None] = mapped_column(Text(), nullable=True)
     opening_hours: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    # Abweichende Lieferanschrift (kern/regeln/lieferanschrift, Migration 17): Der
+    # Lieferschein traegt sie, die Rechnung nennt sie oben rechts. Leer = Anschrift.
+    delivery_address: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    # Vorschlag fuer den Hinweis oben rechts auf dem Lieferschein (Zeitfenster,
+    # Stockwerk, Telefon). Getrennt von den internen "Lieferhinweisen".
+    delivery_document_note: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    # Kunde zahlt grundsaetzlich keine Lieferpauschale (Christiane, 30.11.2026).
+    no_delivery_fee: Mapped[bool] = mapped_column(Boolean(), default=False, server_default="0")
+    # Fester Zuschlag je Lieferung, z. B. "Stockwerkszuschlag" 2,00 EUR (Christiane):
+    # wird im Belegfenster als eigene, aenderbare Zeile vorgeschlagen.
+    surcharge_label: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    surcharge_cents: Mapped[int] = mapped_column(Integer(), default=0, server_default="0")
+    # Gewerbekunde mit Netto-Preisen (kern/regeln/beleg.BelegParameter.preise_netto).
+    prices_net: Mapped[bool] = mapped_column(Boolean(), default=False, server_default="0")
     internal_notes: Mapped[str | None] = mapped_column(Text(), nullable=True)
     # Planung aus der Lieferkunden-Liste: Rhythmus in WOCHEN (nachgeprueft: bei allen
     # Kunden gilt dort "naechster Kontakt = Lieferung + Rhythmus Wochen").
@@ -43,6 +57,15 @@ class Customer(Base):
     # Anruf, am Faelligkeitstag steht eine vorbereitete Bestellung bereit (Migration 14).
     self_reporting: Mapped[bool] = mapped_column(Boolean(), default=False, server_default="0")
     abo_active: Mapped[bool] = mapped_column(Boolean(), default=False, server_default="0")
+    # Rechnungsbezug fuer die E-Rechnung (kern/regeln/rechnungsbezug, Migration 16).
+    # Allgemein fuer alle Kunden, Anlass waren die Vorgaben der WISAG.
+    invoice_recipient_name: Mapped[str | None] = mapped_column(String(200), nullable=True)  # BT-44
+    invoice_recipient_line2: Mapped[str | None] = mapped_column(String(200), nullable=True)  # BT-51
+    buyer_reference: Mapped[str | None] = mapped_column(String(100), nullable=True)  # BT-10
+    cost_center: Mapped[str | None] = mapped_column(String(100), nullable=True)  # BT-19
+    supplier_number: Mapped[str | None] = mapped_column(String(100), nullable=True)  # BT-29
+    # Kunde verlangt seine Bestellnummer (BT-13) auf jeder Rechnung.
+    order_reference_required: Mapped[bool] = mapped_column(Boolean(), default=False, server_default="0")
     is_active: Mapped[bool] = mapped_column(Boolean(), default=True)
     source_file: Mapped[str | None] = mapped_column(String(500), nullable=True)
     source_row: Mapped[int | None] = mapped_column(Integer(), nullable=True)
@@ -191,8 +214,21 @@ class Document(Base):
     # auch wenn sich die Kundendaten inzwischen geaendert haben.
     customer_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     customer_address: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    # Lieferanschrift vom Tag der Erstellung (Migration 17); leer = keine abweichende.
+    delivery_address: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    # Netto-Beleg: gespeicherte Zeilen sind Nettobetraege, MwSt. obendrauf (Migration 17).
+    prices_net: Mapped[bool] = mapped_column(Boolean(), default=False, server_default="0")
     payment_method: Mapped[str | None] = mapped_column(String(50), nullable=True)
     due_date: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Rechnungsbezug vom Tag der Erstellung (nur Rechnung/Gutschrift, Migration 16).
+    invoice_recipient_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    invoice_recipient_line2: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    buyer_reference: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    customer_order_reference: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # Kommissionsnummer des Kunden (WISAG "Komm.-Nr."), Stand bei Erstellung (Migration 17).
+    commission_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    cost_center: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    supplier_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     customer: Mapped[Customer] = relationship()
     order: Mapped["Order | None"] = relationship()
@@ -219,6 +255,8 @@ class DocumentLine(Base):
     # Artikelbezug (Dolibarr fk_product): Name/Preis bleiben Snapshot, der Bezug
     # haelt Auswertungen auch nach einer Umbenennung zusammen. Leer bei Freitext.
     product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), nullable=True)
+    # Vermerk neben der Summe ("nicht lieferbar"); Zwischenueberschriften haben line_type "heading".
+    note: Mapped[str | None] = mapped_column(Text(), nullable=True)
 
     document: Mapped[Document] = relationship(back_populates="lines")
 
@@ -282,6 +320,10 @@ class Order(Base):
     delivery_date: Mapped[str] = mapped_column(String(20))
     delivery_slot: Mapped[str | None] = mapped_column(String(30), nullable=True)
     tour_area: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # Bestellnummer des Kunden (BT-13), z. B. aus dessen Einkaufssystem.
+    customer_order_reference: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # Kommissionsnummer des Kunden, steht wie die Bestellnummer auf Lieferschein und Rechnung.
+    commission_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
     status: Mapped[str] = mapped_column(String(30), default="geplant")
     number_released: Mapped[bool] = mapped_column(Boolean(), default=False)
 

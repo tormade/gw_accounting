@@ -14,7 +14,7 @@ from getraenkeladen_tool.services.master_data_import_service import import_maste
 from getraenkeladen_tool.services.onboarding_service import onboard_customer_from_sources
 
 
-INPUT_DIR = Path("/Users/thomasrumel/Documents/Codex/2026-06-20/Input")
+INPUT_DIR = Path(__file__).resolve().parents[1] / "Input"
 
 
 @pytest.mark.echte_daten

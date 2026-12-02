@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session, selectinload
 
 from ..models import DEFAULT_VAT_RATE_PERCENT, Customer, Document, DocumentLine, Order, OrderDepositReturn, OrderLine, Product
 from ..schemas import DepositReturnCreate, DocumentCreate, DocumentLineItem, OrderCreate
-from ..kern.regeln.beleg import BelegParameter, PfandRueckgabe, Position, berechne_beleg
+from ..kern.regeln.rechnungsbezug import bereinigt
+from ..kern.regeln.beleg import BelegParameter, PfandRueckgabe, Position, berechne_beleg, bruttopreis
 from ..kern.regeln.status import BEARBEITEN, LIEFERSCHEIN_ERSTELLEN, RECHNUNG_ERSTELLEN, ist_erlaubt, sperrgrund
 from ..vorgaenge.beleg_erzeugen import beleg_erzeugen
 from .contact_service import apply_delivery_to_planning, log_order_contact
@@ -31,6 +32,8 @@ def create_order(session: Session, payload: OrderCreate) -> Order:
         delivery_date=payload.delivery_date,
         delivery_slot=payload.delivery_slot,
         tour_area=payload.tour_area,
+        customer_order_reference=bereinigt(payload.customer_order_reference),
+        commission_number=bereinigt(payload.commission_number),
         status=payload.status,
     )
     for line in payload.lines:
@@ -79,6 +82,8 @@ def update_order(session: Session, order_id: int, payload: OrderCreate) -> Order
     order.delivery_date = payload.delivery_date
     order.delivery_slot = payload.delivery_slot
     order.tour_area = payload.tour_area
+    order.customer_order_reference = bereinigt(payload.customer_order_reference)
+    order.commission_number = bereinigt(payload.commission_number)
     if order.status == "geplant" or payload.status != "geplant":
         order.status = payload.status
     order.lines.clear()
@@ -163,6 +168,8 @@ def order_fingerprint(order: Order) -> dict:
         "Kunde": order.customer_id,
         "Lieferdatum": order.delivery_date,
         "Zeitfenster": order.delivery_slot or "",
+        "Bestellnr. des Kunden": order.customer_order_reference or "",
+        "Komm.-Nr. des Kunden": order.commission_number or "",
         "Status": order.status,
         "Artikel": tuple(
             (line.product_id, line.quantity, line.unit_price_cents, line.deposit_cents, bool(line.price_is_override))
@@ -474,13 +481,21 @@ def delivery_note_content(session: Session, order_id: int) -> DeliveryNoteConten
             DocumentLineItem(
                 name=line.name,
                 quantity=line.quantity,
-                unit_price_cents=line.unit_price_cents,
+                # Netto-Lieferschein: zurueck auf den Bruttopreis, die Rechnung rechnet
+                # ihn wieder um und kommt auf denselben Nettopreis (kein Doppelabzug).
+                unit_price_cents=(
+                    bruttopreis(line.unit_price_cents, line.vat_rate_percent / 100)
+                    if delivery_note.prices_net
+                    else line.unit_price_cents
+                ),
                 deposit_cents=line.deposit_cents,
                 vat_rate_percent=line.vat_rate_percent,
                 product_id=line.product_id,
+                note=line.note,
+                is_heading=line.line_type == "heading",
             )
             for line in snapshot
-            if line.line_type == "position"
+            if line.line_type in {"position", "heading"}
         ],
         deposit_returns=[
             DepositReturnCreate(name=line.name, quantity=line.quantity, deposit_cents=line.deposit_cents)
@@ -488,7 +503,9 @@ def delivery_note_content(session: Session, order_id: int) -> DeliveryNoteConten
             if line.line_type == "deposit_return"
         ],
         delivery_fee_enabled=bool(delivery_note.delivery_fee_enabled),
-        delivery_fee_cents=delivery_note.delivery_fee_cents,
+        delivery_fee_cents=(
+            bruttopreis(delivery_note.delivery_fee_cents, 0.19) if delivery_note.prices_net else delivery_note.delivery_fee_cents
+        ),
     )
 
 
@@ -499,7 +516,13 @@ def delivery_note_matches_order(content: DeliveryNoteContent, order: Order) -> b
     der Auslieferung fest, die Bestellung zeigt den aktuellen Zentralpreis.
     """
     order_lines = [(line.product_name, line.quantity, line.deposit_cents) for line in order.lines]
-    note_lines = [(item.name, item.quantity, item.deposit_cents) for item in content.line_items]
+    order_names = {line.product_name for line in order.lines}
+    # Zwischenueberschriften und Zusatzzeilen des Belegs (Zuschlag) stehen nie in der Bestellung.
+    note_lines = [
+        (item.name, item.quantity, item.deposit_cents)
+        for item in content.line_items
+        if not item.is_heading and (item.product_id is not None or item.name in order_names)
+    ]
     order_returns = [(item.name, item.quantity, item.deposit_cents) for item in order.deposit_returns]
     note_returns = [(item.name, item.quantity, item.deposit_cents) for item in content.deposit_returns]
     return order_lines == note_lines and order_returns == note_returns

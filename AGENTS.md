@@ -25,11 +25,12 @@
 - Zeilensumme = Menge * (Lieferpreis + Pfand).
 - Pfand-Rueckgabe wird negativ gerechnet.
 - Lieferpauschale wird als eigene Zeile gefuehrt und aktuell bewusst vom Sachbearbeiter gewaehlt.
-- Standard-Lieferpauschale: 3,90 EUR.
+- Standard-Lieferpauschale: 5,90 EUR (seit 30.11.2026, unter Einstellungen aenderbar); Kunden mit "Zahlt keine Lieferpauschale" bekommen keinen Vorschlag.
 - Brutto = Lieferwert + Pfand-Rueckgabe + Lieferpauschale.
 - Netto = Brutto / 1,19.
   - Artikel mit 7 % (z. B. H-Milch, Satz aus der Artikelliste abgeleitet) werden je Steuersatz gerechnet: Netto = Summe je Satz (Brutto des Satzes / (1 + Satz)). Reine 19-%-Belege bleiben unveraendert.
   - Netto/MwSt. je Zeile kommen aus `berechne_beleg`; PDF, Excel, Karte und E-Rechnung rechnen nicht selbst.
+  - Gewerbekunden mit "Preise netto" (`BelegParameter.preise_netto`, Beispiel Scott): Nettopreis = round(Brutto-Artikelpreis / (1 + Satz)); Pfand bleibt beim Nennbetrag und gilt als netto (Zwischenhandel: Pfand netto zzgl. USt.); MwSt. = round(Netto je Satz * Satz); Brutto = Netto + MwSt. Golden Scott: 417,74 / -61,60 / 356,14 / 67,67 / 423,81.
 - MwSt = Brutto - Netto.
 - Zahlart steuert Fuss-/Hinweistext: SEPA fuehrt zu Lastschrifttext, Ueberweisung zu Ueberweisungstext mit Faelligkeit.
 

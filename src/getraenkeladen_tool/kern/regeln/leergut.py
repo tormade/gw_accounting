@@ -33,3 +33,24 @@ def lieferschein_leergutzeilen(
                 break
             del zeilen[leer]
     return zeilen
+
+
+MAX_PFANDZEILEN = 6
+
+
+def pfandstufen_fuer_beleg(
+    stufen: tuple[int, ...] | list[int], gelieferte_pfand_cents: list[int], max_zeilen: int = MAX_PFANDZEILEN
+) -> tuple[int, ...]:
+    """Pfandsaetze, die unten auf dem Beleg vorgedruckt werden.
+
+    Zuerst die Saetze der gelieferten Ware (die haeufigste zuerst), dann die
+    allgemeinen Stufen - so traegt der Fahrer nur noch die Anzahl ein (Christiane,
+    30.11.2026). Hoechstens ``max_zeilen``, wie im Vordruck der Ordner-Excel.
+    """
+    anzahl: dict[int, int] = {}
+    for cents in gelieferte_pfand_cents:
+        if cents > 0:
+            anzahl[cents] = anzahl.get(cents, 0) + 1
+    geliefert = sorted(anzahl, key=lambda cents: (-anzahl[cents], cents))
+    ergebnis = list(dict.fromkeys([*geliefert, *(cents for cents in stufen if cents > 0)]))
+    return tuple(ergebnis[:max_zeilen])

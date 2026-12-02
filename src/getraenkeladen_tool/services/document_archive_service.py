@@ -5,11 +5,14 @@ from sqlalchemy.orm import Session, selectinload
 from openpyxl import load_workbook
 
 from .file_service import locked_file_message
+from ..kern.regeln.leergut import pfandstufen_fuer_beleg
+from ..kern.regeln.rechnungsbezug import Rechnungsbezug, belegkopf_angaben
+from ..kern.regeln.lieferanschrift import abweichende_lieferanschrift, anschrift_auf_beleg, kopfhinweis
 from ..kern.regeln.zahlung import faelligkeitsdatum
 from ..models import DEFAULT_VAT_RATE_PERCENT, Document, DocumentLine
 from . import e_invoice_service
 from .company_profile_service import get_company_profile
-from .document_service import _latest_customer_excel
+from .document_service import RECHNUNGSARTIGE_BELEGE, _latest_customer_excel, beleg_rechnungsbezug
 from .excel_service import (
     FIRST_RETURN_ROW,
     MAX_RETURN_ROW,
@@ -64,6 +67,13 @@ def _snapshot_customer(document: Document) -> tuple[str, str | None, str | None]
     return customer.name, customer.address, customer.payment_method
 
 
+def _snapshot_delivery_address(document: Document) -> str | None:
+    """Lieferanschrift vom Tag der Erstellung (Altbelege ohne Snapshot: Kundenstamm)."""
+    if document.customer_name:
+        return document.delivery_address
+    return abweichende_lieferanschrift(document.customer.address, document.customer.delivery_address)
+
+
 def _regenerate_document_asset(session: Session, document_id: int, asset: str, event: str = "neu_erzeugt") -> Document:
     """Erzeugt Excel oder PDF eines Belegs neu.
 
@@ -85,6 +95,7 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str, e
         content = _content_from_workbook(document)
     line_items, deposit_returns = content
     customer_name, customer_address, payment_method = _snapshot_customer(document)
+    delivery_address = _snapshot_delivery_address(document)
     document_date = document.document_date or document.delivery_date
     due_date = document.due_date or faelligkeitsdatum(
         belegart=document.document_type, zahlart=payment_method, belegdatum=document_date or "ohne-datum"
@@ -97,7 +108,15 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str, e
             bezug = (invoice.document_number, invoice.document_date or invoice.delivery_date)
 
     if asset == "pdf":
-        e_rechnung_folgt = document.document_type in {"Rechnung", "Gutschrift"} and is_e_invoice_enabled(session)
+        rechnungsartig = document.document_type in RECHNUNGSARTIGE_BELEGE
+        rechnungsbezug = beleg_rechnungsbezug(document) if rechnungsartig else None
+        kopfangaben = belegkopf_angaben(
+            document.document_type,
+            rechnungsbezug or Rechnungsbezug(),
+            document.customer_order_reference,
+            document.commission_number,
+        )
+        e_rechnung_folgt = rechnungsartig and is_e_invoice_enabled(session)
         build_document_pdf(
             Path(document.pdf_path),
             document.document_type,
@@ -107,14 +126,21 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str, e
             deposit_returns=deposit_returns,
             document_date=document_date,
             delivery_date=document.delivery_date,
-            customer_address=customer_address,
+            customer_address=anschrift_auf_beleg(document.document_type, customer_address, delivery_address),
             delivery_fee_enabled=bool(document.delivery_fee_enabled),
             delivery_fee_cents=document.delivery_fee_cents,
-            note_text=document.delivery_comment,
+            note_text=kopfhinweis(document.document_type, customer_address, delivery_address, document.delivery_comment),
             footer_text=document.footer_text,
             embed_fonts=e_rechnung_folgt,
             girocode_konto=girocode_konto(session, document.document_type, payment_method),
-            deposit_stages=lieferschein_pfandstufen(session) if document.document_type == "Lieferschein" else (),
+            deposit_stages=(
+                pfandstufen_fuer_beleg(lieferschein_pfandstufen(session), [item["deposit_cents"] for item in line_items])
+                if document.document_type in {"Lieferschein", "Rechnung"}
+                else ()
+            ),
+            rechnungsbezug=rechnungsbezug,
+            kopfangaben=kopfangaben,
+            preise_netto=bool(document.prices_net),
         )
         if e_rechnung_folgt:
             e_invoice_service.build_and_embed_invoice(
@@ -137,6 +163,8 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str, e
                 bezug=bezug,
                 zahlart=payment_method,
                 lieferdatum=document.delivery_date,
+                rechnungsbezug=rechnungsbezug,
+                preise_netto=bool(document.prices_net),
             )
         log_document_event(session, document.id, event, "PDF")
         session.commit()
@@ -160,6 +188,7 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str, e
             invoice_footer_text=document.footer_text,
             source_workbook_path=source_workbook_path,
             document_title=document.document_type,
+            preise_netto=bool(document.prices_net),
         )
     else:
         build_delivery_note_workbook(
@@ -175,6 +204,7 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str, e
             footer_text=document.footer_text,
             source_workbook_path=source_workbook_path,
             deposit_stages=lieferschein_pfandstufen(session),
+            preise_netto=bool(document.prices_net),
         )
     log_document_event(session, document.id, event, "Excel")
     session.commit()
@@ -196,9 +226,11 @@ def _content_from_snapshot(document: Document) -> tuple[list[dict], list[dict]] 
             "unit_price_cents": line.unit_price_cents,
             "deposit_cents": line.deposit_cents,
             "vat_rate_percent": line.vat_rate_percent,
+            "note": line.note,
+            "is_heading": line.line_type == "heading",
         }
         for line in document.lines
-        if line.line_type == "position"
+        if line.line_type in {"position", "heading"}
     ]
     deposit_returns = [
         {

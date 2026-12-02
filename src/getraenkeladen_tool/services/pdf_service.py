@@ -9,7 +9,7 @@ import reportlab
 from reportlab.graphics.barcode.qr import QrCodeWidget
 from reportlab.graphics.shapes import Drawing
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
@@ -29,6 +29,7 @@ from reportlab.platypus import (
 from ..kern.regeln.beleg import BelegParameter, BelegSummen, PfandRueckgabe, Position, berechne_beleg
 from ..kern.regeln.leergut import lieferschein_leergutzeilen
 from ..kern.regeln.girocode import GiroKonto, epc_text
+from ..kern.regeln.rechnungsbezug import Rechnungsbezug
 from ..models import DEFAULT_VAT_RATE_PERCENT
 from .file_service import ensure_parent_folder
 
@@ -91,7 +92,8 @@ _MONATE = (
     "Januar", "Februar", "März", "April", "Mai", "Juni",
     "Juli", "August", "September", "Oktober", "November", "Dezember",
 )
-_NUMMER_LABEL = {"Rechnung": "Re. Nr.", "Lieferschein": "LS Nr."}
+# Nur "Nr.": Die Nummern tragen ihr Kuerzel selbst (RE-..., LS-...), sonst stuende es doppelt.
+NUMMER_LABEL = "Nr."
 _BETRAG_WORT = {"Rechnung": "Rechnungsbetrag", "Gutschrift": "Gutschriftsbetrag"}
 
 # Reportlabs eingebaute "Helvetica" ist eine der 14 Standard-PDF-Schriften: Sie wird
@@ -156,8 +158,20 @@ def build_document_pdf(
     delivery_date: str | None = None,
     girocode_konto: GiroKonto | None = None,
     deposit_stages: tuple[int, ...] = (),
+    rechnungsbezug: Rechnungsbezug | None = None,
+    kopfangaben: tuple[str, ...] | None = None,
+    preise_netto: bool = False,
 ) -> None:
-    """``deposit_stages``: Pfandstufen, die auf dem Lieferschein vorgedruckt werden.
+    """``preise_netto``: Preise, Pfand und Pauschale sind netto, die MwSt. kommt obendrauf
+    ("Ihr Lieferwert netto", "zuzügl. 19% Mehrwertsteuer").
+
+    ``kopfangaben``: Nummern des Kunden im Kopf (Bestell-/Komm.-Nr.); ohne Angabe die
+    des Rechnungsbezugs.
+
+    ``rechnungsbezug``: Empfaenger-Firmierung und Referenzen des Kunden (nur Rechnungen);
+    der Name steht dann wie in der E-Rechnung, die Referenzen in einer Kopfzeile.
+
+    ``deposit_stages``: Pfandstufen, die auf dem Lieferschein vorgedruckt werden.
 
     ``embed_fonts=True`` zeichnet mit einer eingebetteten TrueType-Schrift statt der
     Standard-PDF-Schrift Helvetica - Voraussetzung fuer PDF/A-3 (E-Rechnung). Das
@@ -171,9 +185,12 @@ def build_document_pdf(
     schrift = (
         _Schrift(EMBEDDED_FONT_REGULAR, EMBEDDED_FONT_BOLD) if embed_fonts else _Schrift("Helvetica", "Helvetica-Bold")
     )
+    bezug = rechnungsbezug or Rechnungsbezug()
+    if bezug.empfaenger_zusatz:
+        customer_address = "\n".join(part for part in (bezug.empfaenger_zusatz, customer_address) if part)
     story = _build_story(
         document_title=document_title,
-        customer_name=customer_name,
+        customer_name=bezug.empfaenger_name(customer_name),
         customer_address=customer_address,
         document_number=document_number,
         line_items=line_items,
@@ -187,6 +204,8 @@ def build_document_pdf(
         schrift=schrift,
         girocode_konto=girocode_konto,
         deposit_stages=tuple(deposit_stages),
+        references=tuple(kopfangaben) if kopfangaben is not None else tuple(bezug.kopfangaben()),
+        preise_netto=preise_netto,
     )
     document = BaseDocTemplate(
         str(output_path),
@@ -227,23 +246,28 @@ def _build_story(
     delivery_date: str | None = None,
     girocode_konto: GiroKonto | None = None,
     deposit_stages: tuple[int, ...] = (),
+    references: tuple[str, ...] = (),
+    preise_netto: bool = False,
 ) -> list:
     """Beleg im Raster der Ordner-Excel: Kopf (Zeilen 1-11), Positionen (12-32),
     Pfandrueckgabe (33-40), Summen (41-43) und Fuss (44-48)."""
     title = _display_title(document_title)
     is_delivery_note = title == "Lieferschein"
-    beleg_summen = _berechne(line_items, deposit_returns, delivery_fee_enabled, delivery_fee_cents)
+    beleg_summen = _berechne(line_items, deposit_returns, delivery_fee_enabled, delivery_fee_cents, preise_netto)
     payment_code = (
         epc_text(girocode_konto, beleg_summen.brutto_cents, f"Rechnung {document_number}")
         if girocode_konto is not None and not is_delivery_note
         else None
     )
     return [
-        _kopf(title, document_number, customer_name, customer_address, document_date, delivery_date, note_text, schrift),
-        _positionen(line_items, beleg_summen, delivery_fee_enabled, schrift),
+        _kopf(
+            title, document_number, customer_name, customer_address, document_date, delivery_date, note_text, schrift,
+            references,
+        ),
+        _positionen(line_items, beleg_summen, delivery_fee_enabled, schrift, preise_netto),
         _pfandrueckgabe(deposit_returns, beleg_summen, is_delivery_note, schrift,
-                        deposit_stages if is_delivery_note else ()),
-        *_summen(title, beleg_summen, schrift),
+                        deposit_stages),
+        *_summen(title, beleg_summen, schrift, preise_netto),
         *_fuss(footer_text, payment_code, schrift),
     ]
 
@@ -281,6 +305,7 @@ def _kopf(
     delivery_date: str | None,
     note_text: str | None,
     schrift: _Schrift,
+    references: tuple[str, ...] = (),
 ) -> Table:
     """Zeilen 1-11: Anschrift, Hinweis oben rechts, Datum, Titelband, Datumsangaben."""
     rows = [[""] * 6 for _ in range(11)]
@@ -295,7 +320,7 @@ def _kopf(
         note_style = ParagraphStyle("BelegHinweis", fontName=schrift.regular, fontSize=_pt(10), leading=_pt(12.75))
         width = sum(GRID_COLUMNS[COL_PREIS:]) - 2 * CELL_PADDING
         rows[0][COL_PREIS] = KeepInFrame(
-            width, 4 * _pt(ROW_ADDRESS), [Paragraph(escape(note_text), note_style)], mode="shrink"
+            width, 4 * _pt(ROW_ADDRESS), [Paragraph(escape(note_text).replace("\n", "<br/>"), note_style)], mode="shrink"
         )
         style += [("SPAN", (COL_PREIS, 0), (COL_RAND, 3)), ("VALIGN", (COL_PREIS, 0), (COL_PREIS, 0), "TOP")]
     header_date = (delivery_date or document_date) if title == "Lieferschein" else document_date
@@ -307,7 +332,7 @@ def _kopf(
     ]
 
     # Zeile 8: graues Titelband mit Belegart links, Nummer rechts.
-    label = _NUMMER_LABEL.get(title, "Nr.")
+    label = NUMMER_LABEL
     rows[7][0] = title
     style += [
         ("BACKGROUND", (0, 7), (COL_RAND, 7), GRID_GREY),
@@ -325,15 +350,37 @@ def _kopf(
         rows[7][COL_PFAND] = f"{label} {document_number}"
         style += [("SPAN", (0, 7), (COL_PRODUKT, 7)), ("SPAN", (COL_PFAND, 7), (COL_RAND, 7))]
 
-    for offset, text in enumerate(_datumszeilen(title, document_date, delivery_date)):
+    date_lines = _datumszeilen(title, document_date, delivery_date)
+    # Referenzen des Kunden (Bestellnr., Kostenstelle ...) rechtsbuendig neben den Daten,
+    # eine je Zeile; ab der dritten teilen sie sich die letzte Zeile.
+    reference_rows = list(references[:2]) + ([" · ".join(references[2:])] if references[2:] else [])
+    for offset, text in enumerate(date_lines):
         rows[8 + offset][0] = text
-        style.append(("SPAN", (0, 8 + offset), (COL_RAND, 8 + offset)))
+        last_column = COL_PRODUKT if offset < len(reference_rows) else COL_RAND
+        style.append(("SPAN", (0, 8 + offset), (last_column, 8 + offset)))
+    reference_style = ParagraphStyle(
+        "BelegBezug", fontName=schrift.regular, fontSize=_pt(10), leading=_pt(12), alignment=TA_RIGHT
+    )
+    for offset, text in enumerate(reference_rows):
+        row = 8 + offset
+        first_column = COL_PFAND if offset < len(date_lines) else 0
+        width = sum(GRID_COLUMNS[first_column:]) - 2 * CELL_PADDING
+        rows[row][first_column] = KeepInFrame(
+            width, _pt(ROW_DEFAULT), [Paragraph(escape(text), reference_style)], mode="shrink"
+        )
+        style.append(("SPAN", (first_column, row), (COL_RAND, row)))
 
     heights = [_pt(ROW_ADDRESS)] * 6 + [_pt(ROW_DEFAULT), _pt(ROW_TITLE)] + [_pt(ROW_DEFAULT)] * 3
     return _grid_table(rows, heights, style)
 
 
-def _positionen(line_items: list[dict], beleg_summen: BelegSummen, delivery_fee_enabled: bool, schrift: _Schrift) -> Table:
+def _positionen(
+    line_items: list[dict],
+    beleg_summen: BelegSummen,
+    delivery_fee_enabled: bool,
+    schrift: _Schrift,
+    preise_netto: bool = False,
+) -> Table:
     """Zeilen 12-32: Kopfzeile, Positionen (Leerzeilen bis Zeile 31) und Lieferwert."""
     rows = [["Anz.", "Produkt", "Pfand", "Preis", "Summe", ""]]
     heights = [_pt(ROW_DEFAULT)]
@@ -341,7 +388,17 @@ def _positionen(line_items: list[dict], beleg_summen: BelegSummen, delivery_fee_
     for index, item in enumerate(line_items):
         quantity = item["quantity"]
         row = len(rows)
+        if item.get("is_heading"):
+            # Zwischenueberschrift (z. B. zweiter Lieferort): fett, ohne Betraege.
+            rows.append(["", item["name"], "", "", "", ""])
+            style += [
+                ("SPAN", (COL_PRODUKT, row), (COL_SUMME, row)),
+                ("FONT", (COL_PRODUKT, row), (COL_PRODUKT, row), schrift.bold, _pt(10)),
+            ]
+            heights.append(_pt(ROW_DEFAULT))
+            continue
         name, height = _produktzelle(item["name"], row, schrift, style)
+        note = (item.get("note") or "").strip()
         rows.append(
             [
                 str(quantity) if quantity > 0 else "",
@@ -349,9 +406,12 @@ def _positionen(line_items: list[dict], beleg_summen: BelegSummen, delivery_fee_
                 _betrag(item.get("deposit_cents", 0)),
                 _betrag(item["unit_price_cents"]),
                 _betrag(beleg_summen.positionssummen_cents[index]) if quantity > 0 else "",
-                "",
+                note,
             ]
         )
+        if note:
+            # Vermerk rechts neben der Summe, wie "nicht lieferbar" auf Christianes Belegen.
+            style.append(("FONT", (COL_RAND, row), (COL_RAND, row), schrift.regular, _pt(8)))
         heights.append(height)
     if delivery_fee_enabled:
         fee = _betrag(beleg_summen.lieferpauschale_cents)
@@ -364,7 +424,7 @@ def _positionen(line_items: list[dict], beleg_summen: BelegSummen, delivery_fee_
     rows.append(
         [
             str(beleg_summen.mengen_summe),
-            "Ihr Lieferwert",
+            "Ihr Lieferwert netto" if preise_netto else "Ihr Lieferwert",
             "",
             "",
             "",
@@ -398,7 +458,8 @@ def _pfandrueckgabe(
     """Zeilen 33-40: Pfandrueckgabe mit hohen Zeilen - auf dem Lieferschein traegt der
     Fahrer zurueckgenommenes Leergut von Hand ein. Die Pfandstufen stehen dort schon
     vorgedruckt (wie in der Ordner-Excel), nur die Anzahl fehlt."""
-    rows = [["", "Leergut zurück:" if is_delivery_note else "Pfandrückgabe:", "", "", "", ""]]
+    # Christiane (30.11.2026): auf jedem Beleg "Pfandrückgabe", wie die Kunden es kennen.
+    rows = [["", "Pfandrückgabe:", "", "", "", ""]]
     heights = [_pt(ROW_SUBTOTAL)]
     style = _grid_style(schrift)
     reihenfolge = lieferschein_leergutzeilen(
@@ -456,7 +517,7 @@ def _auffuellen(rows: list[list], heights: list[float], min_rows: int, row_heigh
         heights.append(row_height)
 
 
-def _summen(title: str, beleg_summen: BelegSummen, schrift: _Schrift) -> list:
+def _summen(title: str, beleg_summen: BelegSummen, schrift: _Schrift, preise_netto: bool = False) -> list:
     """Zeilen 41-43. Netto/MwSt. kommen aus dem gemeinsamen Rechenergebnis
     (berechne_beleg) - dieselben Werte wie auf der Karte und in der E-Rechnung, je
     Steuersatz. Der Lieferschein weist keine Steuer aus (wie Dolibarr/Odoo): Ein
@@ -471,8 +532,9 @@ def _summen(title: str, beleg_summen: BelegSummen, schrift: _Schrift) -> list:
         return [gross, Spacer(1, 2 * mm), _empfangsquittung(schrift)]
 
     betrag_wort = _BETRAG_WORT.get(title, "Betrag")
+    zuschlag = "zuzügl. " if preise_netto else ""
     tax_rows = [
-        [f"{gruppe.mwst_satz * 100:g}% Mehrwertsteuer", "", "", "", _betrag(gruppe.mwst_cents), ""]
+        [f"{zuschlag}{gruppe.mwst_satz * 100:g}% Mehrwertsteuer", "", "", "", _betrag(gruppe.mwst_cents), ""]
         for gruppe in beleg_summen.mwst_gruppen
     ] or [["19% Mehrwertsteuer", "", "", "", _betrag(0), ""]]
     rows = [["Netto " + betrag_wort, "", "", "", _betrag(beleg_summen.netto_cents), ""], *tax_rows]
@@ -619,7 +681,11 @@ def _adresszeilen(customer_address: str | None) -> list[str]:
 
 
 def _berechne(
-    line_items: list[dict], deposit_returns: list[dict], delivery_fee_enabled: bool, delivery_fee_cents: int
+    line_items: list[dict],
+    deposit_returns: list[dict],
+    delivery_fee_enabled: bool,
+    delivery_fee_cents: int,
+    preise_netto: bool = False,
 ) -> BelegSummen:
     return berechne_beleg(
         positionen=[
@@ -640,7 +706,9 @@ def _berechne(
             )
             for deposit_return in deposit_returns
         ],
-        parameter=BelegParameter(lieferpauschale_aktiv=delivery_fee_enabled, lieferpauschale_cents=delivery_fee_cents),
+        parameter=BelegParameter(
+            lieferpauschale_aktiv=delivery_fee_enabled, lieferpauschale_cents=delivery_fee_cents, preise_netto=preise_netto
+        ),
     )
 
 

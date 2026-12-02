@@ -27,6 +27,7 @@ CHECKLIST_ACTIONS = {
     "confirmProductAliasButton": "Artikel zuordnen",
     "useListValueButton": "Zentrale Liste nutzen",
     "useFolderValueButton": "Kunden-Excel nutzen",
+    "useAsDeliveryAddressButton": "Excel-Adresse als Lieferanschrift",
 }
 
 
@@ -70,6 +71,10 @@ class ChecklistPanel(QWidget):
         self.confirm_product_alias_button = QPushButton(CHECKLIST_ACTIONS["confirmProductAliasButton"])
         self.use_list_value_button = QPushButton(CHECKLIST_ACTIONS["useListValueButton"])
         self.use_folder_value_button = QPushButton(CHECKLIST_ACTIONS["useFolderValueButton"])
+        self.use_as_delivery_address_button = QPushButton(CHECKLIST_ACTIONS["useAsDeliveryAddressButton"])
+        self.use_as_delivery_address_button.setToolTip(
+            "Rechnung an die Adresse der zentralen Liste, geliefert wird an die Adresse aus der Kunden-Excel."
+        )
         set_button_role(self.refresh_button, "quiet")
         set_button_role(self.resolve_button, "primary")
         set_button_role(self.reopen_button, "secondary")
@@ -79,6 +84,7 @@ class ChecklistPanel(QWidget):
             self.confirm_product_alias_button,
             self.use_list_value_button,
             self.use_folder_value_button,
+            self.use_as_delivery_address_button,
         ):
             set_button_role(decision_button, "secondary")
         self.product_select = SearchableSelect("Zentralen Artikel suchen")
@@ -137,6 +143,7 @@ class ChecklistPanel(QWidget):
         decision_toolbar.addWidget(self.keep_excel_price_button)
         decision_toolbar.addWidget(self.use_list_value_button)
         decision_toolbar.addWidget(self.use_folder_value_button)
+        decision_toolbar.addWidget(self.use_as_delivery_address_button)
         decision_toolbar.addStretch()
         alias_toolbar = QHBoxLayout()
         alias_toolbar.addWidget(self.product_select)
@@ -177,6 +184,7 @@ class ChecklistPanel(QWidget):
         self.confirm_product_alias_button.clicked.connect(self.confirm_product_alias_for_selected_issue)
         self.use_list_value_button.clicked.connect(self.use_list_value_for_selected_issue)
         self.use_folder_value_button.clicked.connect(self.use_folder_value_for_selected_issue)
+        self.use_as_delivery_address_button.clicked.connect(self.use_as_delivery_address_for_selected_issue)
         self.issue_table.itemSelectionChanged.connect(self.update_issue_context)
         self.update_issue_context()
 
@@ -272,12 +280,14 @@ class ChecklistPanel(QWidget):
         self.issue_folder_label.setText(f"Kunden-Excel: {row.folder_value or '-'}")
         self.issue_list_label.setText(f"Zentrale Daten: {row.list_value or '-'}")
         self.issue_message_label.setText(f"Nächster Schritt: {row.message or '-'}")
-        self._set_issue_action_visibility(getattr(row, "issue_type", ""))
+        self._set_issue_action_visibility(getattr(row, "issue_type", ""), getattr(row, "field_name", None))
 
-    def _set_issue_action_visibility(self, issue_type: str | None) -> None:
+    def _set_issue_action_visibility(self, issue_type: str | None, field_name: str | None = None) -> None:
         is_price = issue_type == "price_mismatch"
-        is_alias = issue_type == "product_alias"
-        is_customer = bool(issue_type and issue_type.startswith("customer_"))
+        # Das Onboarding legt "product_match" bzw. "merge_conflict" an; die alten Namen
+        # ("product_alias", "customer_...") blendeten die Knoepfe dafuer nie ein.
+        is_alias = issue_type in {"product_alias", "product_match"}
+        is_customer = bool(issue_type and (issue_type.startswith("customer_") or issue_type == "merge_conflict"))
         has_issue = issue_type is not None
         self.resolve_button.setVisible(has_issue)
         self.reopen_button.setVisible(has_issue)
@@ -287,6 +297,7 @@ class ChecklistPanel(QWidget):
         self.confirm_product_alias_button.setVisible(is_alias)
         self.use_list_value_button.setVisible(is_customer)
         self.use_folder_value_button.setVisible(is_customer)
+        self.use_as_delivery_address_button.setVisible(is_customer and field_name == "address")
 
     def show_help(self) -> None:
         QMessageBox.information(self, "Hilfe: Prüfpunkte", CHECKLIST_HELP_TEXT)
@@ -308,6 +319,11 @@ class ChecklistPanel(QWidget):
 
     def use_folder_value_for_selected_issue(self) -> None:
         self._resolve_customer_conflict("folder", "Wert aus Kunden-Excel wurde übernommen.")
+
+    def use_as_delivery_address_for_selected_issue(self) -> None:
+        self._resolve_customer_conflict(
+            "delivery", "Adresse aus Kunden-Excel ist jetzt die Lieferanschrift, die Rechnung geht an die Liste."
+        )
 
     def confirm_product_alias_for_selected_issue(self) -> None:
         issue_id = self._selected_issue_id()
