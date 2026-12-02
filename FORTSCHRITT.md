@@ -231,6 +231,22 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
     - Gibt es im laufenden Jahr schon Belege, gilt das neue Format erst ab 1.1. des Folgejahres.
     - Gespeichert als Staende "gilt ab Jahr" in `belegnummer.format`, Regel in `kern/regeln/belegnummer.py`.
   - Nachweis: 1070 Tests gruen (neu `tests/test_belegnummer_format.py`).
+- Demo-Geschaeftsjahr statt Demo-Monat (02.12.2026, committet in 38ee7bb, wartet auf Thomas' Abnahme in der App):
+  - Umfang: 2.1. bis 2.12.2026 mit 12 Kunden und der Baeckerei Moser.
+    - Die Baeckerei wird bis 31.10. beliefert, danach archiviert.
+    - Ergebnis: 368 Bestellungen, 364 Lieferscheine, 364 Rechnungen, 1 Storno-Gutschrift, 8 offene Posten.
+  - Nummern aus dem normalen Vorschlag: `RE-2026-000001` bis `RE-2026-000364`, lueckenlos in Datumsreihenfolge.
+  - Ablauf wie im Betrieb:
+    - Keine Lieferung an Wochenenden und bayerischen Feiertagen (Termin rutscht auf den naechsten Werktag).
+    - Kita-Pause im August; im Sommer mehr Bier und Schorle.
+    - Sonderfaelle im Herbst: TSV ueberfaellig, Wagner Teilzahlung, Zahnarzt Storno.
+  - `demo_daten_entfernen` raeumt eine reine Demo-Datenbank leer und verweigert bei fremden Kunden. Artikel und Einstellungen bleiben.
+  - `scripts/demo_monat_anlegen.py --neu`:
+    - Sichert die Datenbank und entfernt die alte Demo.
+    - Verschiebt deren Kundenordner nach `~/.getraenkeladen_tool/data/demo-dateien-<Zeit>`.
+    - Legt danach neu an.
+  - Lokal eingespielt; Sicherung davor `getraenkeladen.vor-demo-20261202-104938.db`.
+  - Nachweis: 1078 Tests gruen; `tests/test_demo_monat.py` (14) legt das Jahr einmal je Modul an, Dateien nur fuer den letzten Monat.
 - Christianes Feedback vom 30.11.2026, Pakete A bis D (wartet auf Thomas' Abnahme, nichts committet). Beispiele: Pauli (bar), WISAG (Bestell-/Komm.-Nr.), Scott (netto, SEPA), Acrelec (Lieferadresse, Ueberweisung). Migration 17 umfasst alle neuen Spalten.
   - A: Lieferpauschale 5,90 EUR als Einstellung (Verwaltung -> Einstellungen, neben "entfaellt ab"), Merkmal "Zahlt keine Lieferpauschale" am Kunden; ueber dem Leergutblock jedes Belegs "Pfandrückgabe"; Barzahler: "Rechnungsbetrag bar erhalten am <Datum>" (keine eigene Quittung); Pfandsaetze der gelieferten Ware zuerst, dann die Stufen, hoechstens 6, auf Lieferschein UND Rechnung vorgedruckt (`kern/regeln/leergut.pfandstufen_fuer_beleg`). Golden Pauli 98,34 EUR.
   - B: "Komm.-Nr. des Kunden" an der Bestellung (neben "Bestellnr. des Kunden"); beide stehen jetzt auch auf dem Lieferschein, auf der Rechnung die Komm.-Nr. hinter der Bestellnr. (`belegkopf_angaben`). Pruefliste: Adresskonflikt Liste/Kunden-Excel -> "Excel-Adresse als Lieferanschrift" (Rechnung an die Liste). Dabei behoben: Die Knoepfe "Zentrale Liste/Kunden-Excel nutzen" und "Artikel zuordnen" wurden fuer die Pruefpunkte des Onboardings nie eingeblendet (Typnamen "merge_conflict"/"product_match" passten nicht).
