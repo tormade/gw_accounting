@@ -436,6 +436,33 @@ def migration_18_winklmeier_feedback(connection) -> None:
     _add_columns(connection, "orders", {"commission_number": "VARCHAR(100)"})
 
 
+def migration_19_ein_feld_lieferhinweise(connection) -> None:
+    """02.12.2026: "Hinweis auf Lieferschein" geht in den "Lieferhinweisen" auf.
+
+    Beide Felder waren doppelt und verwirrend; es bleibt ein Feld, das gedruckt
+    wird. Der alte Hinweis wird angehaengt (nichts doppelt) und danach geleert.
+    Die Spalte bleibt stehen, damit aeltere Programmstaende die Datei lesen koennen.
+    """
+    from .kern.regeln.lieferanschrift import hinweise_zusammenfuegen
+
+    if "customers" not in set(inspect(connection).get_table_names()):
+        return
+    columns = {column["name"] for column in inspect(connection).get_columns("customers")}
+    if not {"delivery_notes", "delivery_document_note"} <= columns:
+        return
+    rows = connection.execute(
+        text(
+            "SELECT id, delivery_notes, delivery_document_note FROM customers "
+            "WHERE delivery_document_note IS NOT NULL AND TRIM(delivery_document_note) != ''"
+        )
+    ).all()
+    for customer_id, notes, document_note in rows:
+        connection.execute(
+            text("UPDATE customers SET delivery_notes = :notes, delivery_document_note = NULL WHERE id = :id"),
+            {"notes": hinweise_zusammenfuegen(notes, document_note), "id": customer_id},
+        )
+
+
 def _add_columns(connection, table: str, columns: dict[str, str]) -> None:
     if table not in set(inspect(connection).get_table_names()):
         return
@@ -464,6 +491,7 @@ MIGRATIONS = (
     migration_16_rechnungsbezug,
     migration_17_lieferanschrift,
     migration_18_winklmeier_feedback,
+    migration_19_ein_feld_lieferhinweise,
 )
 
 

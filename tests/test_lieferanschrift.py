@@ -68,7 +68,7 @@ def _acrelec(session, tmp_path: Path, **fields):
             payment_method="Überweisung",
             address=RECHNUNGSANSCHRIFT,
             delivery_address=LIEFERANSCHRIFT,
-            delivery_document_note="7.30 bis 16 Uhr",
+            delivery_notes="7.30 bis 16 Uhr",
             **fields,
         ),
     )
@@ -95,7 +95,7 @@ def _pdf_text(pdf_path: str) -> str:
 def test_kunde_speichert_lieferanschrift_und_lieferscheinhinweis(session, tmp_path: Path):
     customer = _acrelec(session, tmp_path)
     assert customer.delivery_address == LIEFERANSCHRIFT
-    assert customer.delivery_document_note == "7.30 bis 16 Uhr"
+    assert customer.delivery_notes == "7.30 bis 16 Uhr"
 
 
 def test_lieferschein_pdf_mit_lieferanschrift(session, tmp_path: Path):
@@ -193,10 +193,10 @@ def test_lieferschein_schlaegt_den_hinweis_aus_dem_kundenstamm_vor():
     from getraenkeladen_tool.ui.document_workflow_panel import DeliveryNotePanel
 
     panel = DeliveryNotePanel(session_factory=None)
-    mit = SimpleNamespace(customer=SimpleNamespace(delivery_document_note="7.30 bis 16 Uhr", delivery_notes="meldet sich"))
-    ohne = SimpleNamespace(customer=SimpleNamespace(delivery_document_note=None, delivery_notes="meldet sich"))
+    mit = SimpleNamespace(customer=SimpleNamespace(delivery_notes="7.30 bis 16 Uhr"))
+    ohne = SimpleNamespace(customer=SimpleNamespace(delivery_notes=None))
+    # Ein Feld seit 02.12.2026: die Lieferhinweise gehen auf den Lieferschein.
     assert panel._default_note_for_order(mit) == "7.30 bis 16 Uhr"
-    # Die internen Lieferhinweise kommen weiterhin nicht aufs Papier.
     assert panel._default_note_for_order(ohne) == ""
 
 
@@ -209,8 +209,8 @@ def test_kundenmaske_speichert_lieferanschrift_und_hinweis():
     panel.folder_path.setText("Kunden/Acrelec")
     panel.address.setText(RECHNUNGSANSCHRIFT)
     panel.delivery_address.setText(f" {LIEFERANSCHRIFT} ")
-    panel.delivery_document_note.setText("7.30 bis 16 Uhr")
+    panel.delivery_notes.setText("7.30 bis 16 Uhr")
 
     payload = panel._payload_from_form()
     assert payload.delivery_address == LIEFERANSCHRIFT
-    assert payload.delivery_document_note == "7.30 bis 16 Uhr"
+    assert payload.delivery_notes == "7.30 bis 16 Uhr"

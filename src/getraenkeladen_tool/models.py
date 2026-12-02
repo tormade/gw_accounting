@@ -35,6 +35,7 @@ class Customer(Base):
     delivery_address: Mapped[str | None] = mapped_column(Text(), nullable=True)
     # Vorschlag fuer den Hinweis oben rechts auf dem Lieferschein (Zeitfenster,
     # Stockwerk, Telefon). Getrennt von den internen "Lieferhinweisen".
+    # Veraltet seit Stand 19 (02.12.2026): in delivery_notes aufgegangen, wird nicht mehr gelesen.
     delivery_document_note: Mapped[str | None] = mapped_column(Text(), nullable=True)
     # Kunde zahlt grundsaetzlich keine Lieferpauschale (Christiane, 30.11.2026).
     no_delivery_fee: Mapped[bool] = mapped_column(Boolean(), default=False, server_default="0")

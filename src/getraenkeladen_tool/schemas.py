@@ -25,7 +25,6 @@ class CustomerCreate(BaseModel):
     self_reporting: bool = False
     abo_active: bool = False
     delivery_address: str | None = None
-    delivery_document_note: str | None = None
     no_delivery_fee: bool = False
     surcharge_label: str | None = None
     surcharge_cents: int = Field(default=0, ge=0)

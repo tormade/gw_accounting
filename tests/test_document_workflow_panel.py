@@ -20,7 +20,7 @@ def test_document_workflow_offers_visible_change_order_action_after_selection(mo
     selected_order = SimpleNamespace(
         id=17,
         order_number="BEST-17",
-        customer=SimpleNamespace(name="Cafe Nord", delivery_document_note=None),
+        customer=SimpleNamespace(name="Cafe Nord", delivery_notes=None),
         delivery_date="2026-07-09",
         lines=[SimpleNamespace(product_name="Wasser", quantity=2, unit_price_cents=700, deposit_cents=330, price_is_override=False, product=None)],
         deposit_returns=[SimpleNamespace(name="Pfand 3,10 EUR", quantity=1, deposit_cents=310)],
@@ -37,6 +37,10 @@ def test_document_workflow_offers_visible_change_order_action_after_selection(mo
     monkeypatch.setattr(
         "getraenkeladen_tool.ui.document_workflow_panel.linked_documents",
         lambda _session, _order_id: [],
+    )
+    monkeypatch.setattr(
+        "getraenkeladen_tool.ui.document_workflow_panel.list_active_products",
+        lambda _session: [],
     )
 
     panel = DeliveryNotePanel(session_factory=None)

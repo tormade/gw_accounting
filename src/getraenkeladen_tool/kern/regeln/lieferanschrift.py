@@ -55,3 +55,22 @@ def _adresszeilen(anschrift: str) -> list[str]:
         elif zeile.strip():
             zeilen.append(zeile.strip())
     return zeilen
+
+
+def hinweise_zusammenfuegen(*texte: str | None) -> str | None:
+    """Mehrere Lieferhinweise zu einem Text, mit Komma getrennt, nichts doppelt.
+
+    Seit 02.12.2026 gibt es nur noch ein Feld "Lieferhinweise", das auf den
+    Lieferschein gedruckt wird. Hier laufen der alte "Hinweis auf Lieferschein"
+    und die Bemerkungen aus Liste und Kunden-Excel zusammen. Ein Text, der schon
+    enthalten ist (Gross-/Kleinschreibung egal), wird nicht noch einmal angehaengt.
+    """
+    teile: list[str] = []
+    for text in texte:
+        wert = _bereinigt(text)
+        if wert is None:
+            continue
+        if any(wert.casefold() in teil.casefold() for teil in teile):
+            continue
+        teile.append(wert)
+    return ", ".join(teile) or None

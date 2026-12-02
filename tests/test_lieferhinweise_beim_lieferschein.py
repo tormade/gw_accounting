@@ -1,9 +1,9 @@
-"""Lieferanweisungen beim Lieferschein: sehen, aendern, in den Kundenstamm uebernehmen (01.12.2026).
+"""Lieferhinweise beim Lieferschein: ein Feld, gedruckt, im Kundenstamm gepflegt (02.12.2026).
 
-Beim Erstellen eines Lieferscheins stehen die Lieferhinweise aus dem Kundenstamm
-(fuer Fahrer, intern) und der Hinweis, der auf den Lieferschein gedruckt wird.
-Beide lassen sich dort aendern; mit "Im Kundenstamm speichern" gelten die
-Aenderungen auch fuer die naechsten Lieferungen.
+Frueher gab es "Lieferhinweise" (intern) und "Hinweis auf Lieferschein" (gedruckt).
+Das war doppelt und verwirrend; die Bemerkungen der Lieferkunden-Liste sind
+Hinweise fuer den Lieferschein. Jetzt gibt es nur noch "Lieferhinweise": vorbelegt
+aus dem Kundenstamm, aenderbar, gedruckt, und mit Haken zurueck in den Kundenstamm.
 """
 
 import os
@@ -43,7 +43,6 @@ def _kunde_mit_bestellung(session):
             name="Gasthaus Zur Linde",
             folder_path="Kunden/Gasthaus Zur Linde",
             delivery_notes="Kellerabgang links",
-            delivery_document_note="Nur vormittags",
         ),
     )
     product = create_product(session, ProductCreate(name="Tegernseer Hell 20x0,5", unit="Kiste", standard_price_cents=2180))
@@ -63,15 +62,14 @@ def _kunde_mit_bestellung(session):
 # --- Dienst -------------------------------------------------------------------------
 
 
-def test_uebernimmt_nur_geaenderte_felder_mit_protokoll(factory):
+def test_uebernimmt_geaenderte_lieferhinweise_mit_protokoll(factory):
     session = factory()
     customer_id, _order_id = _kunde_mit_bestellung(session)
 
-    changed = lieferhinweise_uebernehmen(session, customer_id, "Kellerabgang rechts", "Nur vormittags")
+    changed = lieferhinweise_uebernehmen(session, customer_id, "Kellerabgang rechts")
 
     assert changed == ["Lieferhinweise"]
-    customer = session.get(Customer, customer_id)
-    assert (customer.delivery_notes, customer.delivery_document_note) == ("Kellerabgang rechts", "Nur vormittags")
+    assert session.get(Customer, customer_id).delivery_notes == "Kellerabgang rechts"
     log = session.query(MasterDataChange).filter_by(entity_id=customer_id, field_name="delivery_notes").one()
     assert (log.old_value, log.new_value, log.source) == ("Kellerabgang links", "Kellerabgang rechts", "Lieferschein")
 
@@ -81,21 +79,21 @@ def test_ohne_aenderung_nichts_tun(factory):
     customer_id, _order_id = _kunde_mit_bestellung(session)
     before = session.query(MasterDataChange).count()
 
-    assert lieferhinweise_uebernehmen(session, customer_id, " Kellerabgang links ", "Nur vormittags") == []
+    assert lieferhinweise_uebernehmen(session, customer_id, " Kellerabgang links ") == []
     assert session.query(MasterDataChange).count() == before
 
 
 def test_leeres_feld_loescht_den_hinweis(factory):
     session = factory()
     customer_id, _order_id = _kunde_mit_bestellung(session)
-    assert lieferhinweise_uebernehmen(session, customer_id, "Kellerabgang links", "  ") == ["Hinweis auf Lieferschein"]
-    assert session.get(Customer, customer_id).delivery_document_note is None
+    assert lieferhinweise_uebernehmen(session, customer_id, "  ") == ["Lieferhinweise"]
+    assert session.get(Customer, customer_id).delivery_notes is None
 
 
 # --- Belegfenster --------------------------------------------------------------------
 
 
-def test_lieferschein_zeigt_beide_hinweise_aus_dem_kundenstamm(factory):
+def test_lieferschein_zeigt_nur_ein_feld_mit_den_lieferhinweisen(factory):
     _qt()
     from getraenkeladen_tool.ui.document_workflow_panel import DeliveryNotePanel
 
@@ -104,18 +102,18 @@ def test_lieferschein_zeigt_beide_hinweise_aus_dem_kundenstamm(factory):
     panel = DeliveryNotePanel(session_factory=factory)
     panel.select_order(order_id)
 
-    assert panel.customer_delivery_notes.text() == "Kellerabgang links"
-    assert panel.document_note.text() == "Nur vormittags"
+    assert panel.document_note.text() == "Kellerabgang links"
+    assert panel.note_label == "Lieferhinweise (auf dem Lieferschein)"
     assert panel.save_notes_to_customer.isChecked()
-    assert not panel.customer_notes_box.isHidden()
+    assert not hasattr(panel, "customer_delivery_notes")
 
 
-def test_rechnung_zeigt_keine_lieferhinweise():
+def test_rechnung_bietet_kein_speichern_im_kundenstamm():
     _qt()
     from getraenkeladen_tool.ui.document_workflow_panel import InvoicePanel
 
     panel = InvoicePanel(session_factory=None)
-    assert panel.customer_notes_box.isHidden()
+    assert panel.save_notes_to_customer.isHidden()
 
 
 def test_geaenderte_hinweise_landen_auf_lieferschein_und_im_kundenstamm(factory):
@@ -127,18 +125,15 @@ def test_geaenderte_hinweise_landen_auf_lieferschein_und_im_kundenstamm(factory)
     panel = DeliveryNotePanel(session_factory=factory)
     panel.select_order(order_id)
     panel.document_number.setText("LS-1")
-    panel.customer_delivery_notes.setText("Kellerabgang rechts, Schlüssel beim Wirt")
-    panel.document_note.setText("Nur vormittags bis 11 Uhr")
+    panel.document_note.setText("Kellerabgang rechts, nur vormittags")
 
     request = panel._document_creation_request({"pdf"})
     assert request.save_notes_to_customer is True
     document = DeliveryNotePanel._create_document_for_order(session, request)
 
     session.expire_all()
-    customer = session.get(Customer, customer_id)
-    assert customer.delivery_notes == "Kellerabgang rechts, Schlüssel beim Wirt"
-    assert customer.delivery_document_note == "Nur vormittags bis 11 Uhr"
-    assert document.delivery_comment == "Nur vormittags bis 11 Uhr"
+    assert session.get(Customer, customer_id).delivery_notes == "Kellerabgang rechts, nur vormittags"
+    assert document.delivery_comment == "Kellerabgang rechts, nur vormittags"
 
 
 def test_ohne_haken_nur_dieser_lieferschein(factory):
@@ -156,11 +151,11 @@ def test_ohne_haken_nur_dieser_lieferschein(factory):
     document = DeliveryNotePanel._create_document_for_order(session, panel._document_creation_request({"pdf"}))
 
     session.expire_all()
-    assert session.get(Customer, customer_id).delivery_document_note == "Nur vormittags"
+    assert session.get(Customer, customer_id).delivery_notes == "Kellerabgang links"
     assert document.delivery_comment == "Heute ausnahmsweise ab 14 Uhr"
 
 
-def test_gedruckter_hinweis_steht_im_pdf(factory):
+def test_lieferhinweise_stehen_im_pdf(factory):
     _qt()
     from getraenkeladen_tool.services.belegausgabe_service import beleg_ausgeben
     from getraenkeladen_tool.ui.document_workflow_panel import DeliveryNotePanel
@@ -170,13 +165,10 @@ def test_gedruckter_hinweis_steht_im_pdf(factory):
     panel = DeliveryNotePanel(session_factory=factory)
     panel.select_order(order_id)
     panel.document_number.setText("LS-3")
-    panel.document_note.setText("Nur vormittags bis 11 Uhr")
     document = DeliveryNotePanel._create_document_for_order(session, panel._document_creation_request({"pdf"}))
     beleg_ausgeben(session, document.id, "pdf")
 
-    text = PdfReader(document.pdf_path).pages[0].extract_text()
-    assert "Nur vormittags bis 11 Uhr" in text
-    assert "Kellerabgang" not in text  # interne Lieferhinweise werden nicht gedruckt
+    assert "Kellerabgang links" in PdfReader(document.pdf_path).pages[0].extract_text()
 
 
 def test_rueckfrage_nennt_die_aenderung_im_kundenstamm(factory, monkeypatch):
@@ -188,7 +180,7 @@ def test_rueckfrage_nennt_die_aenderung_im_kundenstamm(factory, monkeypatch):
     panel = DeliveryNotePanel(session_factory=factory)
     panel.select_order(order_id)
     panel.document_number.setText("LS-4")
-    panel.customer_delivery_notes.setText("Kellerabgang rechts")
+    panel.document_note.setText("Kellerabgang rechts")
     shown = []
     monkeypatch.setattr(panel, "confirm_document_summary", lambda summary: shown.append(summary) or False)
 
@@ -200,60 +192,51 @@ def test_rueckfrage_nennt_die_aenderung_im_kundenstamm(factory, monkeypatch):
     assert "Kundenstamm" not in shown[1]
 
 
-def test_kundenformular_zeigt_beide_hinweise_zusammen_und_klar_benannt():
+def test_kundenformular_hat_nur_noch_ein_feld_lieferhinweise():
     _qt()
     from PySide6.QtWidgets import QFormLayout
 
     from getraenkeladen_tool.ui.customer_panel import CustomerPanel
 
     panel = CustomerPanel(session_factory=None)
-    layout, _role = None, None
-    for form in panel.findChildren(QFormLayout):
-        row, _ = form.getWidgetPosition(panel.delivery_notes)
-        if row >= 0:
-            layout = form
-            break
-    assert layout is not None
-    notes_row, _ = layout.getWidgetPosition(panel.delivery_notes)
-    document_row, _ = layout.getWidgetPosition(panel.delivery_document_note)
-    assert document_row == notes_row + 1
-    label = lambda widget: layout.labelForField(widget).text()  # noqa: E731
-    assert label(panel.delivery_notes) == "Lieferhinweise (Fahrer, nicht gedruckt)"
-    assert label(panel.delivery_document_note) == "Hinweis auf Lieferschein (gedruckt)"
+    labels = [
+        form.labelForField(panel.delivery_notes).text()
+        for form in panel.findChildren(QFormLayout)
+        if form.getWidgetPosition(panel.delivery_notes)[0] >= 0
+    ]
+    assert labels == ["Lieferhinweise (auf Lieferschein gedruckt)"]
+    assert not hasattr(panel, "delivery_document_note")
 
 
-# --- Uebernahme-Knopf "Auf Lieferschein drucken" (01.12.2026, Familie Wagner) -------
+# --- Zusammenlegen der alten Felder ---------------------------------------------------
 
 
-def test_knopf_kopiert_lieferhinweise_in_den_gedruckten_hinweis():
-    _qt()
-    from getraenkeladen_tool.ui.document_workflow_panel import DeliveryNotePanel
+def test_hinweise_zusammenfuegen_ohne_doppelte():
+    from getraenkeladen_tool.kern.regeln.lieferanschrift import hinweise_zusammenfuegen
 
-    panel = DeliveryNotePanel(session_factory=None)
-    panel.customer_delivery_notes.setText("Leergut steht in der Garage")
-    panel.copy_notes_to_document_button.click()
-    assert panel.document_note.text() == "Leergut steht in der Garage"
-
-    panel.copy_notes_to_document_button.click()  # nicht doppelt
-    assert panel.document_note.text() == "Leergut steht in der Garage"
+    assert hinweise_zusammenfuegen("Kellerabgang links", "Nur vormittags") == "Kellerabgang links, Nur vormittags"
+    assert hinweise_zusammenfuegen("Nur vormittags", " nur vormittags ") == "Nur vormittags"
+    assert hinweise_zusammenfuegen("Nur vormittags, Hof", "Hof") == "Nur vormittags, Hof"
+    assert hinweise_zusammenfuegen(None, "  ") is None
 
 
-def test_knopf_haengt_an_vorhandenen_hinweis_an():
-    _qt()
-    from getraenkeladen_tool.ui.document_workflow_panel import DeliveryNotePanel
+def test_migration_legt_hinweis_auf_lieferschein_in_lieferhinweise(factory):
+    from sqlalchemy import text
 
-    panel = DeliveryNotePanel(session_factory=None)
-    panel.document_note.setText("Nur vormittags")
-    panel.customer_delivery_notes.setText("Leergut in der Garage")
-    panel.copy_notes_to_document_button.click()
-    assert panel.document_note.text() == "Nur vormittags, Leergut in der Garage"
+    from getraenkeladen_tool.migrations import migration_19_ein_feld_lieferhinweise
 
+    session = factory()
+    customer_id, _order_id = _kunde_mit_bestellung(session)
+    session.execute(
+        text("UPDATE customers SET delivery_document_note = 'Nur vormittags' WHERE id = :id"), {"id": customer_id}
+    )
+    session.commit()
 
-def test_knopf_nur_aktiv_mit_lieferhinweis():
-    _qt()
-    from getraenkeladen_tool.ui.document_workflow_panel import DeliveryNotePanel
+    with session.get_bind().begin() as connection:
+        migration_19_ein_feld_lieferhinweise(connection)
 
-    panel = DeliveryNotePanel(session_factory=None)
-    assert not panel.copy_notes_to_document_button.isEnabled()
-    panel.customer_delivery_notes.setText("Kellerabgang links")
-    assert panel.copy_notes_to_document_button.isEnabled()
+    session.expire_all()
+    row = session.execute(
+        text("SELECT delivery_notes, delivery_document_note FROM customers WHERE id = :id"), {"id": customer_id}
+    ).one()
+    assert tuple(row) == ("Kellerabgang links, Nur vormittags", None)

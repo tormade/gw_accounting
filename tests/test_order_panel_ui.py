@@ -670,7 +670,7 @@ def test_document_workflow_uses_clearer_deposit_and_delivery_fee_labels():
     assert 'QCheckBox("Lieferpauschale berechnen")' in source
     assert "Nur Beleg-Korrektur" in source
     assert "Lieferschein-Nummer" in source
-    assert "Hinweis auf dem Lieferschein" in source
+    assert "Lieferhinweise (auf dem Lieferschein)" in source
     assert "Zahlungshinweis auf Rechnung" in source
 
 

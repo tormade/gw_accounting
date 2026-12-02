@@ -372,8 +372,8 @@ def test_unknown_customer_stays_unmatched(session):
 
 @pytest.mark.echte_daten
 def test_gedruckter_excel_hinweis_wird_hinweis_auf_lieferschein(session):
-    """Der Hinweis aus der Kunden-Excel (D1) war gedruckt: er gehoert ins Feld
-    "Hinweis auf Lieferschein", nicht zu den internen Lieferhinweisen (01.12.2026)."""
+    """Der gedruckte Hinweis aus der Kunden-Excel (D1) kommt zu den Lieferhinweisen,
+    die seit 02.12.2026 das eine gedruckte Feld sind."""
     import_master_data_from_folder(session, INPUT_DIR)
 
     result = onboard_customer_from_sources(
@@ -383,8 +383,7 @@ def test_gedruckter_excel_hinweis_wird_hinweis_auf_lieferschein(session):
         workbook_path=INPUT_DIR / "_ LS 0525 Metzgerei Karl .xlsx",
     )
 
-    assert result.customer.delivery_document_note == "bis13Uhr und ab 15 Uhr"
-    assert "bis13Uhr" not in (result.customer.delivery_notes or "")
+    assert "bis13Uhr und ab 15 Uhr" in result.customer.delivery_notes
 
 
 @pytest.mark.echte_daten
@@ -396,7 +395,7 @@ def test_excel_ohne_hinweis_loescht_gepflegten_hinweis_nicht(session):
         customer_list_path=INPUT_DIR / "Lieferkunden Liste.xlsx",
         workbook_path=INPUT_DIR / "_ RE 0525 Metzgerei Karl .xlsx",
     )
-    first.customer.delivery_document_note = "Hintereingang"
+    first.customer.delivery_notes = "Hintereingang"
     session.commit()
 
     again = onboard_customer_from_sources(
@@ -405,4 +404,4 @@ def test_excel_ohne_hinweis_loescht_gepflegten_hinweis_nicht(session):
         customer_list_path=INPUT_DIR / "Lieferkunden Liste.xlsx",
         workbook_path=INPUT_DIR / "_ RE 0525 Metzgerei Karl .xlsx",
     )
-    assert again.customer.delivery_document_note == "Hintereingang"
+    assert again.customer.delivery_notes == "Hintereingang"

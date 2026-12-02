@@ -43,6 +43,7 @@ from ..services.order_service import (
     resolve_line_unit_price,
 )
 from ..services.belegausgabe_service import beleg_ausgeben
+from ..services.product_service import list_active_products
 from ..services.customer_service import lieferhinweise_uebernehmen
 from ..services.company_profile_service import get_company_profile
 from ..services.document_service import bestellnummer_hinweis, kunden_rechnungsbezug
@@ -51,6 +52,7 @@ from ..services.settings_service import get_auto_outputs, get_payment_term_days,
 from .background_task import BackgroundTask
 from .components.message_bar import report
 from .date_input import DateInput, to_display_date
+from .searchable_select import SearchableSelect
 from ..kern.regeln import begriffe
 from ..kern.regeln.lieferpauschale import lieferpauschale_vorschlag, traeger
 from ..services.settings_service import get_fee_cents, get_fee_threshold, is_auto_fee_enabled
@@ -100,7 +102,6 @@ class DocumentCreationRequest:
     datev_upload_dir: Path | None = None
     document_date: str | None = None
     # Nur Lieferschein: Lieferhinweise aus dem Kundenstamm, ggf. geaendert zurueckschreiben.
-    customer_delivery_notes: str | None = None
     save_notes_to_customer: bool = False
 
 
@@ -209,28 +210,12 @@ class DocumentWorkflowPanel(QWidget):
         self.delivery_fee_amount.setEnabled(False)
         self.document_note = QLineEdit()
         self.document_note.setPlaceholderText(self.default_note_text)
-        # Lieferanweisungen aus dem Kundenstamm (nur Lieferschein): hier sichtbar und
-        # aenderbar; mit dem Haken gelten Aenderungen auch fuer die naechsten Lieferungen.
-        self.customer_delivery_notes = QLineEdit()
-        self.customer_delivery_notes.setPlaceholderText("z. B. Kellerabgang links, Leergut in der Garage")
-        self.customer_delivery_notes.setToolTip(
-            "Lieferhinweise aus dem Kundenstamm, für Fahrer und Tourliste. Werden nicht auf den Lieferschein gedruckt."
-        )
-        # Ein Klick statt Abtippen: interne Lieferhinweise bewusst auf den Lieferschein (Familie Wagner).
-        self.copy_notes_to_document_button = QPushButton("Auf Lieferschein drucken")
-        set_button_role(self.copy_notes_to_document_button, "secondary")
-        self.copy_notes_to_document_button.setToolTip(
-            "Text der Lieferhinweise in den Hinweis auf dem Lieferschein übernehmen - der Kunde sieht ihn dann."
-        )
-        self.copy_notes_to_document_button.setEnabled(False)
-        self.copy_notes_to_document_button.clicked.connect(self.copy_delivery_notes_to_document)
-        self.customer_delivery_notes.textChanged.connect(
-            lambda text: self.copy_notes_to_document_button.setEnabled(bool(text.strip()))
-        )
+        # Lieferschein: ein Feld "Lieferhinweise" (02.12.2026) - vorbelegt aus dem
+        # Kundenstamm, gedruckt; mit dem Haken gilt eine Aenderung auch kuenftig.
         self.save_notes_to_customer = QCheckBox("Änderungen im Kundenstamm speichern")
         self.save_notes_to_customer.setChecked(True)
         self.save_notes_to_customer.setToolTip(
-            "Lieferhinweise und Hinweis auf dem Lieferschein beim Kunden übernehmen. "
+            "Geänderte Lieferhinweise beim Kunden übernehmen. "
             "Ohne Haken gilt eine Änderung nur für diesen Lieferschein."
         )
         self.lines_table = QTableWidget(0, len(DOCUMENT_LINE_COLUMNS))
@@ -323,6 +308,18 @@ class DocumentWorkflowPanel(QWidget):
         articles_title.setObjectName("subsectionTitle")
         document_layout.addWidget(articles_title)
         document_layout.addWidget(self.lines_table)
+        # Rueckmeldung 02.12.2026: Artikel nachtragen, die nicht in der Bestellung standen.
+        # Preis, Pfand und Steuersatz kommen wie bei der Bestellerfassung aus dem Artikelstamm.
+        self.add_product_select = SearchableSelect("Weiteren Artikel suchen, z. B. Spezi oder Wasser", expand_on_typing=True)
+        self.add_product_select.help_label.setText("Artikel anklicken, dann „Artikel hinzufügen“. Menge in der Tabelle anpassen.")
+        self.add_product_button = QPushButton("Artikel hinzufügen")
+        set_button_role(self.add_product_button, "secondary")
+        self.add_product_button.setToolTip("Gewählten Artikel aus dem Artikelstamm mit Menge 1 unten anfügen")
+        self.add_product_button.clicked.connect(self.add_selected_product)
+        add_product_row = QHBoxLayout()
+        add_product_row.addWidget(self.add_product_select, 1)
+        add_product_row.addWidget(self.add_product_button, 0, Qt.AlignmentFlag.AlignTop)
+        document_layout.addLayout(add_product_row)
         line_action_row = QHBoxLayout()
         # Christiane (30.11.2026): Zwischenueberschrift fuer einen zweiten Lieferort und
         # "nicht lieferbar" neben der Summe, wie auf ihren Belegen.
@@ -457,15 +454,6 @@ class DocumentWorkflowPanel(QWidget):
         finish_layout.addWidget(self.create_both_button)
         # Der Hinweistext bekommt die ganze Breite unter Formular und Knopf: Neben dem
         # Knopf war der vorbelegte Zahlungshinweis bei 150 % Skalierung abgeschnitten.
-        self.customer_notes_box = QWidget()
-        customer_notes_row = QHBoxLayout(self.customer_notes_box)
-        customer_notes_row.setContentsMargins(0, 0, 0, 0)
-        customer_notes_row.setSpacing(10)
-        customer_notes_row.addWidget(QLabel("Lieferhinweise (Fahrer, nicht gedruckt)"))
-        customer_notes_row.addWidget(self.customer_delivery_notes, 1)
-        customer_notes_row.addWidget(self.copy_notes_to_document_button)
-        self.customer_notes_box.setVisible(self.shows_customer_delivery_notes)
-        finish_outer.addWidget(self.customer_notes_box)
         note_row = QHBoxLayout()
         note_row.setSpacing(10)
         note_row.addWidget(QLabel(self.note_label))
@@ -534,6 +522,42 @@ class DocumentWorkflowPanel(QWidget):
     def refresh_master_data(self) -> None:
         return
 
+    def _load_products(self, session) -> None:
+        """Artikelliste fuer "Artikel hinzufuegen" frisch aus dem Artikelstamm laden."""
+        products = list_active_products(session)
+        self._products_by_id = {
+            product.id: (
+                product.name,
+                product.standard_price_cents,
+                product.default_deposit_cents,
+                product.vat_rate_percent,
+            )
+            for product in products
+        }
+        self.add_product_select.set_items(
+            (
+                product.name,
+                product.id,
+                " | ".join(value for value in (product.article_number or "", product.unit, euro(product.standard_price_cents)) if value),
+            )
+            for product in products
+        )
+
+    def add_selected_product(self) -> None:
+        """Gewaehlten Artikel mit Menge 1 anfuegen; die Menge danach direkt in der Tabelle aendern."""
+        product_id = self.add_product_select.current_value()
+        product = getattr(self, "_products_by_id", {}).get(product_id)
+        if product is None:
+            self.status_label.setText("Bitte zuerst einen Artikel in der Suche auswählen.")
+            return
+        name, price_cents, deposit_cents, vat_rate = product
+        self._append_line(name, 1, price_cents, deposit_cents, vat_rate or 19.0, product_id)
+        self.add_product_select.clear_selection()
+        row = self.lines_table.rowCount() - 1
+        self.lines_table.setCurrentCell(row, 1)
+        self.lines_table.editItem(self.lines_table.item(row, 1))
+        self.status_label.setText(f"{name} hinzugefügt. Menge in der Tabelle anpassen.")
+
     def refresh_orders(self) -> None:
         if self.session_factory is None:
             self.status_label.setText("Keine Datenbankverbindung vorhanden.")
@@ -577,7 +601,6 @@ class DocumentWorkflowPanel(QWidget):
         self.document_number.clear()
         self.number_hint.set_suggestion(None)
         self.document_note.clear()
-        self.customer_delivery_notes.clear()
         self.save_notes_to_customer.setChecked(True)
         self.delivery_fee_checkbox.setChecked(False)
         self.delivery_fee_amount.setText(_format_euro_amount(DEFAULT_DELIVERY_FEE_CENTS))
@@ -609,9 +632,9 @@ class DocumentWorkflowPanel(QWidget):
             )
             self.lines_table.setRowCount(0)
             self.leergut.clear()
+            self._load_products(session)
             self._customer_prices_net = bool(getattr(order.customer, "prices_net", False))
             self.document_note.setText(self._default_note_for_order(order))
-            self.customer_delivery_notes.setText(getattr(order.customer, "delivery_notes", None) or "")
             source_hint = self._fill_from_delivery_note(session, order)
             if source_hint is None:
                 # Zentraler Preis zum Zeitpunkt des Belegs; nur Sonderpreise bleiben.
@@ -746,12 +769,9 @@ class DocumentWorkflowPanel(QWidget):
         if not request.save_notes_to_customer:
             return []
         changes = []
-        for label, old, new in (
-            ("Lieferhinweise", getattr(customer, "delivery_notes", None), request.customer_delivery_notes),
-            ("Hinweis auf Lieferschein", getattr(customer, "delivery_document_note", None), request.note),
-        ):
-            if ((old or "").strip() or None) != ((new or "").strip() or None):
-                changes.append(label)
+        old = getattr(customer, "delivery_notes", None)
+        if ((old or "").strip() or None) != ((request.note or "").strip() or None):
+            changes.append("Lieferhinweise")
         return changes
 
     def _creation_summary(self, request: DocumentCreationRequest, customer_name: str) -> str:
@@ -811,7 +831,6 @@ class DocumentWorkflowPanel(QWidget):
             delivery_fee_cents=self._delivery_fee_cents(),
             datev_upload_dir=self.datev_upload_dir,
             document_date=(self.document_date.iso_date() or None) if self.document_singular == "Rechnung" else None,
-            customer_delivery_notes=self.customer_delivery_notes.text().strip() or None,
             save_notes_to_customer=self.shows_customer_delivery_notes and self.save_notes_to_customer.isChecked(),
         )
 
@@ -847,8 +866,6 @@ class DocumentWorkflowPanel(QWidget):
             self.document_number,
             self.delivery_fee_checkbox,
             self.document_note,
-            self.customer_delivery_notes,
-            self.copy_notes_to_document_button,
             self.save_notes_to_customer,
             self.lines_table,
             self.leergut,
@@ -856,7 +873,6 @@ class DocumentWorkflowPanel(QWidget):
             control.setEnabled(enabled)
         for button in (self.create_both_button, self.create_excel_button, self.create_pdf_button):
             button.setEnabled(enabled and self.creation_block_reason is None)
-        self.copy_notes_to_document_button.setEnabled(enabled and bool(self.customer_delivery_notes.text().strip()))
         # Betragsfeld nur mit-freischalten, wenn die Pauschale ueberhaupt angehakt ist -
         # sonst wuerde ein blindes Wieder-Freischalten den deaktivierten Zustand aufheben.
         self.delivery_fee_amount.setEnabled(enabled and self.delivery_fee_checkbox.isChecked())
@@ -955,15 +971,6 @@ class DocumentWorkflowPanel(QWidget):
         """Zwischenueberschrift am Ende einfuegen; Text direkt in der Tabelle aendern."""
         self._append_line("Lieferort / Überschrift", 0, 0, 0, is_heading=True)
         self.lines_table.editItem(self.lines_table.item(self.lines_table.rowCount() - 1, 0))
-
-    def copy_delivery_notes_to_document(self) -> None:
-        """Lieferhinweise in den gedruckten Hinweis uebernehmen; vorhandener Text bleibt, nichts doppelt."""
-        notes = self.customer_delivery_notes.text().strip()
-        current = self.document_note.text().strip()
-        if not notes or notes.casefold() in current.casefold():
-            return
-        self.document_note.setText(f"{current}, {notes}" if current else notes)
-        self.status_label.setText("Lieferhinweise stehen jetzt im Hinweis auf dem Lieferschein.")
 
     def _row_not_available(self, row: int) -> bool:
         return row >= 0 and self._item_text(self.lines_table.item(row, 5)).strip().casefold() == NICHT_LIEFERBAR
@@ -1277,7 +1284,7 @@ class DeliveryNotePanel(DocumentWorkflowPanel):
     document_singular = "Lieferschein"
     page_title = "Lieferschein aus Bestellung erstellen"
     number_label = "Lieferschein-Nummer"
-    note_label = "Hinweis auf dem Lieferschein"
+    note_label = "Lieferhinweise (auf dem Lieferschein)"
     default_note_text = ""
     shows_customer_delivery_notes = True
     create_excel_button_text = "Nur Excel-Lieferschein"
@@ -1285,11 +1292,9 @@ class DeliveryNotePanel(DocumentWorkflowPanel):
     create_both_button_text = "Lieferschein erstellen"
 
     def _default_note_for_order(self, order) -> str:
-        # Nicht die "Lieferhinweise": Sie stammen aus den Bemerkungen der
-        # Lieferkunden-Liste und enthalten auch interne Notizen ("meldet sich" ...).
-        # Vorgeschlagen wird nur der eigens gepflegte "Hinweis auf Lieferschein"
-        # (Zeitfenster, Stockwerk); er bleibt hier vor dem Erstellen aenderbar.
-        return order.customer.delivery_document_note or ""
+        # Ein Feld seit 02.12.2026: die Lieferhinweise des Kunden kommen auf den
+        # Lieferschein und bleiben hier vor dem Erstellen aenderbar.
+        return order.customer.delivery_notes or ""
 
     @staticmethod
     def _create_document_for_order(session, request: DocumentCreationRequest):
@@ -1308,9 +1313,7 @@ class DeliveryNotePanel(DocumentWorkflowPanel):
         )
         # Erst nach dem gespeicherten Lieferschein: scheitert er, bleibt der Kundenstamm unveraendert.
         if request.save_notes_to_customer:
-            lieferhinweise_uebernehmen(
-                session, delivery_note.customer_id, request.customer_delivery_notes, request.note
-            )
+            lieferhinweise_uebernehmen(session, delivery_note.customer_id, request.note)
             session.refresh(delivery_note)
         return delivery_note
 

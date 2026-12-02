@@ -8,6 +8,7 @@ from openpyxl import load_workbook
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..kern.regeln.lieferanschrift import hinweise_zusammenfuegen
 from ..models import Customer, CustomerAssortmentItem, OnboardingIssue, Product, ProductAlias
 from ..schemas import CustomerCreate
 from .customer_service import create_customer, update_customer
@@ -175,18 +176,18 @@ def onboard_customer_from_sources(
         invoice_email=list_snapshot.invoice_email,
         payment_method=folder_snapshot.payment_method,
         next_contact_date=list_snapshot.next_contact_date,
-        # Bemerkungen der Lieferkunden-Liste sind intern (Fahrer); der Hinweis aus der
-        # Kunden-Excel (D1) war auf dem Lieferschein gedruckt und bekommt sein eigenes Feld.
-        delivery_notes=list_snapshot.delivery_notes,
         opening_hours=list_snapshot.opening_hours,
         internal_notes=list_snapshot.internal_notes,
         source_file=folder_snapshot.source_file,
         source_row=list_snapshot.source_row,
     )
-    if folder_snapshot.delivery_comment:
-        # Nur setzen, wenn die Excel einen hat: ein gepflegter Hinweis bleibt sonst stehen.
-        payload = payload.model_copy(update={"delivery_document_note": folder_snapshot.delivery_comment})
-        payload.model_fields_set.add("delivery_document_note")
+    # Ein Feld "Lieferhinweise" (gedruckt, seit 02.12.2026): Bemerkungen der
+    # Lieferkunden-Liste plus der Hinweis aus der Kunden-Excel (D1). Nur setzen, wenn
+    # es etwas gibt - ein gepflegter Hinweis bleibt sonst stehen.
+    delivery_notes = hinweise_zusammenfuegen(list_snapshot.delivery_notes, folder_snapshot.delivery_comment)
+    if delivery_notes:
+        payload = payload.model_copy(update={"delivery_notes": delivery_notes})
+        payload.model_fields_set.add("delivery_notes")
     customer, identity_issue = _find_existing_customer(session, list_snapshot)
     if customer is None:
         customer = create_customer(session, payload)

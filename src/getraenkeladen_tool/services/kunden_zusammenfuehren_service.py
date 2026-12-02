@@ -30,7 +30,6 @@ MERGE_FIELDS = (
     "delivery_notes",
     "opening_hours",
     "delivery_address",
-    "delivery_document_note",
     "no_delivery_fee",
     "prices_net",
     "surcharge_label",

@@ -59,7 +59,6 @@ CUSTOMER_FIELD_LABELS = {
     "delivery_notes": "Lieferhinweise",
     "opening_hours": "Öffnungszeiten",
     "delivery_address": "Lieferanschrift",
-    "delivery_document_note": "Hinweis auf Lieferschein",
     "no_delivery_fee": "Keine Lieferpauschale",
     "prices_net": "Preise netto (Gewerbe)",
     "surcharge_label": "Zuschlag",
@@ -133,47 +132,38 @@ def update_customer(session: Session, customer_id: int, payload: CustomerCreate)
     return customer
 
 
-LIEFERHINWEIS_FELDER = {"delivery_notes": "Lieferhinweise", "delivery_document_note": "Hinweis auf Lieferschein"}
-
-
 def lieferhinweise_uebernehmen(
     session: Session,
     customer_id: int,
     lieferhinweise: str | None,
-    lieferschein_hinweis: str | None,
     quelle: str = "Lieferschein",
 ) -> list[str]:
-    """Beim Lieferschein geaenderte Lieferanweisungen in den Kundenstamm schreiben.
+    """Beim Lieferschein geaenderte Lieferhinweise in den Kundenstamm schreiben.
 
-    Nur tatsaechlich geaenderte Felder; jede Aenderung steht im Aenderungsprotokoll
-    (Quelle "Lieferschein") und laesst sich am Kunden zuruecknehmen. Ein leeres Feld
-    loescht den Hinweis. Rueckgabe: die Namen der geaenderten Felder.
+    Nur bei tatsaechlicher Aenderung; sie steht im Aenderungsprotokoll (Quelle
+    "Lieferschein") und laesst sich am Kunden zuruecknehmen. Ein leeres Feld
+    loescht den Hinweis. Rueckgabe: ``["Lieferhinweise"]`` oder ``[]``.
     """
     customer = session.get(Customer, customer_id)
     if customer is None:
         raise ValueError("Kunde wurde nicht gefunden.")
-    neu = {"delivery_notes": lieferhinweise, "delivery_document_note": lieferschein_hinweis}
-    geaendert = []
-    for feld, wert in neu.items():
-        wert = (wert or "").strip() or None
-        alt = getattr(customer, feld)
-        if ((alt or "").strip() or None) == wert:
-            continue
-        log_master_data_change(
-            session,
-            entity_type="customer",
-            entity_id=customer.id,
-            action="update",
-            field_name=feld,
-            old_value=alt,
-            new_value=wert,
-            source=quelle,
-        )
-        setattr(customer, feld, wert)
-        geaendert.append(LIEFERHINWEIS_FELDER[feld])
-    if geaendert:
-        session.commit()
-    return geaendert
+    wert = (lieferhinweise or "").strip() or None
+    alt = customer.delivery_notes
+    if ((alt or "").strip() or None) == wert:
+        return []
+    log_master_data_change(
+        session,
+        entity_type="customer",
+        entity_id=customer.id,
+        action="update",
+        field_name="delivery_notes",
+        old_value=alt,
+        new_value=wert,
+        source=quelle,
+    )
+    customer.delivery_notes = wert
+    session.commit()
+    return ["Lieferhinweise"]
 
 
 def archive_customer(session: Session, customer_id: int) -> Customer:

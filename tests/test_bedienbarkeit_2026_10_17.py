@@ -233,17 +233,17 @@ def _order_for(session, tmp_path, delivery_notes="Rückgebäude", phone="089 310
     )
 
 
-def test_a7_customer_remarks_do_not_land_on_the_customer_paper_by_themselves(session, tmp_path):
-    # Die "Lieferhinweise" kommen aus den Bemerkungen der Lieferkunden-Liste und
-    # enthalten auch interne Notizen ("meldet sich ..."). Sie gehoeren auf die
-    # Ladeliste fuer den Fahrer, nicht ungefragt auf den Lieferschein des Kunden.
+def test_a7_lieferhinweise_stehen_auf_dem_lieferschein_nicht_auf_der_rechnung(session, tmp_path):
+    # Bis 01.12.2026 galten die "Lieferhinweise" als intern. Seit 02.12.2026 gibt es
+    # nur noch dieses eine Feld, und es gehoert auf den Lieferschein (Entscheidung
+    # Thomas: die Bemerkungen der Lieferkunden-Liste sind Hinweise fuer den Lieferschein).
     _app()
     from getraenkeladen_tool.ui.document_workflow_panel import DeliveryNotePanel, InvoicePanel
 
-    order = _order_for(session, tmp_path, delivery_notes="meldet sich, Rückgebäude")
+    order = _order_for(session, tmp_path, delivery_notes="Rückgebäude")
     panel = DeliveryNotePanel(session_factory=lambda: session)
     panel.select_order(order.id)
-    assert panel.document_note.text() == ""
+    assert panel.document_note.text() == "Rückgebäude"
     # B11: kein veralteter Satz mehr ("danach Excel oder PDF erstellen")
     assert "Excel oder PDF" not in panel.status_label.text()
     # Die Rechnung bekommt den Lieferhinweis nicht als Zahlungshinweis.

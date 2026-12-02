@@ -125,7 +125,7 @@ class CustomerPanel(QWidget):
         self.address = QLineEdit()
         self.next_contact_date = DateInput()
         self.delivery_notes = QLineEdit()
-        self.delivery_notes.setPlaceholderText("für Fahrer und Tourliste, z. B. Kellerabgang links")
+        self.delivery_notes.setPlaceholderText("wird auf den Lieferschein gedruckt, z. B. 7.30-16 Uhr, Kellerabgang links")
         self.phone = QLineEdit()
         self.phone.setPlaceholderText("z. B. 089 123456")
         self.contact_name = QLineEdit()
@@ -155,8 +155,6 @@ class CustomerPanel(QWidget):
         # die Rechnung geht weiter an die Adresse oben (kern/regeln/lieferanschrift).
         self.delivery_address = QLineEdit()
         self.delivery_address.setPlaceholderText("nur falls abweichend, z. B. Gutenbergstr. 5, 85716 Unterschleißheim")
-        self.delivery_document_note = QLineEdit()
-        self.delivery_document_note.setPlaceholderText("wird auf den Lieferschein gedruckt, z. B. 7.30-16 Uhr, II. Stock")
         self.no_delivery_fee = QCheckBox("Zahlt keine Lieferpauschale")
         # Gewerbekunde: Rechnung mit Netto-Preisen, MwSt. obendrauf (Beispiel Scott).
         self.prices_net = QCheckBox("Preise netto, MwSt. obendrauf (Gewerbekunde)")
@@ -246,8 +244,7 @@ class CustomerPanel(QWidget):
         form.addRow("Anrufliste", anruf_column)
         form.addRow("Hinweis bei Bestellung", self.order_hint)
         # Beide Lieferanweisungen zusammen, benannt wie im Lieferschein-Fenster.
-        form.addRow("Lieferhinweise (Fahrer, nicht gedruckt)", self.delivery_notes)
-        form.addRow("Hinweis auf Lieferschein (gedruckt)", self.delivery_document_note)
+        form.addRow("Lieferhinweise (auf Lieferschein gedruckt)", self.delivery_notes)
         edit_layout.addLayout(form)
 
         self.additional_details_button = QPushButton("Weitere Kundendaten")
@@ -569,7 +566,6 @@ class CustomerPanel(QWidget):
             self.delivery_notes.setText(customer.delivery_notes or "")
             self.opening_hours.setText(customer.opening_hours or "")
             self.delivery_address.setText(customer.delivery_address or "")
-            self.delivery_document_note.setText(customer.delivery_document_note or "")
             self.no_delivery_fee.setChecked(bool(customer.no_delivery_fee))
             self.prices_net.setChecked(bool(customer.prices_net))
             self.surcharge_label.setText(customer.surcharge_label or "")
@@ -725,7 +721,6 @@ class CustomerPanel(QWidget):
             delivery_notes=self.delivery_notes.text().strip() or None,
             opening_hours=self.opening_hours.text().strip() or None,
             delivery_address=self.delivery_address.text().strip() or None,
-            delivery_document_note=self.delivery_document_note.text().strip() or None,
             no_delivery_fee=self.no_delivery_fee.isChecked(),
             prices_net=self.prices_net.isChecked(),
             surcharge_label=self.surcharge_label.text().strip() or None,
@@ -778,7 +773,6 @@ class CustomerPanel(QWidget):
         self.delivery_notes.clear()
         self.opening_hours.clear()
         self.delivery_address.clear()
-        self.delivery_document_note.clear()
         self.no_delivery_fee.setChecked(False)
         self.prices_net.setChecked(False)
         self.surcharge_label.clear()
@@ -882,7 +876,6 @@ class CustomerPanel(QWidget):
             "delivery_notes": self.delivery_notes.text(),
             "opening_hours": self.opening_hours.text(),
             "delivery_address": self.delivery_address.text(),
-            "delivery_document_note": self.delivery_document_note.text(),
             "no_delivery_fee": self.no_delivery_fee.isChecked(),
             "prices_net": self.prices_net.isChecked(),
             "surcharge_label": self.surcharge_label.text(),
@@ -919,7 +912,6 @@ class CustomerPanel(QWidget):
             "delivery_notes": customer.delivery_notes or "",
             "opening_hours": customer.opening_hours or "",
             "delivery_address": customer.delivery_address or "",
-            "delivery_document_note": customer.delivery_document_note or "",
             "no_delivery_fee": bool(customer.no_delivery_fee),
             "prices_net": bool(customer.prices_net),
             "surcharge_label": customer.surcharge_label or "",
@@ -955,7 +947,6 @@ class CustomerPanel(QWidget):
         self.delivery_notes.setText(snapshot["delivery_notes"])
         self.opening_hours.setText(snapshot["opening_hours"])
         self.delivery_address.setText(snapshot.get("delivery_address", ""))
-        self.delivery_document_note.setText(snapshot.get("delivery_document_note", ""))
         self.no_delivery_fee.setChecked(snapshot.get("no_delivery_fee", False))
         self.prices_net.setChecked(snapshot.get("prices_net", False))
         self.surcharge_label.setText(snapshot.get("surcharge_label", ""))
@@ -996,7 +987,6 @@ class CustomerPanel(QWidget):
                 customer.order_reference_required,
                 customer.opening_hours,
                 customer.delivery_address,
-                customer.delivery_document_note,
                 customer.no_delivery_fee,
                 customer.prices_net,
                 customer.surcharge_cents,
