@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "getraenkeladen-tool"
+version = "0.1.5"
+requires-python = ">=3.11"
+dependencies = [
+  "PySide6>=6.10,<6.11",
+  "SQLAlchemy>=2.0,<3",
+  "openpyxl>=3.1,<4",
+  "pydantic>=2.8,<3",
+  "reportlab>=4.2,<5",
+  # Exakt gepinnt statt Bereich: E-Rechnung ist rechtlich verbindlich, eine
+  # unbemerkte Nebenversion darf die erzeugte XML nicht stillschweigend aendern.
+  "factur-x==6.8",
+  "drafthorse==2025.2.0",
+  # PDF/A-3-Faerbprofil (OutputIntent) fuer die E-Rechnung.
+  "pikepdf>=9,<11",
+  "Pillow>=10,<13",
+  # Prueft die Signatur von Programm-Updates.
+  "cryptography>=50,<51",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3,<9",
+  # Prueft beim Bau des Windows-Setups, ob alle DLLs im Paket sind.
+  "pefile>=2024.8.26",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+markers = [
+  "stilwechsel: wechselt den Stil des ganzen Programms; laeuft zuerst (siehe tests/conftest.py)",
+  "echte_daten: braucht die echten Beispieldateien im Mac-Ordner Input (Golden-Werte); im Windows-Test ohne Kundendaten ausgelassen",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,18 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Getraenkeladen Tool starten",
+            "type": "shell",
+            "command": "PYTHONPATH=src /Users/thomasrumel/.venvs/gw_accounting_py311/bin/python -m getraenkeladen_tool",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "presentation": {
+                "panel": "dedicated",
+                "reveal": "always"
+            }
+        }
+    ]
+}

@@ -1,0 +1,36 @@
+# Prueft den echten Update-Weg auf Windows: Eine aeltere Version mit Update-Funktion (Datei am
+# Release "update-test-alt") findet das neueste Release im privaten Update-Repo, laedt es mit
+# dem eingebauten Lesezugang und aktualisiert sich. Start von Hand (Actions -> Run workflow).
+name: Windows-Update pruefen
+
+on:
+  workflow_dispatch:
+    inputs:
+      erwartet:
+        description: "Version, die im Update-Repo als neueste liegt"
+        default: "0.1.2"
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Aeltere Version herunterladen
+        run: gh release download update-test-alt --pattern "*.exe" --dir setup
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Installieren und aus dem Programm heraus aktualisieren
+        shell: powershell
+        run: |
+          $setup = (Get-ChildItem setup\*.exe).FullName
+          scripts\windows\windows_echtes_update_check.ps1 -Setup $setup -Ausgabe "$PWD\ergebnis" -Erwartet "${{ inputs.erwartet }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-update-ergebnis
+          path: ergebnis
+          retention-days: 14

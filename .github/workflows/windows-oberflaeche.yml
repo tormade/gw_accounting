@@ -1,0 +1,77 @@
+# Prueft alle Bereiche und Dialoge auf einem echten Windows bei 100, 125 und 150 % Skalierung
+# (Bildschirm 1920 x 1080). Nur erfundene Demo-Daten. Start von Hand (Actions -> Run workflow).
+# Ergebnis je Skalierung: Bilder plus befunde.txt (abgeschnitten, ueberlappend, ueber den Bildschirm).
+name: Windows-Oberflaeche pruefen
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  oberflaeche:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        skalierung: ["1", "1.25", "1.5"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Pakete installieren
+        run: python -m pip install -e .
+      - name: Bildschirm auf 1920 x 1080
+        shell: powershell
+        run: scripts\windows\bildschirm_1080p.ps1
+      - name: Demo-Daten anlegen
+        shell: pwsh
+        env:
+          PYTHONPATH: src
+        run: python scripts/anleitung/seed_demo.py "$env:RUNNER_TEMP\demo"
+      - name: Oberflaeche pruefen
+        shell: pwsh
+        env:
+          PYTHONPATH: src
+          QT_SCALE_FACTOR: ${{ matrix.skalierung }}
+        run: |
+          python scripts/windows/oberflaechen_pruefung.py "$env:RUNNER_TEMP\demo" "$PWD\ergebnis"
+          Get-Content ergebnis\befunde.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: oberflaeche-${{ matrix.skalierung }}
+          path: ergebnis
+          retention-days: 14
+
+  # Mehrplatzbetrieb ueber eine echte Windows-Netzwerkfreigabe (SMB, \\localhost\gwnas):
+  # mehrere Programme starten und schreiben gleichzeitig in dieselbe Datenbank.
+  nas:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Pakete installieren
+        run: python -m pip install -e ".[dev]"
+      - name: Alle Tests
+        run: python -m pytest -q --no-header -m "not echte_daten"
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - name: Netzwerkfreigabe anlegen
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force C:\gwnas | Out-Null
+          $alle = ([System.Security.Principal.SecurityIdentifier]'S-1-1-0').Translate([System.Security.Principal.NTAccount]).Value
+          New-SmbShare -Name gwnas -Path C:\gwnas -FullAccess $alle | Out-Null
+          Get-SmbShare gwnas | Format-List Name, Path, LeasingMode, CachingMode
+          if (-not (Test-Path \\localhost\gwnas)) { throw "Freigabe nicht erreichbar" }
+      - name: Mehrplatz-Tests ueber die Freigabe
+        run: python -m pytest -q --no-header -p no:cacheprovider tests/test_mehrplatz.py
+        env:
+          QT_QPA_PLATFORM: offscreen
+          GW_NAS_TESTORDNER: \\localhost\gwnas

@@ -1,0 +1,19 @@
+.venv
+.venv/
+.venv.broken-*
+.venv.broken-*/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.DS_Store
+dist/
+build/
+outputs/
+Kunden/
+tmp/screenshots/
+Tagesdruck/
+tmp/anleitung/
+# Echte Kundendaten (Beispiel-Excel fuer Golden-Tests) und erzeugte Mail-Entwuerfe
+Input/
+Mail-Entwürfe/
