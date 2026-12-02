@@ -1,4 +1,4 @@
-"""Demo-Datenbestand: ein Monat Arbeit mit dem Programm (November 2026).
+"""Demo-Datenbestand: ein ganzes Geschaeftsjahr mit dem Programm (2.1. bis 2.12.2026).
 
 Fuer Vorfuehrung und Anwender-Smoke. Laeuft ueber dieselben Dienste wie die
 Oberflaeche (Bestellung -> Lieferschein -> Rechnung -> Zahlung), damit Belege,
@@ -6,9 +6,15 @@ Offene Posten, Wiedervorlagen und Dateien echt entstehen. Kunden sind erfunden
 (Mail-Adressen auf ``.example``), Artikel und Preise kommen - wenn vorhanden -
 aus der Artikelliste von Winklmeier.
 
+Belegnummern kommen aus dem normalen Nummernvorschlag (RE-2026-000001 ...),
+in Datumsreihenfolge. Geliefert wird nicht an Wochenenden und bayerischen
+Feiertagen, im Sommer gibt es mehr Bier und Schorle, die Kita pausiert im
+August, die Baeckerei Moser schliesst zum 31.10.2026.
+
 Der Ablauf ist fest (Zufall mit festem Startwert): Zwei Laeufe auf leerer
 Datenbank ergeben denselben Stand. Auf einer Datenbank mit Belegen laeuft er
-nicht, damit nichts mit echten Daten vermischt wird.
+nicht, damit nichts mit echten Daten vermischt wird. ``demo_daten_entfernen``
+raeumt eine reine Demo-Datenbank wieder leer (Artikel und Einstellungen bleiben).
 """
 
 from __future__ import annotations
@@ -18,25 +24,53 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..kern.regeln.lieferpauschale import lieferpauschale_vorschlag, traeger
 from ..kern.regeln.zahlung import ist_bar, ist_sepa
-from ..models import Customer, CustomerContact, Document, OpenItem, Order, Product
+from ..models import (
+    Customer,
+    CustomerAssortmentItem,
+    CustomerContact,
+    Document,
+    DocumentEvent,
+    DocumentLine,
+    MasterDataChange,
+    OpenItem,
+    Order,
+    OrderDepositReturn,
+    OrderLine,
+    Payment,
+    Product,
+)
 from ..schemas import CustomerCreate, DepositReturnCreate, DocumentLineItem, OrderCreate, OrderLineCreate, ProductCreate
 from .contact_service import record_contact
 from .customer_service import archive_customer, create_customer
 from .document_service import cancel_invoice
 from .file_naming_service import default_customer_folder
 from .master_data_import_service import import_master_data
+from .number_suggestion_service import suggest_document_number
 from .order_service import _document_line_items, create_order, create_order_delivery_order, create_order_invoice
 from .product_service import create_product
 from .report_service import record_payment
 from .settings_service import get_fee_cents, get_fee_threshold
 
-DEMO_HEUTE = date(2026, 12, 1)
-DEMO_START = date(2026, 11, 2)
+DEMO_HEUTE = date(2026, 12, 2)
+DEMO_START = date(2026, 1, 2)
+
+# Gesetzliche Feiertage Bayern 2026 (Ostersonntag 5.4.2026); an diesen Tagen wird
+# nicht geliefert, die Lieferung rutscht auf den naechsten Werktag.
+FEIERTAGE = frozenset(
+    {
+        date(2026, 1, 1), date(2026, 1, 6), date(2026, 4, 3), date(2026, 4, 6), date(2026, 5, 1),
+        date(2026, 5, 14), date(2026, 5, 25), date(2026, 6, 4), date(2026, 8, 15), date(2026, 10, 3),
+        date(2026, 11, 1), date(2026, 12, 25), date(2026, 12, 26),
+    }
+)
+SOMMER = (6, 7, 8)
+# Im Sommer bis zu zwei Kisten mehr von diesen Sorten.
+SOMMERSORTEN = ("Hell", "Weiß", "Weisse", "Radler", "Schorle", "Spezi", "Colamix")
 
 # Name, Preis brutto (Cent), Pfand (Cent), MwSt. - Ersatz, falls die Artikelliste fehlt.
 ARTIKEL = {
@@ -70,6 +104,8 @@ class DemoKunde:
     sortiment: dict[str, tuple[int, int]]  # Artikel -> (min, max) Kisten
     vormittag: bool = True
     kommission: bool = False
+    pausen: tuple[tuple[date, date], ...] = ()  # (von, bis) ohne Lieferung
+    bis: date | None = None  # letzte moegliche Lieferung (Betrieb aufgegeben)
 
 
 @dataclass(slots=True)
@@ -103,7 +139,7 @@ DEMO_KUNDEN: tuple[DemoKunde, ...] = (
             opening_hours="Di-So 8-18 Uhr",
             delivery_notes="Anlieferung über den Hof, Leergut steht hinter der Küche",
         ),
-        wochentag=1,
+        wochentag=2,
         sortiment={
             "Adelholzener Naturell 12x0,75 Indi Glas": (3, 6),
             "Adelholzener Sanft 12x0,75 Indi Glas": (2, 4),
@@ -149,7 +185,7 @@ DEMO_KUNDEN: tuple[DemoKunde, ...] = (
             priority=2,
             prices_net=True,
             delivery_address="Lager Halle 2\nGewerbering 9\n85406 Zolling",
-            delivery_document_note="Bitte an der Warenannahme Halle 2 abgeben",
+            delivery_notes="Bitte an der Warenannahme Halle 2 abgeben",
             buyer_reference="BA-4711",
             order_reference_required=True,
         ),
@@ -245,6 +281,7 @@ DEMO_KUNDEN: tuple[DemoKunde, ...] = (
             "Adelholzener Classic 12x0,75 Indi Glas": (2, 3),
             "Adelholzener Apfelschorle 12x1,0 PET": (1, 2),
         },
+        pausen=((date(2026, 8, 1), date(2026, 8, 31)), (date(2026, 12, 24), date(2027, 1, 6))),
     ),
     DemoKunde(
         _kunde(
@@ -344,28 +381,47 @@ DEMO_KUNDEN: tuple[DemoKunde, ...] = (
     ),
 )
 
-ARCHIV_KUNDE = _kunde(
-    "Bäckerei Moser (geschlossen)",
-    address="Dorfstraße 4, 85406 Zolling",
-    payment_method="Überweisung",
-    internal_notes="Betrieb zum 31.10.2026 aufgegeben",
+# Bis Oktober beliefert, danach archiviert (Betrieb aufgegeben).
+ARCHIV_KUNDE = DemoKunde(
+    _kunde(
+        "Bäckerei Moser (geschlossen)",
+        address="Dorfstraße 4, 85406 Zolling",
+        phone="08167 3030",
+        payment_method="Überweisung",
+        rhythm_weeks=2,
+        priority=3,
+        internal_notes="Betrieb zum 31.10.2026 aufgegeben",
+    ),
+    wochentag=1,
+    sortiment={
+        "Adelholzener Classic 12x0,75 Indi Glas": (2, 3),
+        "Leberecht Bio Bergbauern H Milch 3,5%Fett  7%Mwst": (1, 2),
+        "Frucade Orangenlimonade 20x0,5": (1, 1),
+    },
+    bis=date(2026, 10, 31),
 )
 
-# Besondere Faelle, damit jede Liste im Programm etwas zeigt.
-UNBEZAHLT = {"TSV Zolling e.V."}  # erste Rechnung offen -> Zahlungserinnerung
-TEILZAHLUNG = "Familie Wagner"
-STORNO = "Zahnarztpraxis Dr. Meier"
+# Besondere Faelle im Herbst, damit jede Liste im Programm etwas zeigt.
+UNBEZAHLT = {"TSV Zolling e.V."}  # Rechnungen aus Mitte Oktober offen -> Zahlungserinnerung
+UNBEZAHLT_TAGE = (49, 28)  # Lieferung vor 49 bis 28 Tagen
+TEILZAHLUNG = "Familie Wagner"  # Rechnungen der letzten 30 Tage nur zur Haelfte bezahlt
+TEILZAHLUNG_TAGE = 30
+STORNO = "Zahnarztpraxis Dr. Meier"  # letzte Rechnung reklamiert -> Gutschrift, neue Rechnung
+STORNO_TAGE = 35
 
 
-def demo_monat_anlegen(
+def demo_geschaeftsjahr_anlegen(
     session: Session,
     artikelliste: Path | None = None,
     heute: date = DEMO_HEUTE,
+    start: date = DEMO_START,
+    dateien_ab: date | None = None,
 ) -> DemoErgebnis:
-    """Legt Kunden, Bestellungen, Belege und Zahlungen fuer den Monat vor ``heute`` an.
+    """Legt Kunden, Bestellungen, Belege und Zahlungen von ``start`` bis ``heute`` an.
 
     Relative Kundenordner ("Kunden/<Name>") gelten ab dem aktuellen Arbeitsordner;
-    der Aufrufer wechselt vorher in den Ablageordner.
+    der Aufrufer wechselt vorher in den Ablageordner. ``dateien_ab``: PDF/Excel erst
+    fuer Belege ab diesem Tag (Tests); ohne Angabe fuer alle wie im Programm.
     """
     if session.scalar(select(func.count(Document.id))):
         raise ValueError("In der Datenbank gibt es schon Belege. Demo-Daten nur in eine leere Datenbank.")
@@ -378,19 +434,17 @@ def demo_monat_anlegen(
     ergebnis.artikel = session.scalar(select(func.count(Product.id))) or 0
 
     kunden: list[tuple[DemoKunde, Customer]] = []
-    for demo in DEMO_KUNDEN:
+    for demo in (*DEMO_KUNDEN, ARCHIV_KUNDE):
         kunden.append((demo, create_customer(session, demo.stamm)))
-    archiv = create_customer(session, ARCHIV_KUNDE)
-    archive_customer(session, archiv.id)
-    ergebnis.kunden = len(kunden)
+    ergebnis.kunden = len(DEMO_KUNDEN)
 
-    zaehler = {"auftrag": 0, "ls": 0, "re": 500, "gs": 0}
+    zaehler = {"auftrag": 0}
     letzte_lieferung: dict[int, dict[int, int]] = {}  # Kunde -> Pfand -> Kisten
 
     termine = sorted(
         (tag, index)
         for index, (demo, _kunde) in enumerate(kunden)
-        for tag in _liefertage(demo, heute)
+        for tag in _liefertage(demo, start, heute)
     )
     for tag, index in termine:
         demo, kunde = kunden[index]
@@ -398,32 +452,34 @@ def demo_monat_anlegen(
         ergebnis.bestellungen += 1
         if tag > heute:
             continue  # geplant, noch nicht geliefert
+        dateien = None if dateien_ab is None or tag >= dateien_ab else set()
         gebuehr = _gebuehr(session, kunde, order)
-        zaehler["ls"] += 1
         create_order_delivery_order(
             session,
             order.id,
-            f"L{tag:%y%m}{zaehler['ls']:03d}",
+            suggest_document_number(session, "Lieferschein", fallback_date=tag.isoformat()),
             delivery_fee_enabled=gebuehr > 0,
             delivery_fee_cents=gebuehr or 0,
+            assets=dateien,
         )
         ergebnis.lieferscheine += 1
         if tag == heute:
             continue  # heute geliefert, Rechnung schreibt der Sachbearbeiter noch
-        zaehler["re"] += 1
         rechnung = create_order_invoice(
             session,
             order.id,
-            f"26{tag:%m}{zaehler['re']:03d}",
+            suggest_document_number(session, "Rechnung", fallback_date=tag.isoformat()),
             line_items=_rechnungszeilen(order, kunde),
             delivery_fee_enabled=gebuehr > 0,
             delivery_fee_cents=gebuehr or 0,
             document_date=tag.isoformat(),
+            assets=dateien,
         )
         ergebnis.rechnungen += 1
         ergebnis.zahlungen += _zahlung(session, kunde, rechnung, tag, heute, zufall)
 
-    ergebnis.gutschriften += _storno_und_neu(session, kunden, zaehler, heute)
+    ergebnis.gutschriften += _storno_und_neu(session, kunden, heute, dateien_ab)
+    archive_customer(session, kunden[-1][1].id)
     _kontakte_datieren(session)
     _anrufe(session, kunden, heute)
     ergebnis.offene_posten = (
@@ -431,6 +487,59 @@ def demo_monat_anlegen(
     )
     session.commit()
     return ergebnis
+
+
+# Frueherer Name (Demo-Monat November 2026).
+demo_monat_anlegen = demo_geschaeftsjahr_anlegen
+
+
+@dataclass(slots=True)
+class DemoEntfernt:
+    kunden: int = 0
+    belege: int = 0
+    bestellungen: int = 0
+    ordner: list[str] = field(default_factory=list)
+
+
+def demo_daten_entfernen(session: Session) -> DemoEntfernt:
+    """Entfernt Kunden, Bestellungen, Belege, Zahlungen und Kontakte der Demo.
+
+    Nur fuer eine reine Demo-Datenbank: Steht ein Kunde darin, der nicht zur Demo
+    gehoert, wird nichts geloescht. Artikel, Firmendaten und Einstellungen bleiben.
+    Rueckgabe nennt die Kundenordner (relativ zum Ablageordner), damit der Aufrufer
+    die Demo-Dateien wegraeumen kann.
+    """
+    demo_namen = {demo.stamm.name for demo in (*DEMO_KUNDEN, ARCHIV_KUNDE)}
+    kunden = session.scalars(select(Customer)).all()
+    fremde = sorted(kunde.name for kunde in kunden if kunde.name not in demo_namen)
+    if fremde:
+        raise ValueError(
+            "Nicht nur Demo-Daten in der Datenbank, nichts gelöscht. Fremde Kunden: " + ", ".join(fremde[:5])
+        )
+    entfernt = DemoEntfernt(
+        kunden=len(kunden),
+        belege=session.scalar(select(func.count(Document.id))) or 0,
+        bestellungen=session.scalar(select(func.count(Order.id))) or 0,
+        ordner=sorted({kunde.folder_path for kunde in kunden if kunde.folder_path}),
+    )
+    session.execute(Document.__table__.update().values(reference_document_id=None))
+    for modell in (
+        Payment,
+        OpenItem,
+        DocumentEvent,
+        DocumentLine,
+        Document,
+        OrderDepositReturn,
+        OrderLine,
+        Order,
+        CustomerContact,
+        CustomerAssortmentItem,
+    ):
+        session.execute(delete(modell))
+    session.execute(delete(MasterDataChange).where(MasterDataChange.entity_type == "customer"))
+    session.execute(delete(Customer))
+    session.commit()
+    return entfernt
 
 
 def _artikel_sicherstellen(session: Session) -> dict[str, Product]:
@@ -452,25 +561,40 @@ def _artikel_sicherstellen(session: Session) -> dict[str, Product]:
     return artikel
 
 
-def _liefertage(demo: DemoKunde, heute: date) -> list[date]:
-    """Liefertage im Rhythmus ab dem ersten passenden Wochentag; plus die naechste Lieferung."""
+def _liefertage(demo: DemoKunde, start: date, heute: date) -> list[date]:
+    """Liefertage im Rhythmus ab dem ersten passenden Wochentag; plus die naechste Lieferung.
+
+    Faellt ein Termin auf einen Feiertag, wird am naechsten Werktag geliefert; in
+    Pausen und nach dem Ende (``bis``) gar nicht.
+    """
     rhythmus = timedelta(weeks=demo.stamm.rhythm_weeks or 2)
-    tag = DEMO_START + timedelta(days=(demo.wochentag - DEMO_START.weekday()) % 7)
+    termin = start + timedelta(days=(demo.wochentag - start.weekday()) % 7)
     if (demo.stamm.rhythm_weeks or 2) == 4 and demo.wochentag % 2:
-        tag += timedelta(weeks=1)  # 4-Wochen-Kunden nicht alle in derselben Woche
+        termin += timedelta(weeks=1)  # 4-Wochen-Kunden nicht alle in derselben Woche
     tage = []
-    while tag <= heute:
-        tage.append(tag)
-        tag += rhythmus
-    if tag <= heute + timedelta(days=4):
-        tage.append(tag)  # schon bestellt fuer diese Woche
+    while termin <= heute + timedelta(days=4):
+        tag = _werktag(termin)
+        geliefert = not any(von <= tag <= bis for von, bis in demo.pausen) and (demo.bis is None or tag <= demo.bis)
+        if geliefert and (tag <= heute or termin > heute):
+            tage.append(tag)
+        if termin > heute:
+            break  # nur die naechste Lieferung ist schon bestellt
+        termin += rhythmus
     return tage
+
+
+def _werktag(tag: date) -> date:
+    while tag.weekday() > 4 or tag in FEIERTAGE:
+        tag += timedelta(days=1)
+    return tag
 
 
 def _bestellung(session, demo, kunde, artikel, tag, heute, zufall, zaehler, letzte_lieferung) -> Order:
     zaehler["auftrag"] += 1
     zeilen = []
     for name, (minimum, maximum) in demo.sortiment.items():
+        if tag.month in SOMMER and any(sorte in name for sorte in SOMMERSORTEN):
+            maximum += 2
         menge = zufall.randint(minimum, maximum)
         if menge <= 0:
             continue
@@ -541,11 +665,12 @@ def _zahlung(session, kunde: Customer, rechnung: Document, tag: date, heute: dat
     else:
         eingang = tag + timedelta(days=zufall.randint(3, 12))
         methode = "Überweisung"
-    if eingang >= heute or kunde.name == STORNO:
+    if eingang >= heute or (kunde.name == STORNO and tag >= heute - timedelta(days=STORNO_TAGE)):
         return 0  # STORNO: Kunde hat die Menge reklamiert und wartet auf die Korrektur
-    if kunde.name in UNBEZAHLT and tag < DEMO_START + timedelta(days=7):
+    alter = (heute - tag).days
+    if kunde.name in UNBEZAHLT and UNBEZAHLT_TAGE[1] <= alter <= UNBEZAHLT_TAGE[0]:
         return 0  # bleibt offen -> ueberfaellig
-    if kunde.name == TEILZAHLUNG and tag > DEMO_START + timedelta(days=10):
+    if kunde.name == TEILZAHLUNG and alter <= TEILZAHLUNG_TAGE:
         teil = (open_item.amount_cents // 2 // 100) * 100
         record_payment(session, open_item.id, teil, eingang.isoformat(), note="Teilzahlung laut Kontoauszug", method=methode)
         return 1
@@ -553,7 +678,7 @@ def _zahlung(session, kunde: Customer, rechnung: Document, tag: date, heute: dat
     return 1
 
 
-def _storno_und_neu(session: Session, kunden, zaehler, heute: date) -> int:
+def _storno_und_neu(session: Session, kunden, heute: date, dateien_ab: date | None) -> int:
     """Zahnarztpraxis: Menge falsch berechnet -> Gutschrift heute, neue Rechnung mit richtiger Menge."""
     kunde = next(kunde for demo, kunde in kunden if kunde.name == STORNO)
     rechnung = session.scalar(
@@ -567,13 +692,25 @@ def _storno_und_neu(session: Session, kunden, zaehler, heute: date) -> int:
     open_item = session.scalar(select(OpenItem).where(OpenItem.document_id == rechnung.id))
     if open_item is not None and open_item.status != "offen":
         return 0
-    zaehler["gs"] += 1
-    cancel_invoice(session, rechnung.id, f"G{heute:%y%m}{zaehler['gs']:03d}", document_date=heute.isoformat())
+    dateien = None if dateien_ab is None or heute >= dateien_ab else set()
+    cancel_invoice(
+        session,
+        rechnung.id,
+        suggest_document_number(session, "Gutschrift", fallback_date=heute.isoformat()),
+        document_date=heute.isoformat(),
+        assets=dateien,
+    )
     order = session.get(Order, rechnung.order_id)
     zeilen = _document_line_items(order)
     zeilen[0] = zeilen[0].model_copy(update={"quantity": max(1, zeilen[0].quantity - 1)})
-    zaehler["re"] += 1
-    create_order_invoice(session, order.id, f"26{heute:%m}{zaehler['re']:03d}", line_items=zeilen, document_date=heute.isoformat())
+    create_order_invoice(
+        session,
+        order.id,
+        suggest_document_number(session, "Rechnung", fallback_date=heute.isoformat()),
+        line_items=zeilen,
+        document_date=heute.isoformat(),
+        assets=dateien,
+    )
     return 1
 
 
