@@ -34,7 +34,11 @@ LINE_COLUMNS = ("Artikel", "Menge", "Preis", "Pfand", "Summe")
 def _line_rows(data) -> list[tuple[str, ...]]:
     rows = []
     for line in data.lines:
-        if line.line_type == "deposit_return":
+        if line.line_type == "heading":
+            rows.append((line.name, "", "", "", ""))
+        elif line.line_type == "surcharge":
+            rows.append((line.name, "", euro(line.unit_price_cents), "", euro(line.total_cents)))
+        elif line.line_type == "deposit_return":
             rows.append((f"{begriffe.LEERGUT_ZURUECK}: {line.name}", str(line.quantity), "", euro(-line.deposit_cents), euro(line.total_cents)))
         elif line.line_type == "delivery_fee":
             rows.append(("Lieferpauschale", "1", euro(line.unit_price_cents), "", euro(line.total_cents)))

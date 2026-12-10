@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 from ..models import DEFAULT_VAT_RATE_PERCENT, Customer, Document, DocumentLine, Order, OrderDepositReturn, OrderLine, Product
 from ..schemas import DepositReturnCreate, DocumentCreate, DocumentLineItem, OrderCreate
 from ..kern.regeln.rechnungsbezug import bereinigt
-from ..kern.regeln.beleg import BelegParameter, PfandRueckgabe, Position, berechne_beleg, bruttopreis
+from ..kern.regeln.beleg import BelegParameter, PfandRueckgabe, Position, berechne_beleg, bruttopreis, nettopreis
 from ..kern.regeln.status import BEARBEITEN, LIEFERSCHEIN_ERSTELLEN, RECHNUNG_ERSTELLEN, ist_erlaubt, sperrgrund
 from ..vorgaenge.beleg_erzeugen import beleg_erzeugen
 from .contact_service import apply_delivery_to_planning, log_order_contact
@@ -241,15 +241,24 @@ def list_order_overview(session: Session, status_filter: str = "alle") -> list[O
     for order in list_active_orders(session):
         if allowed is not None and order.status not in allowed:
             continue
+        preise_netto = bool(order.customer.prices_net) if order.customer is not None else False
         totals = berechne_beleg(
             positionen=[
-                Position(line.product_name, line.quantity, resolve_line_unit_price(line), line.deposit_cents)
+                Position(
+                    line.product_name,
+                    line.quantity,
+                    nettopreis(resolve_line_unit_price(line), line_vat_rate(line) / 100)
+                    if preise_netto
+                    else resolve_line_unit_price(line),
+                    line.deposit_cents,
+                    line_vat_rate(line) / 100,
+                )
                 for line in order.lines
             ],
             ruecknahmen=[
                 PfandRueckgabe(item.name, item.quantity, item.deposit_cents) for item in order.deposit_returns
             ],
-            parameter=BelegParameter(),
+            parameter=BelegParameter(preise_netto=preise_netto),
         )
         rows.append(
             OrderOverviewRow(
@@ -493,9 +502,10 @@ def delivery_note_content(session: Session, order_id: int) -> DeliveryNoteConten
                 product_id=line.product_id,
                 note=line.note,
                 is_heading=line.line_type == "heading",
+                is_surcharge=line.line_type == "surcharge",
             )
             for line in snapshot
-            if line.line_type in {"position", "heading"}
+            if line.line_type in {"position", "heading", "surcharge"}
         ],
         deposit_returns=[
             DepositReturnCreate(name=line.name, quantity=line.quantity, deposit_cents=line.deposit_cents)
@@ -521,7 +531,7 @@ def delivery_note_matches_order(content: DeliveryNoteContent, order: Order) -> b
     note_lines = [
         (item.name, item.quantity, item.deposit_cents)
         for item in content.line_items
-        if not item.is_heading and (item.product_id is not None or item.name in order_names)
+        if not item.is_heading and not item.is_surcharge and (item.product_id is not None or item.name in order_names)
     ]
     order_returns = [(item.name, item.quantity, item.deposit_cents) for item in order.deposit_returns]
     note_returns = [(item.name, item.quantity, item.deposit_cents) for item in content.deposit_returns]

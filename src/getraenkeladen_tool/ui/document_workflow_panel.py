@@ -1,5 +1,4 @@
 from datetime import date
-from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
@@ -23,12 +22,30 @@ from PySide6.QtWidgets import (
 )
 
 from .components.format import euro
+from .document_workflow_logic import (
+    DEFAULT_DELIVERY_FEE_CENTS,
+    DOCUMENT_LINE_COLUMNS,
+    DOCUMENT_WORKFLOW_ACTIONS,
+    DOCUMENT_WORKFLOW_BUTTON_ROLES,
+    NICHT_LIEFERBAR,
+    DocumentCreationRequest,
+    DocumentCreationResult,
+    build_creation_summary,
+    create_document_in_background as _create_document_in_background,
+    created_asset_label,
+    created_asset_result,
+    customer_note_changes,
+    format_euro_amount as _format_euro_amount,
+    format_total_breakdown,
+    output_hint_text,
+    preview_parameters,
+    preview_unit_price,
+)
 from ..kern.regeln.betrag import parse_euro_cents, parse_euro_cents_or_zero
 from ..kern.regeln import status as status_regeln
 from ..kern.regeln.zahlung import fusstext
-from ..kern.regeln.beleg import BelegParameter, PfandRueckgabe, Position, berechne_beleg, nettopreis
+from ..kern.regeln.beleg import BelegParameter, PfandRueckgabe, Position, berechne_beleg
 from ..schemas import DepositReturnCreate, DocumentLineItem
-from ..services.automation_service import verify_document_assets
 from ..services.number_suggestion_service import suggest_document_number
 from ..services.order_service import (
     create_order_delivery_order,
@@ -42,7 +59,6 @@ from ..services.order_service import (
     line_vat_rate,
     resolve_line_unit_price,
 )
-from ..services.belegausgabe_service import beleg_ausgeben
 from ..services.product_service import list_active_products
 from ..services.customer_service import lieferhinweise_uebernehmen
 from ..services.company_profile_service import get_company_profile
@@ -56,99 +72,20 @@ from .searchable_select import SearchableSelect
 from ..kern.regeln import begriffe
 from ..kern.regeln.lieferpauschale import lieferpauschale_vorschlag, traeger
 from ..services.settings_service import get_fee_cents, get_fee_threshold, is_auto_fee_enabled
+from .components.excel_table import configure_excel_typing
 from .components.leergut import LeergutErfassung
 from ..services.deposit_service import lieferschein_pfandstufen
 from .file_open import open_in_file_manager
 from .layouts import LinkedDocumentsLabel, NumberSuggestionHint, bind_table_height, ContentSurface, PageHeader, ResponsiveSplitter, WorkspaceCard, configure_form_layout, set_button_role
-from .searchable_select import SearchableSelect
 
-
-DOCUMENT_WORKFLOW_ACTIONS = {
-    "suggestDocumentNumberButton": "Nummer vorschlagen",
-    "removeDocumentLineButton": "Markierten Artikel entfernen",
-}
-DOCUMENT_WORKFLOW_BUTTON_ROLES = {
-    "suggestDocumentNumberButton": "quiet",
-    "removeDocumentLineButton": "danger",
-}
-DOCUMENT_LINE_COLUMNS = ("Artikel", "Menge", "Preis je Stück €", "Pfand je Stück €", "Summe €", "Vermerk")
 # Zwischenueberschrift (z. B. zweiter Lieferort): nur Text, ohne Betraege.
 HEADING_ROLE = Qt.ItemDataRole.UserRole + 7
 # Menge vor "nicht lieferbar" - damit ein zweiter Klick sie wiederherstellt.
 ORIGINAL_QUANTITY_ROLE = Qt.ItemDataRole.UserRole + 8
-NICHT_LIEFERBAR = "nicht lieferbar"
-# Vorbelegung des Betragsfelds; ueber die Haekchen-Checkbox bleibt die Pauschale
-# an/aus, der Betrag selbst ist danach frei aenderbar (z. B. 4,50 EUR).
-# Nur noch Rueckfall ohne Datenbank; der Betrag kommt aus den Einstellungen (5,90 EUR).
-DEFAULT_DELIVERY_FEE_CENTS = 590
+# Zuschlagzeile (z. B. Stockwerkszuschlag): Geldwert zaehlt mit, Menge nicht in "Anz.".
+SURCHARGE_ROLE = Qt.ItemDataRole.UserRole + 9
 # Artikelbezug unsichtbar an der Zeile, wie der Steuersatz (UserRole).
 PRODUCT_ID_ROLE = Qt.ItemDataRole.UserRole + 1
-
-
-def _format_euro_amount(cents: int) -> str:
-    return f"{cents / 100:.2f}".replace(".", ",")
-
-
-@dataclass(frozen=True, slots=True)
-class DocumentCreationRequest:
-    order_id: int
-    document_number: str
-    line_items: tuple[DocumentLineItem, ...]
-    deposit_returns: tuple[DepositReturnCreate, ...]
-    delivery_fee_enabled: bool
-    note: str | None
-    assets: frozenset[str]
-    delivery_fee_cents: int = DEFAULT_DELIVERY_FEE_CENTS
-    datev_upload_dir: Path | None = None
-    document_date: str | None = None
-    # Nur Lieferschein: Lieferhinweise aus dem Kundenstamm, ggf. geaendert zurueckschreiben.
-    save_notes_to_customer: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class DocumentCreationResult:
-    document_id: int
-    document_number: str
-    excel_path: str
-    pdf_path: str
-    excel_exists: bool
-    pdf_exists: bool
-    output_warnings: tuple[str, ...] = ()
-
-
-def _create_document_in_background(session_factory, document_creator, request: DocumentCreationRequest) -> DocumentCreationResult:
-    """Beleg speichern, danach die gewuenschten Dateien erzeugen (Belegausgabe).
-
-    Der Beleg ist der Datensatz: Er bleibt gespeichert, auch wenn eine Datei nicht
-    erzeugt werden kann (z. B. in Excel geoeffnet) - dann gibt es einen Hinweis und
-    die Datei laesst sich spaeter auf der Karte erzeugen."""
-    session = session_factory()
-    try:
-        document = document_creator(session, request)
-        produced: set[str] = set()
-        warnings: list[str] = []
-        for asset in sorted(request.assets, key=lambda name: name != "pdf"):
-            try:
-                beleg_ausgeben(session, document.id, asset, datev_upload_dir=request.datev_upload_dir)
-                produced.add(asset)
-            except Exception as error:  # noqa: BLE001 - der Beleg selbst ist gespeichert
-                session.rollback()
-                warnings.append(f"{'PDF' if asset == 'pdf' else 'Excel'} konnte nicht erzeugt werden: {error}")
-        verification = verify_document_assets(session, document.id, expected_assets=produced)
-        if not verification.ok:
-            failed_checks = "; ".join(check.message for check in verification.checks if not check.ok)
-            raise RuntimeError(f"Belegprüfung fehlgeschlagen: {failed_checks or 'Erwartete Datei fehlt.'}")
-        return DocumentCreationResult(
-            document_id=document.id,
-            document_number=document.document_number,
-            excel_path=document.excel_path,
-            pdf_path=document.pdf_path,
-            excel_exists=Path(document.excel_path).is_file(),
-            pdf_exists=Path(document.pdf_path).is_file(),
-            output_warnings=tuple(warnings),
-        )
-    finally:
-        session.close()
 
 
 class DocumentWorkflowPanel(QWidget):
@@ -224,6 +161,7 @@ class DocumentWorkflowPanel(QWidget):
         self.lines_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.lines_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         bind_table_height(self.lines_table, min_rows=4, max_rows=14)
+        configure_excel_typing(self.lines_table, {1, 2, 3, 5})
         # Leergut getrennt vom Vollgut: je Pfandstufe eine Zeile, nur Anzahl eintippen.
         self.leergut = LeergutErfassung()
         self.returns_table = self.leergut.table
@@ -726,13 +664,7 @@ class DocumentWorkflowPanel(QWidget):
 
     def _confirm_before_creation(self, request: DocumentCreationRequest) -> bool:
         """Zusammenfassung wie in Dolibarr vor allem, was sich nicht zuruecknehmen laesst."""
-        labels = {"pdf": "PDF", "excel": "Excel"}
-        produced = " und ".join(labels[asset] for asset in sorted(request.assets, key=lambda name: name != "pdf"))
-        self._output_hint = (
-            f"Der Beleg wird gespeichert, {produced} wird im Kundenordner abgelegt."
-            if produced
-            else "Der Beleg wird gespeichert. PDF oder Excel jederzeit über die Belegkarte."
-        )
+        self._output_hint = output_hint_text(request.assets)
         session = self.session_factory()
         try:
             order = get_order(session, request.order_id)
@@ -765,45 +697,12 @@ class DocumentWorkflowPanel(QWidget):
 
     @staticmethod
     def _customer_note_changes(customer, request: DocumentCreationRequest) -> list[str]:
-        """Welche Lieferanweisungen das Erstellen im Kundenstamm aendert (fuer die Rueckfrage)."""
-        if not request.save_notes_to_customer:
-            return []
-        changes = []
-        old = getattr(customer, "delivery_notes", None)
-        if ((old or "").strip() or None) != ((request.note or "").strip() or None):
-            changes.append("Lieferhinweise")
-        return changes
+        return customer_note_changes(customer, request)
 
     def _creation_summary(self, request: DocumentCreationRequest, customer_name: str) -> str:
-        totals = berechne_beleg(
-            positionen=[
-                Position(
-                    item.name,
-                    item.quantity,
-                    self._vorschau_preis(item.unit_price_cents, item.vat_rate_percent / 100),
-                    item.deposit_cents,
-                    item.vat_rate_percent / 100,
-                )
-                for item in request.line_items
-            ],
-            ruecknahmen=[
-                PfandRueckgabe(item.name, item.quantity, item.deposit_cents) for item in request.deposit_returns
-            ],
-            parameter=self._vorschau_parameter(request.delivery_fee_enabled, request.delivery_fee_cents),
+        return build_creation_summary(
+            self.document_singular, request, customer_name, preise_netto=self._customer_prices_net
         )
-        delivered = sum(1 for item in request.line_items if item.quantity > 0)
-        fee = (
-            f"Lieferpauschale {self._format_euro_cents(request.delivery_fee_cents)}"
-            if request.delivery_fee_enabled
-            else "ohne Lieferpauschale"
-        )
-        lines = [
-            f"{self.document_singular} {request.document_number} für {customer_name}",
-            f"{delivered} Positionen mit Menge, {len(request.deposit_returns)} Zeilen Leergut zurück, {fee}",
-            f"Gesamt: {self._format_euro_cents(totals.brutto_cents)}"
-            + (" (Netto-Preise, MwSt. obendrauf)" if self._customer_prices_net else ""),
-        ]
-        return "\n".join(lines)
 
     def confirm_document_summary(self, summary: str) -> bool:
         box = QMessageBox(self)
@@ -912,20 +811,10 @@ class DocumentWorkflowPanel(QWidget):
         return self.document_singular or self.document_type
 
     def _created_asset_label(self, assets: set[str]) -> str:
-        if not assets:
-            return "ohne Dateien"
-        if assets == {"excel", "pdf"}:
-            return "Excel + PDF"
-        return "Excel" if assets == {"excel"} else "PDF"
+        return created_asset_label(assets)
 
     def _created_asset_result(self, asset_label: str) -> str:
-        if asset_label == "ohne Dateien":
-            return "Gespeichert. PDF oder Excel jederzeit über die Belegkarte."
-        if asset_label == "Excel + PDF":
-            return f"Excel + PDF erstellt:\nExcel: {self.last_excel_path}\nPDF: {self.last_pdf_path}"
-        if asset_label == "Excel":
-            return f"Excel erstellt:\nExcel: {self.last_excel_path}"
-        return f"PDF erstellt:\nPDF: {self.last_pdf_path}"
+        return created_asset_result(asset_label, self.last_excel_path, self.last_pdf_path)
 
     def _created_asset_path(self, asset_label: str) -> Path | None:
         if asset_label == "Excel + PDF":
@@ -963,6 +852,7 @@ class DocumentWorkflowPanel(QWidget):
                     product_id=name_item.data(PRODUCT_ID_ROLE),
                     note=self._item_text(self.lines_table.item(row, 5)).strip() or None,
                     is_heading=bool(name_item.data(HEADING_ROLE)),
+                    is_surcharge=bool(name_item.data(SURCHARGE_ROLE)),
                 )
             )
         return items
@@ -1005,7 +895,7 @@ class DocumentWorkflowPanel(QWidget):
         self.not_available_button.setText("Wieder lieferbar" if reversible else "Nicht lieferbar")
 
     def add_surcharge_line(self, label: str | None = None, cents: int | None = None) -> None:
-        self._append_line(label or "Zuschlag", 1, cents or 0, 0)
+        self._append_line(label or "Zuschlag", 1, cents or 0, 0, is_surcharge=True)
 
     def _apply_customer_surcharge(self, customer) -> None:
         """Fester Zuschlag des Kunden (z. B. Stockwerk) als Zeile, wenn er noch fehlt."""
@@ -1076,6 +966,7 @@ class DocumentWorkflowPanel(QWidget):
         product_id: int | None = None,
         note: str | None = None,
         is_heading: bool = False,
+        is_surcharge: bool = False,
     ) -> None:
         row = self.lines_table.rowCount()
         self.lines_table.blockSignals(True)
@@ -1095,6 +986,7 @@ class DocumentWorkflowPanel(QWidget):
                 item.setData(Qt.ItemDataRole.UserRole, float(vat_rate_percent))
                 item.setData(PRODUCT_ID_ROLE, product_id)
                 item.setData(HEADING_ROLE, bool(is_heading))
+                item.setData(SURCHARGE_ROLE, bool(is_surcharge))
                 if is_heading:
                     font = item.font()
                     font.setBold(True)
@@ -1124,6 +1016,7 @@ class DocumentWorkflowPanel(QWidget):
                         ),
                         self._parse_euro_cents_or_zero(self._item_text(self.lines_table.item(row, 3))),
                         self._row_vat_rate(row) / 100,
+                        ist_zuschlag=bool(self.lines_table.item(row, 0).data(SURCHARGE_ROLE)),
                     )
                     for row in range(self.lines_table.rowCount())
                     if self._item_text(self.lines_table.item(row, 0)).strip()
@@ -1142,29 +1035,17 @@ class DocumentWorkflowPanel(QWidget):
             f"Gesamtsumme: {self._format_euro_cents(result.brutto_cents)}"
             + (" – Netto-Kunde: Zeilensummen netto, MwSt. kommt obendrauf" if self._customer_prices_net else "")
         )
-        # Aufschluesselung aus derselben Kernberechnung wie Beleg und PDF.
-        parts = [f"Artikel inkl. Pfand {self._format_euro_cents(result.lieferwert_cents)}"]
-        if result.pfand_rueckgabe_cents:
-            parts.append(f"Leergut zurück {self._format_euro_cents(-result.pfand_rueckgabe_cents)}")
-        if result.lieferpauschale_cents:
-            parts.append(f"Lieferpauschale {self._format_euro_cents(result.lieferpauschale_cents)}")
-        self.total_breakdown_label.setText(
-            parts[0] + "".join(("   −   " if part.startswith("Leergut") else "   +   ") + part for part in parts[1:])
-        )
+        self.total_breakdown_label.setText(format_total_breakdown(result))
 
     # Gewerbekunde mit Netto-Preisen: Die Vorschau rechnet wie die Belegerzeugung
     # (Artikelpreis brutto -> netto, Pfand beim Nennwert, MwSt. obendrauf).
     _customer_prices_net = False
 
     def _vorschau_preis(self, brutto_cents: int, mwst_satz: float) -> int:
-        return nettopreis(brutto_cents, mwst_satz) if self._customer_prices_net else brutto_cents
+        return preview_unit_price(brutto_cents, mwst_satz, self._customer_prices_net)
 
     def _vorschau_parameter(self, fee_enabled: bool, fee_cents: int) -> BelegParameter:
-        return BelegParameter(
-            lieferpauschale_aktiv=fee_enabled,
-            lieferpauschale_cents=self._vorschau_preis(fee_cents, 0.19),
-            preise_netto=self._customer_prices_net,
-        )
+        return preview_parameters(fee_enabled, fee_cents, self._customer_prices_net)
 
     def _set_total_item(self, table: QTableWidget, row: int, column: int, cents: int) -> None:
         item = table.item(row, column)
@@ -1410,6 +1291,7 @@ class InvoicePanel(DocumentWorkflowPanel):
                 item.product_id,
                 note=item.note,
                 is_heading=item.is_heading,
+                is_surcharge=item.is_surcharge,
             )
         for item in content.deposit_returns:
             self._append_return(item.name, item.quantity, item.deposit_cents)

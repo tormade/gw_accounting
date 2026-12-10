@@ -136,6 +136,7 @@ def _build_document_workbook(
                 preis_cents=item["unit_price_cents"],
                 pfand_cents=item.get("deposit_cents", 0),
                 mwst_satz=item.get("vat_rate_percent", 19.0) / 100,
+                ist_zuschlag=bool(item.get("is_surcharge")),
             )
             for item in line_items
         ],
@@ -184,22 +185,56 @@ def _build_document_workbook(
         sheet.cell(row=row, column=5, value=f"=(C{row}+D{row})*A{row}")
         cached_formula_values[f"E{row}"] = 0
 
+    # Zwei Durchgaenge: zuerst bekannte Artikel auf ihre angestammte Zeile der Kunden-Vorlage
+    # legen, danach freie Zeilen belegen und notfalls ungenutzte Altzeilen wiederverwenden
+    # (verhindert IndexError bei vollen Kundenvorlagen + neuen Artikeln/Zuschlaegen).
+    assigned_item_rows: dict[int, int] = {}
+    unmatched_item_indices: list[int] = []
     for index, item in enumerate(line_items):
         lookup_name = _normalize_lookup(item["name"])
         target_row = item_rows_by_name.pop(lookup_name, None)
-        if target_row is None:
-            target_row = empty_item_rows.pop(0)
+        if target_row is not None:
+            assigned_item_rows[index] = target_row
+        else:
+            unmatched_item_indices.append(index)
+
+    reusable_item_rows = sorted(item_rows_by_name.values())
+    for index in unmatched_item_indices:
+        if empty_item_rows:
+            assigned_item_rows[index] = empty_item_rows.pop(0)
+        elif reusable_item_rows:
+            target_row = reusable_item_rows.pop(0)
+            for col in (1, 2, 3, 4, 6):
+                sheet.cell(row=target_row, column=col).value = None
+            assigned_item_rows[index] = target_row
+        else:
+            raise ValueError("Die Winklmeier-Vorlage erlaubt maximal 18 Positionszeilen.")
+
+    for index, item in enumerate(line_items):
+        target_row = assigned_item_rows[index]
         quantity = item["quantity"]
         unit_price = item["unit_price_cents"] / 100
         deposit = item.get("deposit_cents", 0) / 100
         line_total_cents = beleg_summen.positionssummen_cents[index]
-        sheet.cell(row=target_row, column=1, value=quantity if quantity > 0 else None)
         sheet.cell(row=target_row, column=2, value=item["name"])
         if item.get("is_heading"):
             # Zwischenueberschrift: nur Text, keine Betraege.
+            sheet.cell(row=target_row, column=1, value=None)
             sheet.cell(row=target_row, column=3, value=None)
             sheet.cell(row=target_row, column=4, value=None)
             continue
+        if item.get("is_surcharge"):
+            # Zuschlag: keine Menge in Spalte A (damit =SUM(A13:A30) ihn nicht als Kiste zaehlt).
+            sheet.cell(row=target_row, column=1, value=None)
+            sheet.cell(row=target_row, column=3, value=deposit if deposit else None)
+            sheet.cell(row=target_row, column=4, value=unit_price)
+            if item.get("note"):
+                sheet.cell(row=target_row, column=6, value=item["note"])
+            formula = f"=D{target_row}" if quantity == 1 else f"=D{target_row}*{quantity}"
+            sheet.cell(row=target_row, column=5, value=formula)
+            cached_formula_values[f"E{target_row}"] = _cents_to_euro(line_total_cents)
+            continue
+        sheet.cell(row=target_row, column=1, value=quantity if quantity > 0 else None)
         sheet.cell(row=target_row, column=3, value=deposit)
         sheet.cell(row=target_row, column=4, value=unit_price)
         if item.get("note"):
@@ -221,6 +256,18 @@ def _build_document_workbook(
         deposit_stages,
         max_zeilen=MAX_RETURN_ROW - FIRST_RETURN_ROW + 1,
     )
+    # Erst vorhandene Stufen der Kundenvorlage fuer echte Rueckgaben sichern, danach
+    # in der Reihenfolge von ``reihenfolge`` die freien Zeilen vergeben (bei voller
+    # Kundenvorlage notfalls ungenutzte Altzeilen wiederverwenden, kein IndexError).
+    matched_return_rows: dict[int, int] = {}
+    for index, cents in reihenfolge:
+        if index is not None and cents in return_rows_by_deposit:
+            matched_return_rows[index] = return_rows_by_deposit.pop(cents)
+    reusable_return_rows = sorted(
+        row for cents, row in return_rows_by_deposit.items()
+        if all(stage_cents != cents for _idx, stage_cents in reihenfolge)
+    )
+
     for index, cents in reihenfolge:
         if index is None:
             if cents in return_rows_by_deposit or not empty_return_rows:
@@ -233,9 +280,16 @@ def _build_document_workbook(
         deposit_return = deposit_returns[index]
         quantity = deposit_return["quantity"]
         deposit_cents = deposit_return["deposit_cents"]
-        target_row = return_rows_by_deposit.pop(deposit_cents, None)
+        target_row = matched_return_rows.get(index)
         if target_row is None:
-            target_row = empty_return_rows.pop(0)
+            if empty_return_rows:
+                target_row = empty_return_rows.pop(0)
+            elif reusable_return_rows:
+                target_row = reusable_return_rows.pop(0)
+                for col in (1, 2, 3):
+                    sheet.cell(row=target_row, column=col).value = None
+            else:
+                raise ValueError("Die Winklmeier-Vorlage erlaubt maximal 6 Pfandrueckgabe-Zeilen.")
         line_total_cents = beleg_summen.ruecknahme_summen_cents[index]
         sheet.cell(row=target_row, column=1, value=quantity)
         if not preserve_customer_template:

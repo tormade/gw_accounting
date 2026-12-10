@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Document
 from .document_archive_service import regenerate_document_asset
-from .document_service import _copy_invoice_pdf_to_datev, _try_copy_to_datev
+from .document_service import _copy_invoice_pdf_to_datev, apply_pdf_folder_copies
 
 _logger = logging.getLogger("getraenkeladen_tool.belege")
 RECHNUNGSARTIGE = {"Rechnung", "Gutschrift"}
@@ -47,15 +47,9 @@ def beleg_ausgeben(
         document.pdf_created_at = stamp
     if asset == "excel" and document.excel_created_at is None:
         document.excel_created_at = stamp
-    if (
-        asset == "pdf"
-        and document.document_type in RECHNUNGSARTIGE
-        and datev_upload_dir is not None
-        and not document.datev_export_path
-    ):
-        # Erste Rechnungs-PDF geht wie bisher in den DATEV-Ordner (Monat des Rechnungsdatums).
-        document_date = document.document_date or document.delivery_date or "ohne-datum"
-        document.datev_export_path = _try_copy_to_datev(path, datev_upload_dir, document_date)
+    if asset == "pdf":
+        # Gemeinsamer Pfad fuer DATEV- und SEPA-Ordnerkopien (idempotent).
+        apply_pdf_folder_copies(session, document, path, datev_upload_dir=datev_upload_dir)
     session.commit()
     return path
 

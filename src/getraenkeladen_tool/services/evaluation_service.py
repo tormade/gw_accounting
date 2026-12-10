@@ -15,6 +15,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from ..kern.regeln.beleg import berechne_mwst_zeile
 from ..models import Document, OpenItem, Product
 from .document_view_service import snapshot_totals
 from .list_export_service import Betrag, write_list_workbook
@@ -139,8 +140,13 @@ def quantities_by_article(session: Session, date_from: str, date_to: str) -> lis
             row = totals[key]
             row.name = product_names.get(line.product_id, line.name)
             row.quantity += item.sign * line.quantity
-            rate = (line.vat_rate_percent or 19.0) / 100
-            row.netto_cents += item.sign * round(line.quantity * line.unit_price_cents / (1 + rate))
+            line_amount = line.quantity * line.unit_price_cents
+            if item.document.prices_net:
+                # Netto-Beleg: gespeicherte Einzelpreise sind bereits netto.
+                row.netto_cents += item.sign * line_amount
+            else:
+                rate = (line.vat_rate_percent or 19.0) / 100
+                row.netto_cents += item.sign * berechne_mwst_zeile(line_amount, rate).netto_cents
     return sorted(
         (row for row in totals.values() if row.quantity),
         key=lambda row: (-row.quantity, row.name.casefold()),

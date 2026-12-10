@@ -310,7 +310,7 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
   <li><span class="k">Liste als Excel</span> öffnet genau das, was die Liste gerade zeigt, als Excel-Datei – mit echten Zahlen zum Weiterrechnen. Die Dateien liegen im Ablageordner unter „Listen“.</li>
 </ul>
 <h4>So ist jede Karte aufgebaut</h4>
-<fig src="41_rechnungskarte" m="1=Rechnungen;2=@1050,84;3=@14,170;4=@600,170;5=@14,362;6=Zahlung erfassen;7=@14,676">Beispiel: die Karte einer Rechnung.</fig>
+<fig src="41_rechnungskarte" m="1=Rechnungen;2=@1050,84;3=@14,265;4=@600,265;5=@14,455;6=Zahlung erfassen;7=@14,815">Beispiel: die Karte einer Rechnung.</fig>
 <ol class="legend">
   <li><strong>Zurück zur Liste</strong> (oder <kbd>Esc</kbd>). Rechts oben blättern Sie mit den Pfeilen durch die zuletzt gezeigte Liste („3 von 4“).</li>
   <li><strong>Status</strong> als farbiges Schild, z. B. <span class="status s-gelb">Teilbezahlt</span>.</li>
@@ -374,19 +374,19 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
   <tr><th>Schritt</th><th>Wo im Programm</th><th>Kapitel</th></tr>
   <tr><td>1 Anruf</td><td>Übersicht → „Heute anrufen“ → <span class="k">Anruf erledigt</span></td><td>4.3</td></tr>
   <tr><td>2 Bestellung</td><td>Kunde suchen → <span class="k rot">Neue Bestellung</span> → <span class="k rot">Bestellung speichern</span></td><td>6</td></tr>
-  <tr><td>3 Lieferschein</td><td><span class="k">Lieferschein erstellen</span> → <span class="k">Drucken</span>, für alle auf einmal <span class="k">Heute drucken</span></td><td>7</td></tr>
-  <tr><td>5 Rücklauf</td><td>Lieferscheine → <span class="k">Rücklauf abrechnen</span> → <span class="k rot">Rechnung aus Rücklauf erstellen</span></td><td>8</td></tr>
+  <tr><td>3 Lieferschein</td><td><span class="k">Lieferschein erstellen</span> → <span class="k">Drucken</span>, für alle auf einmal <span class="k">Tagesdruck heute</span></td><td>7</td></tr>
+  <tr><td>5 Rücklauf</td><td>Lieferscheine → <span class="k">Rücklauf abrechnen</span> → <span class="k rot">Rechnung erstellen</span></td><td>8</td></tr>
   <tr><td>6 Zahlung</td><td>Rechnungen → Rechnung öffnen → <span class="k rot">Zahlung erfassen</span> oder <span class="k">Kontoauszug einlesen …</span></td><td>9</td></tr>
 </table>
 
 <h3 id="k3-1"><span class="nr">3.1</span> Was die Zustände bedeuten</h3>
 <table class="w30">
   <tr><th>Zustand</th><th>Bedeutung</th></tr>
-  <tr><td><span class="status s-grau">Offen</span> (Bestellung)</td><td>Bestellung ist gespeichert, aber es gibt noch keinen Lieferschein.</td></tr>
-  <tr><td><span class="status s-blau">Lieferschein raus</span></td><td>Lieferschein ist erstellt. Der Rücklauf ist offen – die Rechnung fehlt noch.</td></tr>
+  <tr><td><span class="status s-grau">Bestellt</span> (Bestellung)</td><td>Bestellung ist gespeichert, aber es gibt noch keinen Lieferschein.</td></tr>
+  <tr><td><span class="status s-blau">Geliefert</span></td><td>Lieferschein ist erstellt. Die Rechnung fehlt noch (Rücklauf abrechnen).</td></tr>
   <tr><td><span class="status s-gruen">Berechnet</span></td><td>Rechnung ist erstellt. Die Bestellung ist jetzt schreibgeschützt.</td></tr>
   <tr><td><span class="status s-grau">Archiviert</span></td><td>Bestellung wird nicht mehr gebraucht und erscheint nicht mehr in den offenen Listen.</td></tr>
-  <tr><td><span class="status s-blau">offen</span> / <span class="status s-gruen">abgerechnet (RE-…)</span></td><td>Rücklauf eines Lieferscheins: noch abzurechnen bzw. mit dieser Rechnung abgerechnet.</td></tr>
+  <tr><td><span class="status s-blau">Geliefert</span> / <span class="status s-gruen">Berechnet (RE-…)</span></td><td>Zustand eines Lieferscheins: noch abzurechnen bzw. mit dieser Rechnung abgerechnet.</td></tr>
   <tr><td><span class="status s-blau">Offen</span> (Rechnung)</td><td>Noch nicht (vollständig) bezahlt, aber noch nicht fällig.</td></tr>
   <tr><td>Heute fällig</td><td>Das Zahlungsziel ist heute.</td></tr>
   <tr><td><span class="status s-rot">Überfällig</span></td><td>Das Zahlungsziel ist überschritten.</td></tr>
@@ -400,7 +400,7 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
   <li><strong>Morgens</strong> die <strong>Übersicht</strong> ansehen: Was ist heute zu liefern? Wen soll ich anrufen? Was steht unter „Heute zu klären“?</li>
   <li><strong>Anrufliste</strong> abarbeiten: telefonieren, Bestellung aufnehmen, <span class="k">Anruf erledigt</span>.</li>
   <li>Für jede Bestellung den <strong>Lieferschein</strong> erstellen.</li>
-  <li><span class="k">Heute drucken</span>: Ladeliste und alle Lieferscheine des Tages für den Fahrer.</li>
+  <li><span class="k">Tagesdruck heute</span>: Ladeliste und alle Lieferscheine des Tages für den Fahrer.</li>
   <li>Zurückgekommene Lieferscheine <strong>abrechnen</strong> – einzeln oder mehrere auf einmal.</li>
   <li><strong>Zahlungen</strong> verbuchen, am einfachsten mit <span class="k">Kontoauszug einlesen …</span></li>
   <li><strong>Abends</strong> den <span class="k">Tagesabschluss</span> ansehen: Ist alles zurück, abgerechnet, bezahlt?</li>
@@ -410,15 +410,14 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
 <!-- ===================== 4 ===================== -->
 <h2 id="k4"><span class="nr">4</span> Übersicht – der Start in den Tag</h2>
 <p class="lead">Die Übersicht ist die erste Seite nach dem Start. Sie zeigt auf einen Blick, was heute ansteht.</p>
-<fig src="02_uebersicht" w="92" m="1=@14,100;2=Heute drucken;3=Anruf erledigt;4=Bestellung vorbereiten;5=@14,506;6=Alle Kunden öffnen;7=Rücklauf bearbeiten">Die Übersicht mit Beispieldaten.</fig>
+<fig src="02_uebersicht" w="92" m="1=@14,100;2=Tagesdruck heute;3=Anruf erledigt;4=Bestellung vorbereiten;5=Alle Kunden öffnen;6=Rücklauf abrechnen">Die Übersicht mit Beispieldaten.</fig>
 <ol class="legend">
-  <li><strong>Kennzahlen</strong>: offene Bestellungen, offene Rückläufe und der Betrag aller offenen Rechnungen. Ein Klick auf eine Kachel öffnet die passende Liste.</li>
-  <li><span class="k">Heute drucken</span> – Ladeliste und alle Lieferscheine von heute als ein PDF (Abschnitt&nbsp;7.4).</li>
+  <li><strong>Kennzahlen</strong>: Bestellungen ohne Lieferschein, Lieferscheine ohne Rechnung und offene Rechnungen (inkl. überfälliger Anteil in Rot). Ein Klick öffnet die passende Liste.</li>
+  <li><span class="k">Tagesdruck heute</span> – Ladeliste und alle Lieferscheine von heute als ein PDF (Abschnitt&nbsp;7.4).</li>
   <li><span class="k">Anruf erledigt</span> – Telefonat protokollieren (Abschnitt&nbsp;4.3).</li>
   <li><span class="k">Bestellung vorbereiten</span> – neue Bestellung mit den letzten Mengen des Kunden.</li>
-  <li><strong>Heute zu klären</strong> – Liste offener Punkte (Abschnitt&nbsp;4.4).</li>
   <li><strong>Bestellung aufnehmen</strong> – Kundensuche; <span class="k">Alle Kunden öffnen</span> führt zur vollständigen Kundenakte.</li>
-  <li><strong>Offene Lieferschein-Rückläufe</strong> – Zeile wählen und <span class="k">Rücklauf bearbeiten</span>.</li>
+  <li><strong>Lieferscheine ohne Rechnung</strong> – Zeile wählen und <span class="k">Rücklauf abrechnen</span>.</li>
 </ol>
 
 <h3 id="k4-1"><span class="nr">4.1</span> Heute zu liefern</h3>
@@ -454,13 +453,13 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
   <tr><td>Zahlungserinnerung fällig</td><td>Unter <span class="weg">Rechnungen → Zahlungserinnerungen …</span> drucken (Abschnitt&nbsp;9.5).</td></tr>
   <tr><td>Offene Prüfpunkte</td><td>Unter <span class="weg">Verwaltung → Prüfpunkte</span> entscheiden (Abschnitt&nbsp;11.3).</td></tr>
   <tr><td>Monat abschließen</td><td>z. B. „September abschließen“. Doppelklick startet den Monatsabschluss (Kapitel&nbsp;12).</td></tr>
-  <tr><td>Sicherung fällig</td><td>Die letzte Sicherung von Hand ist über 7 Tage her. Unter <span class="weg">Verwaltung → Datenbank</span> <span class="k">Jetzt sichern …</span> (Kapitel&nbsp;13).</td></tr>
+  <tr><td>Sicherung fällig</td><td>Die letzte Sicherung von Hand ist über 7 Tage her. Unter <span class="weg">Verwaltung → Sicherung &amp; mehrere PCs</span> <span class="k">Jetzt sichern …</span> (Kapitel&nbsp;13).</td></tr>
 </table>
 <p>Viele gleiche Punkte fasst das Programm zu einer Zeile zusammen (z. B. „2 Rechnungen überfällig“).</p>
 
-<h3 id="k4-5"><span class="nr">4.5</span> Bestellung aufnehmen und offene Rückläufe</h3>
+<h3 id="k4-5"><span class="nr">4.5</span> Bestellung aufnehmen und Lieferscheine ohne Rechnung</h3>
 <p><strong>Bestellung aufnehmen:</strong> Namen eintippen (oder Adresse, Telefon …), Kunden anklicken – die Kundenkarte öffnet sich, dort <span class="k rot">Neue Bestellung</span>. Für alles andere rund um den Kunden nutzen Sie <span class="k">Alle Kunden öffnen</span> bzw. den Bereich <strong>Kunden</strong>.</p>
-<p><strong>Offene Lieferschein-Rückläufe:</strong> Alle Lieferscheine, zu denen noch keine Rechnung erstellt wurde. Zeile anklicken und <span class="k">Rücklauf bearbeiten</span> – weiter in Kapitel&nbsp;8.</p>
+<p><strong>Lieferscheine ohne Rechnung:</strong> Alle Lieferscheine, zu denen noch keine Rechnung erstellt wurde (mit Wartezeit in Tagen, ab 7 Tagen in Rot). Zeile anklicken und <span class="k">Rücklauf abrechnen</span> – weiter in Kapitel&nbsp;8.</p>
 
 <!-- ===================== 5 ===================== -->
 <h2 id="k5"><span class="nr">5</span> Kunden</h2>
@@ -577,30 +576,25 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
 </ul>
 
 <h3 id="k6-2"><span class="nr">6.2</span> Bestellung erfassen – Schritt für Schritt</h3>
-<fig src="21_bestellung_erfassen" w="92" m="1=@14,168;2=Vorschlagen;3=@14,292;4=@14,493;5=+ Artikel hinzufügen;6=+ Pfand zurück erfassen;7=Position entfernen;8=Bestellung speichern;9=Lieferschein erstellen">Eine neue Bestellung – die letzten Mengen sind schon eingetragen.</fig>
+<fig src="21_bestellung_erfassen" w="92" m="1=Hinzufügen;2=Markierten Artikel entfernen;3=Bestellung speichern;4=Speichern und Lieferschein erstellen">Eine neue Bestellung – Artikel (Vollgut) und Leergut zurück sind klar getrennt.</fig>
 <ol class="legend">
-  <li><strong>Kunde</strong> – ist schon ausgewählt. Zum Ändern einfach einen neuen Namen tippen.</li>
-  <li><strong>Bestellnummer</strong> – wird vorgeschlagen; <span class="k">Vorschlagen</span> holt den Vorschlag zurück.</li>
-  <li><strong>Lieferdatum</strong> und <strong>Zeitfenster</strong> (vormittag, nachmittag, ganztags). Darunter stehen Adresse und Lieferhinweis des Kunden.</li>
-  <li><strong>Mengenliste</strong> – Artikel, Menge, Preis, Pfand und Summe.</li>
-  <li><span class="k">+ Artikel hinzufügen</span> – einen weiteren Artikel aufnehmen.</li>
-  <li><span class="k">+ Pfand zurück erfassen</span> – Leergut, das der Kunde zurückgibt.</li>
-  <li><span class="k">Position entfernen</span> – die markierte Zeile löschen.</li>
-  <li><span class="k rot">Bestellung speichern</span>.</li>
-  <li><span class="k">Lieferschein erstellen</span> – wird nach dem Speichern aktiv.</li>
+  <li><span class="k">Hinzufügen</span> – einen weiteren Artikel in der Zeile „Artikel hinzufügen“ aufnehmen.</li>
+  <li><span class="k">Markierten Artikel entfernen</span> – die markierte Artikelzeile löschen.</li>
+  <li><span class="k rot">Bestellung speichern</span> – immer sichtbar in der festen Fußleiste (oder <kbd>Strg</kbd>+<kbd>S</kbd>).</li>
+  <li><span class="k">Speichern und Lieferschein erstellen</span> – speichert und öffnet direkt den Lieferschein.</li>
 </ol>
 <ol class="steps">
-  <li><strong>Kunde, Lieferdatum und Zeitfenster prüfen.</strong> Das Lieferdatum ist mit heute vorbelegt.</li>
-  <li><strong>Mengen prüfen.</strong> Die Liste ist mit den letzten Mengen und den aktuellen Preisen gefüllt. Eine Menge ändern Sie direkt in der Liste wie in Excel: Doppelklick auf die Zahl, neue Zahl tippen, <kbd>Enter</kbd>. Was diesmal nicht geliefert wird, bekommt die Menge 0.</li>
-  <li><strong>Artikel hinzufügen</strong> (falls nötig): <span class="k">+ Artikel hinzufügen</span> klappt ein Feld auf. Artikel suchen – oben stehen die Empfehlungen für diesen Kunden, darunter alle Artikel –, anklicken, <strong>Menge</strong> eintragen, <span class="k">Position hinzufügen</span>. Ohne Menge nimmt das Programm die Position nicht an.</li>
-  <li><strong>Leergut</strong> (falls schon bekannt): <span class="k">+ Pfand zurück erfassen</span>, Pfandart wählen (z. B. „Kiste 3,30“), <strong>Kisten zurück</strong> eintragen, <span class="k">Pfand-Rückgabe eintragen</span>. Meist wird das Leergut aber erst beim Rücklauf erfasst.</li>
-  <li><strong>Bestellsumme</strong> unten kontrollieren.</li>
-  <li><span class="k rot">Bestellung speichern</span>. Danach ist der nächste Schritt der Lieferschein (Kapitel&nbsp;7).</li>
+  <li><strong>Kunde, Lieferdatum und Zeitfenster prüfen.</strong> Das Lieferdatum ist mit heute vorbelegt, das Zeitfenster aus der letzten Bestellung bzw. dem Kundenstamm. Bestellnummer und Kunden-Referenzen (Bestellnr. / Komm.-Nr.) stehen bei Bedarf unter „Weitere Angaben“.</li>
+  <li><strong>Artikel (Vollgut) prüfen.</strong> Die Liste ist mit den letzten Mengen und den aktuellen Preisen gefüllt. Eine Menge ändern Sie direkt in der Liste wie in Excel: Doppelklick auf die Zahl, neue Zahl tippen, <kbd>Enter</kbd>. Was diesmal nicht geliefert wird, bekommt die Menge 0.</li>
+  <li><strong>Artikel hinzufügen</strong> (falls nötig): Unten in der Zeile „Artikel hinzufügen“ den Artikel suchen – oben stehen die Empfehlungen für diesen Kunden, darunter alle Artikel –, anklicken, <strong>Menge</strong> eintragen, <span class="k">Hinzufügen</span>.</li>
+  <li><strong>Leergut zurück</strong> (falls schon bekannt): Im grün abgesetzten Bereich „↩ Leergut zurück“ steht je Pfandstufe eine feste Zeile – einfach nur die <strong>Anzahl</strong> eintippen. Meist wird das Leergut aber erst beim Rücklauf erfasst.</li>
+  <li><strong>Bestellsumme</strong> in der Fußleiste kontrollieren.</li>
+  <li><span class="k rot">Bestellung speichern</span> oder direkt <span class="k">Speichern und Lieferschein erstellen</span> (Kapitel&nbsp;7).</li>
 </ol>
-<div class="box tipp"><span class="t">Tipp</span><p>Hat der Kunde noch keine früheren Bestellungen, ist die Mengenliste leer. Beginnen Sie dann mit <span class="k">+ Artikel hinzufügen</span>.</p></div>
+<div class="box tipp"><span class="t">Tipp</span><p>Hat der Kunde noch keine früheren Bestellungen, ist die Artikelliste leer. Beginnen Sie dann direkt in der Zeile „Artikel hinzufügen“.</p></div>
 
 <h3 id="k6-3"><span class="nr">6.3</span> Hinweise und Rückfragen beim Erfassen</h3>
-<fig src="22_bestellung_hinweis" w="80" m="1=@14,397"></fig>
+<fig src="22_bestellung_hinweis" w="80" m="1=@14,250"></fig>
 <ol class="legend">
   <li><strong>Gelbes Band „Hinweis bei Bestellung“</strong> – kommt aus den Kundendaten, z. B. „Nur vormittags liefern“. Bitte beachten.</li>
 </ol>
@@ -622,9 +616,9 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
 </ul>
 
 <h3 id="k6-5"><span class="nr">6.5</span> Die Bestellliste</h3>
-<fig src="20_bestellliste" w="92" m="1=TAB:Offen;2=@14,161;3=Neue Bestellung;4=Liste als Excel;5=Öffnen"></fig>
+<fig src="20_bestellliste" w="92" m="1=TAB:Bestellt;2=@14,161;3=Neue Bestellung;4=Liste als Excel;5=Öffnen"></fig>
 <ol class="legend">
-  <li><strong>Reiter</strong>: Offen (noch kein Lieferschein), Lieferschein raus, Berechnet, Alle.</li>
+  <li><strong>Reiter</strong>: Bestellt (noch kein Lieferschein), Geliefert, Berechnet, Alle.</li>
   <li><strong>Suche</strong> nach Kunde, Bestellnummer oder Datum.</li>
   <li><span class="k rot">Neue Bestellung</span>.</li>
   <li><span class="k">Liste als Excel</span>.</li>
@@ -657,24 +651,23 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
 
 <h3 id="k7-1"><span class="nr">7.1</span> Lieferschein erstellen</h3>
 <p>In der gespeicherten Bestellung (oder auf der Bestellkarte) <span class="k">Lieferschein erstellen</span> klicken. Es öffnet sich dieses Fenster:</p>
-<fig src="25_lieferschein_dialog" w="92" m="1=TAB:Artikel prüfen;2=TAB:Pfand;3=TAB:Ausgabe;4=Nummer vorschlagen;5=@14,641;6=@14,685;7=Lieferschein erstellen">Lieferschein aus Bestellung erstellen.</fig>
+<fig src="25_lieferschein_dialog" w="92" m="1=Artikel hinzufügen;2=Überschrift einfügen;3=Nicht lieferbar;4=Zuschlag hinzufügen;5=Lieferschein erstellen">Lieferschein aus Bestellung erstellen.</fig>
 <ol class="legend">
-  <li><strong>Artikel prüfen</strong> – die Positionen aus der Bestellung. Änderungen hier gelten nur für diesen Beleg.</li>
-  <li><strong>Pfand</strong> – Pfand-Rückgaben für diesen Beleg eintragen oder entfernen.</li>
-  <li><strong>Ausgabe</strong> – unter „Weitere Optionen“: nur Excel oder nur PDF erzeugen, Datei öffnen. Normalerweise nicht nötig.</li>
-  <li><strong>Lieferschein-Nummer</strong> mit <span class="k">Nummer vorschlagen</span>.</li>
-  <li><strong>Lieferpauschale</strong> – Haken setzen, wenn 3,90 € berechnet werden. Daneben steht der Vorschlag des Programms.</li>
-  <li><strong>Hinweis auf dem Lieferschein</strong> – wird nur gedruckt, wenn Sie etwas eintragen.</li>
-  <li><span class="k rot">Lieferschein erstellen</span>.</li>
+  <li><span class="k">Artikel hinzufügen</span> – vergessenen Artikel direkt im Lieferschein nachtragen.</li>
+  <li><span class="k">Überschrift einfügen</span> – z. B. für einen zweiten Lieferort.</li>
+  <li><span class="k">Nicht lieferbar</span> – setzt die Menge auf 0 und trägt den Vermerk „nicht lieferbar“ ein (erneuter Klick macht es rückgängig).</li>
+  <li><span class="k">Zuschlag hinzufügen</span> – z. B. Stockwerkszuschlag (feste Kundenzuschläge werden automatisch vorgeschlagen).</li>
+  <li><span class="k rot">Lieferschein erstellen</span> – immer sichtbar in der festen Fußleiste zusammen mit der Gesamtsumme.</li>
 </ol>
 <ol class="steps">
-  <li>Positionen kurz prüfen.</li>
-  <li>Lieferpauschale prüfen (siehe unten).</li>
+  <li><strong>Artikel (Vollgut)</strong> prüfen – Änderungen hier gelten nur für diesen Beleg.</li>
+  <li>Darunter im Bereich <strong>↩ Leergut zurück</strong> ggf. schon bekannte Rückgaben eintippen.</li>
+  <li><strong>Lieferpauschale</strong> und <strong>Lieferhinweise (auf dem Lieferschein)</strong> prüfen (mit Haken „Änderungen im Kundenstamm speichern“ werden geänderte Hinweise direkt in den Kundenstamm übernommen).</li>
   <li><span class="k rot">Lieferschein erstellen</span>. Das Programm zeigt eine <strong>Zusammenfassung</strong> (Kunde, Positionen, Lieferpauschale, Gesamtsumme). Mit <span class="k">Erstellen</span> bestätigen.</li>
   <li>Der fertige Lieferschein öffnet sich als Karte. Zum Ausdrucken <span class="k">Drucken</span> klicken (Abschnitt&nbsp;7.2).</li>
 </ol>
-<div class="box info"><span class="t">Lieferpauschale automatisch</span><p>Das Programm zählt die Träger (Kisten und Fässer mit Pfand). Bei <strong>unter 6 Trägern</strong> ist der Haken von selbst gesetzt, ab 6 nicht. Daneben steht z. B. „automatisch: 4 Träger – unter 6“. Setzen oder entfernen Sie den Haken selbst, gilt Ihre Entscheidung („von Hand gewählt“). Schwelle und Automatik stellen Sie unter <span class="weg">Verwaltung → Einstellungen</span> ein.</p></div>
-<div class="box info"><span class="t">Lieferhinweis und Hinweis auf dem Lieferschein</span><p>Der <strong>Lieferhinweis</strong> aus den Kundendaten (z. B. „Leergut steht im Keller“) steht für den Fahrer auf der <strong>Ladeliste</strong> – nicht auf dem Lieferschein, weil dort auch interne Notizen stehen könnten. Soll der <strong>Kunde</strong> etwas lesen, tragen Sie es in „Hinweis auf dem Lieferschein“ ein.</p></div>
+<div class="box info"><span class="t">Lieferpauschale automatisch</span><p>Das Programm zählt die Träger (Kisten und Fässer mit Pfand). Bei <strong>unter 6 Trägern</strong> ist der Haken von selbst gesetzt (Standard 5,90 €, einstellbar), ab 6 nicht. Kunden mit dem Merkmal „Zahlt keine Lieferpauschale“ bekommen keinen Vorschlag. Setzen oder entfernen Sie den Haken selbst, gilt Ihre Entscheidung („von Hand gewählt“).</p></div>
+<div class="box info"><span class="t">Lieferhinweise</span><p>Das Feld <strong>Lieferhinweise</strong> aus dem Kundenstamm ist im Lieferschein-Fenster vorbelegt, änderbar und wird oben rechts auf den Lieferschein sowie auf die Ladeliste gedruckt. Hat der Kunde eine <strong>abweichende Lieferanschrift</strong>, steht diese als Adresse auf dem Lieferschein (und auf der Rechnung oben rechts als „Lieferadresse: …“).</p></div>
 
 <h3 id="k7-2"><span class="nr">7.2</span> Die Lieferscheinkarte und Drucken</h3>
 <fig src="31_lieferscheinkarte" w="92" m="1=Rücklauf abrechnen;2=Drucken;3=PDF;4=Als Excel;5=Zur Bestellung"></fig>
@@ -688,14 +681,13 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
 <p>Der Lieferschein hat keine Mehrwertsteuer-Zeilen. Unten gibt es ein Feld „Leergut zurück / Bemerkungen“ und „Ware erhalten – Datum, Unterschrift“ für den Fahrer und den Kunden. Mehr zum Drucken in Kapitel&nbsp;10.</p>
 
 <h3 id="k7-3"><span class="nr">7.3</span> Die Lieferscheinliste</h3>
-<fig src="30_lieferscheinliste" w="92" m="1=@14,105;2=Tagesabschluss;3=Tagesdruck;4=@905,160;5=Rücklauf abrechnen;6=Wie geliefert abrechnen …;7=Excel öffnen;8=Liste als Excel"></fig>
+<fig src="30_lieferscheinliste" w="92" m="1=@14,105;2=Tagesabschluss;3=Tagesdruck …;4=Rücklauf abrechnen;5=Mehrere wie geliefert abrechnen …;6=Excel öffnen;7=Liste als Excel"></fig>
 <ol class="legend">
-  <li><strong>Filter</strong>: Alle Lieferscheine, Rücklauf offen, Ohne PDF, Fehlende Dateien. Daneben die Suche (Kunde, Nummer, Datum).</li>
+  <li><strong>Filter</strong>: Alle Lieferscheine, Noch ohne Rechnung, Ohne PDF, Fehlende Dateien. Daneben die Suche (Kunde, Nummer, Datum).</li>
   <li><span class="k">Tagesabschluss</span> (Abschnitt&nbsp;7.5).</li>
-  <li><span class="k">Tagesdruck</span> (Abschnitt&nbsp;7.4).</li>
-  <li>Spalte <strong>Rücklauf</strong>: <span class="status s-blau">offen</span> oder <span class="status s-gruen">abgerechnet (RE-…)</span>. Spalte <strong>Dateien</strong>: was es schon gibt („–“, „PDF“, „PDF + Excel“).</li>
+  <li><span class="k">Tagesdruck …</span> (Abschnitt&nbsp;7.4).</li>
   <li><span class="k">Rücklauf abrechnen</span> – für den markierten Lieferschein (Kapitel&nbsp;8).</li>
-  <li><span class="k">Wie geliefert abrechnen …</span> – mehrere auf einmal (Abschnitt&nbsp;8.4).</li>
+  <li><span class="k">Mehrere wie geliefert abrechnen …</span> – mehrere auf einmal (Abschnitt&nbsp;8.4).</li>
   <li><span class="k">Excel öffnen</span>, <span class="k">PDF öffnen</span>, <span class="k">Ordner öffnen</span> – für den markierten Lieferschein.</li>
   <li><span class="k">Liste als Excel</span>.</li>
 </ol>
@@ -704,8 +696,8 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
 <h3 id="k7-4"><span class="nr">7.4</span> Tagesdruck und Ladeliste</h3>
 <p>Mit einem Klick bekommt der Fahrer alles für den Tag:</p>
 <ul>
-  <li>Auf der Übersicht: <span class="k">Heute drucken</span> (für heute).</li>
-  <li>In der Lieferscheinliste: <span class="k">Tagesdruck</span> – fragt nach dem Datum („Lieferscheine vom“).</li>
+  <li>Auf der Übersicht: <span class="k">Tagesdruck heute</span> (für heute).</li>
+  <li>In der Lieferscheinliste: <span class="k">Tagesdruck …</span> – fragt nach dem Datum („Lieferscheine vom“).</li>
 </ul>
 <p>Es entsteht <strong>ein</strong> PDF: vorne die <strong>Ladeliste</strong>, danach alle Lieferscheine des Tages. Fehlende Lieferschein-PDFs erzeugt das Programm dabei selbst. Die Datei liegt im Ablageordner unter „Tagesdruck“.</p>
 <div class="zwei">
@@ -732,28 +724,24 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
 <h3 id="k8-1"><span class="nr">8.1</span> Einen Rücklauf abrechnen</h3>
 <p>Sie erreichen den Rücklauf auf mehreren Wegen:</p>
 <ul>
-  <li>Übersicht → „Offene Lieferschein-Rückläufe“ → Zeile markieren → <span class="k">Rücklauf bearbeiten</span></li>
-  <li>Lieferscheine → Lieferschein markieren → <span class="k">Rücklauf abrechnen</span> (Tipp: Filter „Rücklauf offen“)</li>
+  <li>Übersicht → „Lieferscheine ohne Rechnung“ → Zeile markieren → <span class="k">Rücklauf abrechnen</span></li>
+  <li>Lieferscheine → Lieferschein markieren → <span class="k">Rücklauf abrechnen</span></li>
   <li>Lieferscheinkarte oder Bestellkarte → <span class="k">Rücklauf abrechnen</span></li>
 </ul>
-<fig src="32_ruecklauf" w="92" m="1=TAB:Artikel prüfen;2=TAB:Pfand;3=Nummer vorschlagen;4=@14,673;5=@14,722;6=@14,766;7=Rechnung aus Rücklauf erstellen">Rücklauf bearbeiten und Rechnung erstellen.</fig>
+<fig src="32_ruecklauf" w="92" m="1=Nicht lieferbar;2=Zuschlag hinzufügen;3=Rechnung erstellen">Rücklauf abrechnen und Rechnung erstellen.</fig>
 <ol class="legend">
-  <li><strong>Artikel prüfen</strong> – die Mengen vom Lieferschein sind vorbelegt. Abweichungen hier eintragen (Doppelklick auf die Zahl).</li>
-  <li><strong>Pfand</strong> – zurückgegebenes Leergut eintragen.</li>
-  <li><strong>Rechnungsnummer</strong> mit <span class="k">Nummer vorschlagen</span>.</li>
-  <li><strong>Rechnungsdatum</strong> – mit heute vorbelegt, änderbar. Das Lieferdatum bleibt das der Bestellung; beide stehen auf der Rechnung.</li>
-  <li><strong>Lieferpauschale</strong> – wird vom Lieferschein übernommen.</li>
-  <li><strong>Zahlungshinweis</strong> – ergibt sich automatisch aus der Zahlart (grau als Vorschau). Nur ausfüllen, wenn ausnahmsweise ein anderer Text auf die Rechnung soll.</li>
-  <li><span class="k rot">Rechnung aus Rücklauf erstellen</span>.</li>
+  <li><span class="k">Nicht lieferbar</span> – markierte Zeile auf Menge 0 mit Vermerk setzen (oder wieder zurücknehmen).</li>
+  <li><span class="k">Zuschlag hinzufügen</span> – z. B. Stockwerkszuschlag ergänzen.</li>
+  <li><span class="k rot">Rechnung erstellen</span> – in der festen Fußleiste zusammen mit der Gesamtsumme.</li>
 </ol>
 <ol class="steps">
-  <li><strong>Mengen vergleichen:</strong> Stimmen die Mengen mit dem zurückgekommenen Lieferschein überein? Hat der Kunde etwas nicht genommen, die Menge ändern.</li>
-  <li><strong>Leergut eintragen:</strong> Reiter <strong>Pfand</strong> → Pfandart (z. B. „Kiste 3,10“), Menge und Pfandwert → <span class="k">Pfand-Rückgabe eintragen</span>. Falsche Zeile: markieren und <span class="k">Pfand-Rückgabe entfernen</span>.</li>
-  <li>Rechnungsdatum und Lieferpauschale prüfen.</li>
-  <li><span class="k rot">Rechnung aus Rücklauf erstellen</span> → Zusammenfassung prüfen → <span class="k">Erstellen</span>.</li>
-  <li>Die Rechnungskarte öffnet sich. Die Rechnungs-PDF ist schon im Kundenordner abgelegt (und für DATEV kopiert). Zum Ausdrucken <span class="k">Drucken</span>.</li>
+  <li><strong>Artikel (Vollgut) vergleichen:</strong> Stimmen die Mengen mit dem zurückgekommenen Lieferschein überein? Abweichungen direkt in der Tabelle ändern.</li>
+  <li><strong>Leergut zurück eintragen:</strong> Im Bereich <strong>↩ Leergut zurück</strong> bei den passenden Pfandstufen die zurückgegebene Anzahl eintippen (wird automatisch negativ gerechnet).</li>
+  <li><strong>Rechnungsdatum</strong> (vorbelegt heute), <strong>Lieferpauschale</strong> (vom Lieferschein übernommen) und <strong>Zahlungshinweis</strong> prüfen.</li>
+  <li><span class="k rot">Rechnung erstellen</span> → Zusammenfassung prüfen → <span class="k">Erstellen</span>.</li>
+  <li>Die Rechnungskarte öffnet sich. Die Rechnungs-PDF liegt im Kundenordner (und wird bei Bedarf für DATEV und den SEPA-Ordner kopiert). Zum Ausdrucken <span class="k">Drucken</span>, zum Mailen <span class="k">Per E-Mail</span>.</li>
 </ol>
-<p>Die Bestellung steht danach auf <span class="status s-gruen">Berechnet</span>, der Lieferschein auf <span class="status s-gruen">abgerechnet</span>.</p>
+<p>Die Bestellung steht danach auf <span class="status s-gruen">Berechnet</span>, der Lieferschein ebenfalls auf <span class="status s-gruen">Berechnet</span>.</p>
 
 <h3 id="k8-2"><span class="nr">8.2</span> Zahlart fehlt</h3>
 <p>Hat der Kunde keine Zahlart, fragt das Programm: „Für … ist keine Zahlart hinterlegt. Die Rechnung bekommt dann keinen Lastschrift- oder Überweisungstext und kein Fälligkeitsdatum. Trotzdem erstellen?“ Besser: <strong>Nein</strong>, Zahlart beim Kunden eintragen (Abschnitt&nbsp;5.5), dann erneut abrechnen.</p>
@@ -765,22 +753,22 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
   <li><span class="k">Bestellung übernehmen</span> – mit den späteren Änderungen in der Bestellung.</li>
 </ul>
 
-<h3 id="k8-4"><span class="nr">8.4</span> Mehrere Rückläufe auf einmal: „Wie geliefert abrechnen“</h3>
+<h3 id="k8-4"><span class="nr">8.4</span> Mehrere Rückläufe auf einmal: „Mehrere wie geliefert abrechnen“</h3>
 <p>Kommen viele Lieferscheine ohne Änderungen zurück, rechnen Sie sie gemeinsam ab:</p>
 <ol class="steps">
-  <li><strong>Lieferscheine</strong> öffnen, Filter <strong>Rücklauf offen</strong> wählen.</li>
+  <li><strong>Lieferscheine</strong> öffnen, Filter <strong>Noch ohne Rechnung</strong> wählen.</li>
   <li>Die passenden Lieferscheine mit <kbd>Strg</kbd> + Klick markieren.</li>
-  <li><span class="k">Wie geliefert abrechnen (6) …</span> klicken (die Zahl zeigt, wie viele markiert sind).</li>
+  <li><span class="k">Mehrere wie geliefert abrechnen (6) …</span> klicken (die Zahl zeigt, wie viele markiert sind).</li>
   <li>Die <strong>Vorschau</strong> zeigt jede künftige Rechnung mit Summe und Ergebnis. Mit <span class="k">Übernehmen</span> werden alle Rechnungen erstellt – mit Rechnungsdatum heute, Positionen, Pfand und Lieferpauschale genau wie auf dem Lieferschein. Die Nummern werden fortlaufend vergeben.</li>
 </ol>
-<fig src="35_wie_geliefert" w="75">Vorschau „Wie geliefert abrechnen“.</fig>
+<fig src="35_wie_geliefert" w="75">Vorschau „Mehrere wie geliefert abrechnen“.</fig>
 <div class="box wichtig"><span class="t">Wichtig</span><p>Nur verwenden, wenn auf den Lieferscheinen <strong>nichts</strong> korrigiert werden muss und kein Leergut nachzutragen ist. Lieferscheine, deren Bestellung nachträglich geändert wurde, lässt das Programm aus – die rechnen Sie einzeln mit <span class="k">Rücklauf abrechnen</span> ab.</p></div>
 
 <!-- ===================== 9 ===================== -->
 <h2 id="k9"><span class="nr">9</span> Rechnungen und Zahlungen</h2>
 
 <h3 id="k9-1"><span class="nr">9.1</span> Die Rechnungsliste</h3>
-<fig src="40_rechnungen" w="92" m="1=@14,105;2=Kontoauszug einlesen …;3=Zahlungserinnerungen …;4=@1140,160;5=Liste als Excel;6=Als CSV-Datei;7=Tageslieferungen und Kontaktliste anzeigen"></fig>
+<fig src="40_rechnungen" w="92" m="1=@14,105;2=Kontoauszug einlesen …;3=Zahlungserinnerungen …;4=@1140,160;5=Liste als Excel;6=Als CSV-Datei"></fig>
 <ol class="legend">
   <li><strong>Filter</strong>: Alle offenen, Überfällig, Heute fällig, Teilbezahlt, Bezahlt, Alle Rechnungen. Daneben die Suche nach Kunde oder Rechnungsnummer.</li>
   <li><span class="k">Kontoauszug einlesen …</span> (Abschnitt&nbsp;9.4).</li>
@@ -788,20 +776,19 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
   <li><strong>Status</strong> jeder Rechnung; Spalte „Offen“ zeigt den Restbetrag.</li>
   <li><span class="k">Liste als Excel</span> – zum Ansehen und Weiterrechnen.</li>
   <li><span class="k">Als CSV-Datei</span> – offene Rechnungen als CSV, z. B. für den Steuerberater.</li>
-  <li>Klappt zwei Nebenlisten auf: Tageslieferungen und Kontaktliste (Abschnitt&nbsp;9.8).</li>
 </ol>
 
 <h3 id="k9-2"><span class="nr">9.2</span> Die Rechnungskarte</h3>
 <p>Doppelklick auf eine Rechnung öffnet ihre Karte. Links stehen Kunde, Adresse, Zahlart, <strong>Rechnungsdatum</strong>, <strong>Lieferdatum</strong>, „Zahlbar bis“ und die Bestellung. Rechts stehen Netto, MwSt. je Steuersatz, Gesamt, „Bereits bezahlt“, „Restbetrag“ und alle Zahlungen.</p>
-<fig src="41_rechnungskarte" w="92" m="1=Zahlung erfassen;2=Als bezahlt markieren;3=Drucken;4=PDF;5=Als Excel;6=Zur Bestellung;7=Letzte Zahlung löschen;8=Stornieren"></fig>
+<fig src="41_rechnungskarte" w="92" m="1=Zahlung erfassen;2=Als bezahlt markieren;3=Drucken;4=PDF;5=Per E-Mail;6=Als Excel;7=Zur Bestellung;8=Stornieren"></fig>
 <ol class="legend">
   <li><span class="k rot">Zahlung erfassen</span> – Zahlungseingang eintragen (Abschnitt&nbsp;9.3).</li>
   <li><span class="k">Als bezahlt markieren</span> – trägt den ganzen Restbetrag als heute bezahlt ein (mit Rückfrage).</li>
   <li><span class="k">Drucken</span> – Druckfassung für Briefbogenpapier.</li>
-  <li><span class="k">PDF</span> – die abgelegte Rechnung mit Briefbogen (zum Mailen).</li>
+  <li><span class="k">PDF</span> – die abgelegte Rechnung mit Briefbogen.</li>
+  <li><span class="k">Per E-Mail</span> – legt einen fertigen Mail-Entwurf mit der Rechnungs-PDF als Anhang an (gesendet wird von Hand im Mailprogramm).</li>
   <li><span class="k">Als Excel</span>.</li>
   <li><span class="k">Zur Bestellung</span>.</li>
-  <li><span class="k">Letzte Zahlung löschen</span> – bei einem Tippfehler.</li>
   <li><span class="k">Stornieren</span> – Rechnung per Gutschrift aufheben (Abschnitt&nbsp;9.6). Grau, solange Zahlungen erfasst sind.</li>
 </ol>
 
@@ -874,10 +861,10 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
 <fig src="44_stornieren" w="80"></fig>
 
 <h3 id="k9-7"><span class="nr">9.7</span> Rechnungen löschen?</h3>
-<p>Im Alltag nie. Rechnungen werden storniert, nicht gelöscht – sonst fehlt die Nummer in der Reihe. Nur unter <span class="weg">Verwaltung → Datenbank</span> lässt sich eine Rechnung löschen; das Programm rät dort ausdrücklich „Stattdessen stornieren“. Rechnungen in einem festgeschriebenen Zeitraum lassen sich gar nicht mehr löschen (Kapitel&nbsp;12).</p>
+<p>Im Alltag nie. Rechnungen werden storniert, nicht gelöscht – sonst fehlt die Nummer in der Reihe. Nur unter <span class="weg">Verwaltung → Daten löschen &amp; zurücksetzen</span> lässt sich eine Rechnung löschen; das Programm rät dort ausdrücklich „Stattdessen stornieren“. Rechnungen in einem festgeschriebenen Zeitraum lassen sich gar nicht mehr löschen (Kapitel&nbsp;12).</p>
 
 <h3 id="k9-8"><span class="nr">9.8</span> Tageslieferungen und Kontaktliste</h3>
-<p>Unter der Rechnungsliste klappt <span class="k">Tageslieferungen und Kontaktliste anzeigen</span> zwei Nebenlisten auf. Für einen <strong>Stichtag</strong> zeigen sie die Lieferungen dieses Tages (Datum, Zeitfenster, Belegnummer, Kunde, Adresse, Hinweise) und die fälligen Kontakte (Kontakttermin, Kunde, E-Mail, Hinweise). Beide lassen sich laden und als CSV exportieren (Ablage unter „outputs/listen“).</p>
+<p>Unter <span class="weg">Verwaltung → Auswertungen</span> (Abschnitt „Listen zum Stichtag“) finden Sie für einen wählbaren <strong>Stichtag</strong> die Tageslieferungen (Datum, Zeitfenster, Belegnummer, Kunde, Adresse, Hinweise) und die fälligen Kontakte (Kontakttermin, Kunde, E-Mail, Hinweise). Beide lassen sich als CSV exportieren (Ablage unter „outputs/listen“).</p>
 
 <!-- ===================== 10 ===================== -->
 <h2 id="k10"><span class="nr">10</span> Belege, Dateien und Drucken</h2>
@@ -920,14 +907,15 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
 <p>Alle Dateien liegen im <strong>Ablageordner</strong> (einstellbar unter <span class="weg">Verwaltung → Einstellungen</span>):</p>
 <table class="w30">
   <tr><th>Ordner</th><th>Inhalt</th></tr>
-  <tr><td>Kunden\&lt;Name&gt;</td><td>Belege des Kunden, z. B. „2026-10-15_RE_RE-20261015-2_Gasthof_Zur_Linde.pdf“ (Datum, Belegart, Nummer, Kunde) sowie die alten Excel-Dateien.</td></tr>
+  <tr><td>Kunden\&lt;Name&gt;</td><td>Belege des Kunden, z. B. „2026-12-02_RE-2026-000042_Gasthof_Zur_Linde.pdf“ (Datum, Nummer, Kunde) sowie die alten Excel-Dateien.</td></tr>
   <tr><td>Druck</td><td>Druckfassungen ohne Briefkopf.</td></tr>
   <tr><td>Tagesdruck</td><td>Ladeliste + Lieferscheine je Tag.</td></tr>
+  <tr><td>Mail-Entwürfe</td><td>Mit „Per E-Mail“ angelegte Entwürfe (.eml) samt PDF-Anhang.</td></tr>
   <tr><td>Listen</td><td>Mit „Liste als Excel“ erzeugte Listen und das Rechnungsausgangsbuch.</td></tr>
   <tr><td>outputs\Erinnerungen</td><td>Zahlungserinnerungen.</td></tr>
   <tr><td>outputs\listen</td><td>CSV-Exporte (offene Posten, Liefer- und Kontaktliste).</td></tr>
 </table>
-<p>Getrennt davon liegen im <strong>Datenordner des Programms</strong> (neben der Datenbank) die Ordner „datev_upload\JJJJ-MM“ mit einer Kopie jeder Rechnungs-PDF für die Buchhaltung, „data\backups“ mit den automatischen Sicherungen und „data\logs“ mit dem Programmprotokoll. Wo genau, zeigt <span class="weg">Verwaltung → Datenbank</span> unter „Speicherort“.</p>
+<p>Getrennt davon liegen im <strong>Datenordner des Programms</strong> (neben der Datenbank) die Ordner „datev_upload\JJJJ-MM“ (oder der unter Einstellungen gewählte DATEV- bzw. SEPA-Ordner), „data\backups“ mit den automatischen Sicherungen und „data\logs“ mit dem Programmprotokoll. Wo genau, zeigt <span class="weg">Verwaltung → Sicherung &amp; mehrere PCs</span>.</p>
 
 <h3 id="k10-5"><span class="nr">10.5</span> E-Rechnung und GiroCode</h3>
 <p><strong>E-Rechnung:</strong> Ab 01.01.2027 müssen Rechnungen an Firmenkunden im Inland als E-Rechnung verschickt werden können. Das Programm erzeugt dazu eine PDF mit eingebetteten Rechnungsdaten (ZUGFeRD/Factur-X) – für den Kunden sieht sie aus wie immer. Eingeschaltet wird sie unter <span class="weg">Verwaltung → Firmendaten</span>, sobald dort echte Firmendaten stehen (Abschnitt&nbsp;11.6).</p>
@@ -936,7 +924,7 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
 <!-- ===================== 11 ===================== -->
 <h2 id="k11"><span class="nr">11</span> Verwaltung</h2>
 <p class="lead">Hier liegen die seltener gebrauchten Pflegeaufgaben. Jede Unterseite hat oben rechts <span class="k">Zurück zur Verwaltung</span>. Ein erneuter Klick auf „Verwaltung“ in der Seitenleiste führt ebenfalls zurück zur Kachelseite.</p>
-<fig src="50_verwaltung" w="92">Die Kachelseite der Verwaltung. Die rot umrandete Kachel „Datenbank & Zurücksetzen“ enthält Aktionen, die sich nicht rückgängig machen lassen.</fig>
+<fig src="50_verwaltung" w="92">Die Kachelseite der Verwaltung. Die rot umrandete Kachel „Daten löschen &amp; zurücksetzen“ enthält Aktionen, die sich nicht rückgängig machen lassen.</fig>
 
 <h3 id="k11-1"><span class="nr">11.1</span> Kunden (Stammdaten)</h3>
 <fig src="51_v_kunden" w="92" m="1=TAB:Aktiv;2=Neu;3=Auswahl bearbeiten;4=Kunde archivieren;5=Kunde wiederherstellen;6=Liste als Excel"></fig>
@@ -1061,10 +1049,10 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
 </table>
 <p>Am Ende <span class="k rot">Speichern</span> klicken.</p>
 
-<h3 id="k11-10"><span class="nr">11.10</span> Datenbank &amp; Zurücksetzen</h3>
-<p>Diese Seite ist rot umrandet, weil sich manches hier <strong>nicht rückgängig machen</strong> lässt.</p>
+<h3 id="k11-10"><span class="nr">11.10</span> Sicherung, mehrere PCs &amp; Daten löschen</h3>
+<p>Unter <span class="weg">Verwaltung → Sicherung &amp; mehrere PCs</span> finden Sie Datensicherung (Kapitel&nbsp;13), Wiederherstellung und den Mehrplatzbetrieb über eine NAS.</p>
+<p>Die rot umrandete Seite <span class="weg">Verwaltung → Daten löschen &amp; zurücksetzen</span> enthält Aktionen, die sich <strong>nicht rückgängig machen</strong> lassen:</p>
 <ul>
-  <li><strong>Sicherung</strong>: <span class="k">Jetzt sichern …</span>, <span class="k">Sicherung zurückholen …</span>, <span class="k">Automatische Sicherungen zeigen</span> – siehe Kapitel&nbsp;13.</li>
   <li><strong>Bestellungen</strong>: einzelne Bestellung markieren und <span class="k">Ausgewählte Bestellung löschen</span>. Zugehörige Belege und offene Posten werden mitgelöscht.</li>
   <li><strong>Rechnungen &amp; Lieferscheine</strong>: einzelnen Beleg markieren und <span class="k">Ausgewählten Beleg löschen</span>. Bei Rechnungen rät das Programm „Stattdessen stornieren“.</li>
   <li><strong>Datenbank zurücksetzen</strong>: <span class="k">Bestell- und Belegdaten löschen</span> (Kunden und Artikel bleiben) oder <span class="k">Komplette Datenbank zurücksetzen</span> (alles weg). Beide verlangen eine Rückfrage <strong>und</strong> das Eintippen von „LÖSCHEN“.</li>
@@ -1090,13 +1078,13 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
   <tr><th>Sicherung</th><th>Wann und wo</th></tr>
   <tr><td>Automatisch beim Start</td><td>Bei jedem Programmstart eine Kopie der Datenbank im Ordner „data/backups“ neben der Datenbank. Aufbewahrt: alle von heute, je Tag die letzte für 30 Tage, je Monat die letzte für 12 Monate. Sie liegen auf demselben PC.</td></tr>
   <tr><td>Automatisch beim Beenden</td><td>Nur wenn unter Einstellungen „Beim Beenden sichern nach“ ein Ordner gewählt ist (USB-Stick, NAS). Dort entsteht eine ZIP-Sicherung, die letzten 10 bleiben. Ist das Laufwerk nicht da, passiert nichts.</td></tr>
-  <tr><td>Von Hand</td><td><span class="weg">Verwaltung → Datenbank</span> → <span class="k">Jetzt sichern …</span> → Ziel wählen (USB-Stick). Es entsteht „Sicherung_Getraenke_&lt;Datum&gt;_&lt;Uhrzeit&gt;.zip“ mit der geprüften Datenbank und – mit Haken „Kundenordner (Excel/PDF) mitsichern“ – allen Kundendateien. Der Zielordner wird gemerkt.</td></tr>
+  <tr><td>Von Hand</td><td><span class="weg">Verwaltung → Sicherung &amp; mehrere PCs</span> → <span class="k">Jetzt sichern …</span> → Ziel wählen (USB-Stick). Es entsteht „Sicherung_Getraenke_&lt;Datum&gt;_&lt;Uhrzeit&gt;.zip“ mit der geprüften Datenbank und – mit Haken „Kundenordner (Excel/PDF) mitsichern“ – allen Kundendateien. Der Zielordner wird gemerkt.</td></tr>
   <tr><td>Erinnerung</td><td>Liegt die letzte Sicherung von Hand länger als 7 Tage zurück, erinnert „Heute zu klären“ daran.</td></tr>
 </table>
 <div class="box tipp"><span class="t">Empfehlung</span><p>Einmal pro Woche <span class="k">Jetzt sichern …</span> auf einen USB-Stick, der nicht dauerhaft am PC steckt.</p></div>
 <h3 id="k13-1"><span class="nr">13.1</span> Eine Sicherung zurückholen</h3>
 <ol class="steps">
-  <li><span class="weg">Verwaltung → Datenbank</span> → <span class="k">Sicherung zurückholen …</span></li>
+  <li><span class="weg">Verwaltung → Sicherung &amp; mehrere PCs</span> → <span class="k">Sicherung zurückholen …</span></li>
   <li>Die ZIP-Datei (oder eine Kopie aus „data/backups“) auswählen. Das Programm prüft, ob sie lesbar, unbeschädigt und eine Datenbank dieses Programms ist.</li>
   <li>Rückfrage bestätigen. Alles, was seit dieser Sicherung erfasst wurde, ist danach nicht mehr in der Datenbank. Der aktuelle Stand wird vorher automatisch gesichert.</li>
   <li>Das Programm beendet sich – bitte neu starten.</li>
@@ -1109,11 +1097,11 @@ nav.toc a.toc3 .tn { width: 30pt; color: var(--grau); }
 <table class="w35">
   <tr><th>Wert</th><th>Rechnung</th></tr>
   <tr><td>Zeilensumme</td><td>Menge × (Preis + Pfand)</td></tr>
-  <tr><td>Pfand-Rückgabe</td><td>Menge × Pfandwert, <strong>negativ</strong></td></tr>
-  <tr><td>Lieferpauschale</td><td>eigene Zeile, Standard 3,90 €</td></tr>
-  <tr><td>Brutto</td><td>Lieferwert + Pfand-Rückgabe + Lieferpauschale</td></tr>
-  <tr><td>Netto</td><td>Brutto ÷ 1,19 – bei Artikeln mit 7 % je Steuersatz getrennt gerechnet und addiert</td></tr>
-  <tr><td>MwSt.</td><td>Brutto − Netto</td></tr>
+  <tr><td>Pfandrückgabe (Leergut zurück)</td><td>Menge × Pfandwert, <strong>negativ</strong></td></tr>
+  <tr><td>Lieferpauschale</td><td>eigene Zeile, Standard 5,90 € (unter Einstellungen änderbar)</td></tr>
+  <tr><td>Brutto</td><td>Lieferwert + Pfandrückgabe + Lieferpauschale</td></tr>
+  <tr><td>Netto</td><td>Brutto ÷ 1,19 – bei Artikeln mit 7 % je Steuersatz getrennt gerechnet und addiert (bei Netto-Gewerbekunden kommt die MwSt. je Satz auf Netto + Pfand obendrauf)</td></tr>
+  <tr><td>MwSt.</td><td>Brutto − Netto (kaufmännisch auf ganze Cent gerundet, wie in Excel)</td></tr>
   <tr><td>Fälligkeit</td><td>Rechnungsdatum + Zahlungsziel (nur Überweisung)</td></tr>
 </table>
 <div class="box info"><span class="t">Beispiel</span>
@@ -1138,7 +1126,7 @@ Gibt der Kunde 3 leere Kisten zu 3,10 € zurück: 3 × 3,10 = <strong>−9,30 �
   <tr><td>… ein Kunde versehentlich archiviert wurde?</td><td><span class="weg">Verwaltung → Kunden</span> → Reiter „Archiviert“ → <span class="k">Kunde wiederherstellen</span>.</td></tr>
   <tr><td>… eine Zahlung falsch eingetragen wurde?</td><td>Rechnung öffnen → <span class="k">Letzte Zahlung löschen</span> → neu erfassen.</td></tr>
   <tr><td>… der Kunde Skonto abgezogen hat?</td><td>Zahlung erfassen, Haken „Rest ausbuchen“, Grund „Skonto“. Beim Kontoauszug erkennt das Programm Skonto bis 3 % selbst.</td></tr>
-  <tr><td>… das Leergut nicht stimmt?</td><td>Beim Rücklauf im Reiter „Pfand“ korrigieren, bevor die Rechnung erstellt wird.</td></tr>
+  <tr><td>… das Leergut nicht stimmt?</td><td>Beim Rücklauf im Bereich „↩ Leergut zurück“ die Anzahl korrigieren, bevor die Rechnung erstellt wird.</td></tr>
   <tr><td>… ein Kunde nicht gefunden wird?</td><td>Weniger tippen (z. B. nur „sonnen“), Adresse oder Telefon versuchen. Vielleicht ist er archiviert: <span class="weg">Verwaltung → Kunden</span> → „Alle“.</td></tr>
   <tr><td>… ich etwas Ungespeichertes verlassen will?</td><td>Die Rückfrage „Speichern / Verwerfen / Abbrechen“ beantworten (Abschnitt&nbsp;2.6).</td></tr>
   <tr><td>… die Festplatte kaputt ist?</td><td>Mit der letzten Sicherung vom USB-Stick: Programm auf dem neuen PC einrichten lassen, dann „Sicherung zurückholen …“ (Abschnitt&nbsp;13.1).</td></tr>
@@ -1155,11 +1143,11 @@ Gibt der Kunde 3 leere Kisten zu 3,10 € zurück: 3 × 3,10 = <strong>−9,30 �
   <tr><td>eine Bestellung aufnehmen</td><td>Kunde suchen → <span class="k rot">Neue Bestellung</span> → Mengen ändern → <span class="k rot">Bestellung speichern</span></td></tr>
   <tr><td>eine Bestellung für einen Abo-Kunden</td><td>Übersicht → Heute anrufen → <span class="k">Bestellung vorbereiten</span></td></tr>
   <tr><td>einen Lieferschein erstellen</td><td>Bestellung → <span class="k">Lieferschein erstellen</span> → <span class="k rot">Lieferschein erstellen</span> → <span class="k">Erstellen</span></td></tr>
-  <tr><td>alle Lieferscheine von heute drucken</td><td>Übersicht → <span class="k">Heute drucken</span></td></tr>
+  <tr><td>alle Lieferscheine von heute drucken</td><td>Übersicht → <span class="k">Tagesdruck heute</span></td></tr>
   <tr><td>einen Beleg drucken</td><td>Beleg öffnen → <span class="k">Drucken</span> → im PDF <kbd>Strg</kbd>+<kbd>P</kbd></td></tr>
-  <tr><td>einen Beleg mailen</td><td>Beleg öffnen → <span class="k">PDF</span> → Datei an die Mail anhängen</td></tr>
-  <tr><td>einen Rücklauf abrechnen</td><td>Lieferscheine → Filter „Rücklauf offen“ → markieren → <span class="k">Rücklauf abrechnen</span> → Mengen/Pfand prüfen → <span class="k rot">Rechnung aus Rücklauf erstellen</span></td></tr>
-  <tr><td>viele Rückläufe ohne Änderung abrechnen</td><td>Lieferscheine → „Rücklauf offen“ → <kbd>Strg</kbd>+Klick → <span class="k">Wie geliefert abrechnen …</span> → <span class="k">Übernehmen</span></td></tr>
+  <tr><td>eine Rechnung mailen</td><td>Rechnung öffnen → <span class="k">Per E-Mail</span> → Entwurf im Mailprogramm prüfen und senden</td></tr>
+  <tr><td>einen Rücklauf abrechnen</td><td>Lieferscheine → markieren → <span class="k">Rücklauf abrechnen</span> → Mengen/Leergut prüfen → <span class="k rot">Rechnung erstellen</span></td></tr>
+  <tr><td>viele Rückläufe ohne Änderung abrechnen</td><td>Lieferscheine → „Noch ohne Rechnung“ → <kbd>Strg</kbd>+Klick → <span class="k">Mehrere wie geliefert abrechnen …</span> → <span class="k">Übernehmen</span></td></tr>
   <tr><td>eine Zahlung eintragen</td><td>Rechnungen → Rechnung öffnen → <span class="k rot">Zahlung erfassen</span></td></tr>
   <tr><td>den Kontoauszug verbuchen</td><td>Rechnungen → <span class="k">Kontoauszug einlesen …</span> → CSV wählen → <span class="k">Ausgewählte übernehmen</span></td></tr>
   <tr><td>an offene Rechnungen erinnern</td><td>Rechnungen → <span class="k">Zahlungserinnerungen …</span> → <span class="k">Übernehmen</span> → drucken</td></tr>
@@ -1169,7 +1157,7 @@ Gibt der Kunde 3 leere Kisten zu 3,10 € zurück: 3 × 3,10 = <strong>−9,30 �
   <tr><td>prüfen, ob der Tag erledigt ist</td><td>Lieferscheine → <span class="k">Tagesabschluss</span></td></tr>
   <tr><td>den Monat abschließen</td><td>Übersicht → „… abschließen“ doppelklicken → drei Schritte</td></tr>
   <tr><td>Unterlagen für den Steuerberater</td><td>Verwaltung → Auswertungen → Rechnungsausgangsbuch → <span class="k">Als Excel öffnen</span></td></tr>
-  <tr><td>die Daten sichern</td><td>Verwaltung → Datenbank → <span class="k">Jetzt sichern …</span> → USB-Stick</td></tr>
+  <tr><td>die Daten sichern</td><td>Verwaltung → Sicherung &amp; mehrere PCs → <span class="k">Jetzt sichern …</span> → USB-Stick</td></tr>
   <tr><td>Hilfe bekommen</td><td><span class="k">Hilfe</span> unten links oder <span class="k">?</span> oben rechts auf jeder Seite</td></tr>
 </table>
 

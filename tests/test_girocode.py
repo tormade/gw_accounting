@@ -104,7 +104,7 @@ def test_invoice_output_uses_the_girocode_when_allowed(session, tmp_path, monkey
         seen.append(kwargs.get("girocode_konto"))
         return original(*args, **kwargs)
 
-    monkeypatch.setattr("getraenkeladen_tool.services.document_archive_service.build_document_pdf", spy)
+    monkeypatch.setattr("getraenkeladen_tool.adapter.beleg_ausgabe.build_document_pdf", spy)
     beleg_ausgeben(session, invoice.id, "pdf")
     assert seen and seen[0] is not None and seen[0].name == "Getränke Winklmeier"
 

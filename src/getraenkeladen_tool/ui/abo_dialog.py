@@ -12,14 +12,14 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ..services.abo_service import AboVorschlag
+from ..services.abo_service import ABO_WEEKDAY_LABELS, AboVorschlag, suggest_abo_delivery_date
 from .components.data_table import DataTable, configure_columns
 from .components.format import euro
 from .components.screen_fit import fit_to_screen
 from .date_input import DateInput, to_display_date
 from .layouts import configure_form_layout, set_button_role
 
-ABO_COLUMNS = ("Kunde", "Fällig seit", "Letzte Lieferung", "Mengen wie zuletzt", "Summe")
+ABO_COLUMNS = ("Kunde", "Fällig seit", "Quelle", "Mengen", "Summe")
 
 
 class AboOrdersDialog(QDialog):
@@ -58,9 +58,14 @@ class AboOrdersDialog(QDialog):
             summary = vorschlag.summary
             if vorschlag.skipped:
                 summary += f" (ohne {', '.join(vorschlag.skipped)} – archiviert)"
+            source = vorschlag.source_label
+            if vorschlag.abo_weekday is not None and 0 <= vorschlag.abo_weekday <= 6:
+                source += f" ({ABO_WEEKDAY_LABELS[vorschlag.abo_weekday][:2]})"
+            elif vorschlag.last_delivery_date:
+                source += f" ({to_display_date(vorschlag.last_delivery_date)})"
             values = (
                 to_display_date(vorschlag.due_date),
-                to_display_date(vorschlag.last_delivery_date),
+                source,
                 summary,
                 euro(vorschlag.total_cents),
             )
@@ -76,7 +81,11 @@ class AboOrdersDialog(QDialog):
 
         form = QFormLayout()
         configure_form_layout(form)
-        self.delivery_date = DateInput(delivery_date)
+        weekdays = {v.abo_weekday for v in vorschlaege if v.abo_weekday is not None}
+        suggested_date = (
+            suggest_abo_delivery_date(next(iter(weekdays))) if len(weekdays) == 1 else delivery_date
+        )
+        self.delivery_date = DateInput(suggested_date)
         self.delivery_date.setMaximumWidth(320)
         form.addRow("Lieferdatum der neuen Bestellungen", self.delivery_date)
         layout.addLayout(form)

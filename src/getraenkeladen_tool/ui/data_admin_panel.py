@@ -25,6 +25,7 @@ from ..config import AppConfig
 from ..models import Base
 from ..services import data_admin_service
 from ..services.backup_service import BackupError, create_manual_backup, restore_backup
+from .background_task import run_with_progress
 from ..services.arbeitsplatz_service import MehrplatzFehler, auf_nas_umziehen, mit_nas_verbinden, wieder_lokal
 from ..services.settings_service import (
     BACKUP_TARGET_SETTING_KEY,
@@ -723,14 +724,16 @@ class DataAdminPanel(QWidget):
         finally:
             session.close()
         customer_root = (root or Path.cwd()) / "Kunden" if self.include_customer_folders_box.isChecked() else None
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            archive = create_manual_backup(self.config.database_path, Path(target), customer_root=customer_root)
+            archive = run_with_progress(
+                self,
+                "Sicherung wird erstellt …",
+                lambda: create_manual_backup(self.config.database_path, Path(target), customer_root=customer_root),
+                title="Datensicherung",
+            )
         except (BackupError, OSError) as error:
             QMessageBox.critical(self, "Sicherung fehlgeschlagen", f"Die Sicherung konnte nicht geschrieben werden.\n\nGrund: {error}")
             return
-        finally:
-            QApplication.restoreOverrideCursor()
         session = self.session_factory()
         try:
             set_setting(session, BACKUP_TARGET_SETTING_KEY, str(target))

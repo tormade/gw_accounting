@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
@@ -26,6 +25,24 @@ from PySide6.QtCore import Qt, QTimer, Signal
 
 from .components.format import euro
 from .components.message_bar import report
+from .order_panel_logic import (
+    ASSORTMENT_COLUMNS,
+    DATE_FIELD_WIDGETS,
+    MORE_DETAILS_TITLE,
+    NEXT_STEP_NEW_ORDER,
+    ORDER_BUTTON_ROLES,
+    ORDER_COLUMNS,
+    ORDER_CONTEXT_ACTIONS,
+    ORDER_GUIDANCE_STEPS,
+    ORDER_HELP_TEXT,
+    ORDER_LINE_COLUMNS,
+    ORDER_PANEL_ACTIONS,
+    ORDER_PANEL_SECTIONS,
+    PreviousOrderSuggestionRow,
+    format_automation_warnings,
+    is_quantity,
+    validate_order_table_rows,
+)
 from ..kern.regeln import begriffe
 from ..kern.regeln import status as status_regeln
 from ..kern.regeln.betrag import parse_euro_cents, parse_euro_cents_or_zero
@@ -53,6 +70,7 @@ from ..services.order_service import (
 from ..services.product_service import list_active_products
 from .customer_search_items import customer_search_items
 from .date_input import DateInput, to_display_date
+from .components.excel_table import configure_excel_typing
 from .components.leergut import LeergutErfassung
 from .components.flow_layout import FlowLayout
 from .components.screen_fit import scrollable
@@ -76,87 +94,9 @@ from .layouts import (
 from .searchable_select import SearchableSelect
 
 
-ORDER_PANEL_ACTIONS = {
-    "orderHelpButton": "?",
-    "newOrderButton": "Neue Bestellung",
-    "copyOrderButton": "Als neue Bestellung kopieren",
-    "refreshOrderDataButton": "Daten neu laden",
-    "suggestOrderNumberButton": "Vorschlagen",
-    "addOrderLineButton": "Hinzufügen",
-    "removeOrderLineButton": "Markierten Artikel entfernen",
-    "saveOrderButton": "Bestellung speichern",
-    # Ein Klick fuer den haeufigsten Weg: speichern und gleich den Lieferschein oeffnen.
-    "createDeliveryNoteFromOrderButton": begriffe.SPEICHERN_UND_LIEFERSCHEIN,
-    "createInvoiceFromOrderButton": "Rechnung erstellen",
-}
-ORDER_BUTTON_ROLES = {
-    "newOrderButton": "secondary",
-    "copyOrderButton": "quiet",
-    "refreshOrderDataButton": "quiet",
-    "suggestOrderNumberButton": "quiet",
-    "addOrderLineButton": "secondary",
-    "removeOrderLineButton": "danger",
-    "saveOrderButton": "primary",
-    "createDeliveryNoteFromOrderButton": "secondary",
-    "createInvoiceFromOrderButton": "secondary",
-}
-
-ORDER_LINE_COLUMNS = ("Artikel", "Menge", "Preis €", "Pfand je Stück €", "Summe €")
 # Merkt je Bestellzeile, ob der Preis ein bewusster Sonderpreis ist. Ohne dieses
 # Kennzeichen gilt beim Beleg der aktuelle zentrale Artikelpreis.
 PRICE_OVERRIDE_ROLE = Qt.ItemDataRole.UserRole + 1
-ASSORTMENT_COLUMNS = ("Artikel", "Letzte Menge", "Preis aktuell", "Preis Excel", "Hinweis")
-ORDER_COLUMNS = ("Bestellung", "Kunde", "Lieferdatum", "Zeitfenster", "Status")
-MORE_DETAILS_TITLE = "Weitere Angaben"
-NEXT_STEP_NEW_ORDER = (
-    "Lieferung erst später? „Bestellung speichern“. Geht sie gleich raus? "
-    "„Speichern und Lieferschein erstellen“."
-)
-ORDER_PANEL_SECTIONS = (
-    "Kunde und Lieferdatum",
-    "Artikel (Vollgut)",
-    "↩ Leergut zurück",
-)
-ORDER_HELP_TEXT = (
-    "Kunde und Lieferdatum: Kunde, Lieferdatum und Zeitfenster prüfen. Das Zeitfenster ist aus der letzten "
-    "Bestellung vorbelegt. Die Bestellnummer wird vorgeschlagen und steht unter „Weitere Angaben“.\n\n"
-    "Artikel (Vollgut): was geliefert wird. Die letzten Mengen stehen schon da; Menge direkt in der Tabelle "
-    "ändern, weitere Artikel unten über „Artikel hinzufügen“. Preis und Pfand kommen aus dem Artikelstamm.\n\n"
-    "Leergut zurück: leere Kisten, die der Kunde zurückgibt. Je Pfandstufe nur die Anzahl eintippen – "
-    "das wird abgezogen. Meist erst, wenn der Lieferschein zurück ist.\n\n"
-    "Unten: Die Leiste mit Summe und „Bestellung speichern“ bleibt immer sichtbar (Strg+S speichert). "
-    "„Speichern und Lieferschein erstellen“ speichert und öffnet gleich den Lieferschein. "
-    "Frühere Bestellungen stehen im Kundenbereich."
-)
-ORDER_GUIDANCE_STEPS = (
-    "Kunde suchen und letzte Mengen als Vorlage sehen.",
-    "Neue Mengen und Artikel erfassen, Leergut getrennt darunter.",
-    "Bestellung speichern und danach den Lieferschein erstellen.",
-)
-ORDER_CONTEXT_ACTIONS = {
-    "open": "Bestellung öffnen",
-    "copy": "Als neue Bestellung kopieren",
-    "create_delivery_note": "Lieferschein erstellen",
-    "create_invoice": "Rechnung erstellen",
-    "archive": "Bestellung archivieren",
-}
-DATE_FIELD_WIDGETS = ("delivery_date",)
-
-
-@dataclass(frozen=True, slots=True)
-class PreviousOrderSuggestionRow:
-    product_id: int | None
-    source_product_name: str
-    product_name: str | None
-    last_quantity: int
-    excel_price_cents: int
-    excel_deposit_cents: int
-    current_price_cents: int
-    current_deposit_cents: int
-    price_decision: str = "letzte_bestellung"
-    price_differs_from_central: bool = False
-    needs_review: bool = False
-    price_is_override: bool = False
 
 
 class OrderPanel(QWidget):
@@ -261,6 +201,7 @@ class OrderPanel(QWidget):
             self.order_lines_table.setColumnWidth(column, width)
         self.order_lines_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.order_lines_table.verticalHeader().setVisible(False)
+        configure_excel_typing(self.order_lines_table, {1, 2, 3})
         # Leergut getrennt vom Vollgut: je Pfandstufe eine Zeile, nur Anzahl eintippen.
         self.leergut = LeergutErfassung()
         self.deposit_returns_table = self.leergut.table
@@ -1121,23 +1062,7 @@ class OrderPanel(QWidget):
         return ask_overwrite_foreign_change(self, "Diese Bestellung", fields)
 
     def confirm_automation_warnings(self, warnings) -> bool:
-        grouped = {
-            "Blocker": [warning for warning in warnings if getattr(warning, "severity", "") == "error"],
-            "Warnungen": [warning for warning in warnings if getattr(warning, "severity", "warning") == "warning"],
-            "Hinweise": [
-                warning
-                for warning in warnings
-                if getattr(warning, "severity", "") not in {"error", "warning"}
-            ],
-        }
-        message = "Prüfung vor dem Speichern:\n\n"
-        for title, entries in grouped.items():
-            if not entries:
-                continue
-            message += f"{title}:\n"
-            message += "\n".join(f"- {warning.message}" for warning in entries)
-            message += "\n\n"
-        message += "\n\nTrotzdem speichern?"
+        message = format_automation_warnings(warnings)
         answer = QMessageBox.question(
             self,
             "Bestellung prüfen",
@@ -1558,33 +1483,33 @@ class OrderPanel(QWidget):
 
     def _invalid_table_rows(self) -> list[str]:
         """Zeilen, die beim Speichern sonst still wegfallen oder abbrechen wuerden."""
-        problems = []
+        rows = []
         for row in range(self.order_lines_table.rowCount()):
             product_item = self.order_lines_table.item(row, 0)
             name = product_item.text().strip() if product_item is not None else ""
-            label = name or f"Zeile {row + 1}"
-            if not name:
-                problems.append(f"{label}: kein Artikel eingetragen.")
-                continue
-            if (product_item.data(Qt.ItemDataRole.UserRole) or self._product_id_for_name(name)) is None:
-                problems.append(f"{label}: Artikel ist nicht in der Artikelliste. Bitte neu auswählen.")
-            quantity_item = self.order_lines_table.item(row, 1)
-            if quantity_item is not None and not self._is_quantity(quantity_item.text(), allow_zero=True):
-                problems.append(f"{label}: Menge \"{quantity_item.text()}\" ist keine ganze Zahl.")
-            for column, field in ((2, "Preis"), (3, "Pfand")):
-                item = self.order_lines_table.item(row, column)
-                try:
-                    self._parse_euro_cents(item.text() if item is not None else "")
-                except ValueError:
-                    problems.append(f"{label}: {field} \"{item.text()}\" ist kein gültiger Betrag.")
-        return problems
+            product_id = (
+                (product_item.data(Qt.ItemDataRole.UserRole) or self._product_id_for_name(name))
+                if product_item is not None and name
+                else None
+            )
+            qty_item = self.order_lines_table.item(row, 1)
+            price_item = self.order_lines_table.item(row, 2)
+            deposit_item = self.order_lines_table.item(row, 3)
+            rows.append(
+                (
+                    row,
+                    name,
+                    product_id,
+                    qty_item.text() if qty_item is not None else None,
+                    price_item.text() if price_item is not None else "",
+                    deposit_item.text() if deposit_item is not None else "",
+                )
+            )
+        return validate_order_table_rows(rows)
 
     @staticmethod
     def _is_quantity(text: str, *, allow_zero: bool) -> bool:
-        value = text.strip()
-        if not value.isdigit():
-            return False
-        return allow_zero or int(value) > 0
+        return is_quantity(text, allow_zero=allow_zero)
 
     def _order_lines_from_table(self) -> list[OrderLineCreate]:
         order_lines = []

@@ -6,6 +6,7 @@ als Entwurf: Empfaenger, Betreff, Text und die Rechnungs-PDF stehen schon drin, 
 Sachbearbeiter prueft und klickt selbst auf Senden.
 """
 
+from dataclasses import dataclass, field
 from datetime import date
 from email.message import EmailMessage
 from pathlib import Path
@@ -85,3 +86,41 @@ def rechnungsmail_entwurf(
     log_document_event(session, document.id, "mail_entwurf", empfaenger)
     session.commit()
     return target
+
+
+@dataclass(slots=True)
+class SammelMailErgebnis:
+    erstellt: list[Path] = field(default_factory=list)
+    ohne_mail: list[str] = field(default_factory=list)
+    fehler: list[str] = field(default_factory=list)
+
+
+def sammel_rechnungsmail_entwuerfe(
+    session: Session,
+    document_ids: list[int],
+    ziel_ordner: Path = MAIL_ORDNER,
+    datev_upload_dir: Path | None = None,
+) -> SammelMailErgebnis:
+    """Erstellt fuer mehrere Rechnungen/Gutschriften jeweils einen .eml-Entwurf mit PDF-Anhang."""
+    ergebnis = SammelMailErgebnis()
+    for document_id in document_ids:
+        document = session.get(Document, document_id)
+        if document is None or document.document_type not in RECHNUNGSARTIG:
+            continue
+        customer = document.customer
+        empfaenger = rechnungsmail_empfaenger(customer.invoice_email, customer.contact_email) if customer else None
+        if empfaenger is None:
+            ergebnis.ohne_mail.append(f"{document.document_number} ({document.customer_name or (customer.name if customer else '')})")
+            continue
+        try:
+            path = rechnungsmail_entwurf(
+                session,
+                document.id,
+                ziel_ordner=ziel_ordner,
+                datev_upload_dir=datev_upload_dir,
+            )
+            ergebnis.erstellt.append(path)
+        except Exception as error:  # noqa: BLE001 - einzelne Fehler brechen den Stapel nicht ab
+            session.rollback()
+            ergebnis.fehler.append(f"{document.document_number}: {error}")
+    return ergebnis

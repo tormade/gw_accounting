@@ -1,25 +1,23 @@
+import os
 from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 from openpyxl import load_workbook
 
+from ..adapter.beleg_ausgabe import DateiBelegAusgabe
 from .file_service import locked_file_message
 from ..kern.regeln.leergut import pfandstufen_fuer_beleg
 from ..kern.regeln.rechnungsbezug import Rechnungsbezug, belegkopf_angaben
 from ..kern.regeln.lieferanschrift import abweichende_lieferanschrift, anschrift_auf_beleg, kopfhinweis
 from ..kern.regeln.zahlung import faelligkeitsdatum
 from ..models import DEFAULT_VAT_RATE_PERCENT, Document, DocumentLine
-from . import e_invoice_service
 from .company_profile_service import get_company_profile
-from .document_service import RECHNUNGSARTIGE_BELEGE, _latest_customer_excel, beleg_rechnungsbezug
+from .document_service import RECHNUNGSARTIGE_BELEGE, _latest_customer_excel, _temporary_path, beleg_rechnungsbezug
 from .excel_service import (
     FIRST_RETURN_ROW,
     MAX_RETURN_ROW,
-    build_delivery_note_workbook,
-    build_invoice_workbook,
 )
-from .pdf_service import build_document_pdf
 from .deposit_service import lieferschein_pfandstufen
 from .document_event_service import log_document_event
 from .girocode_service import girocode_konto
@@ -107,6 +105,13 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str, e
         if invoice is not None:
             bezug = (invoice.document_number, invoice.document_date or invoice.delivery_date)
 
+    pfand_vordruck = (
+        pfandstufen_fuer_beleg(lieferschein_pfandstufen(session), [item["deposit_cents"] for item in line_items])
+        if document.document_type in {"Lieferschein", "Rechnung"}
+        else ()
+    )
+    ausgabe = DateiBelegAusgabe()
+
     if asset == "pdf":
         rechnungsartig = document.document_type in RECHNUNGSARTIGE_BELEGE
         rechnungsbezug = beleg_rechnungsbezug(document) if rechnungsartig else None
@@ -116,56 +121,41 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str, e
             document.customer_order_reference,
             document.commission_number,
         )
-        e_rechnung_folgt = rechnungsartig and is_e_invoice_enabled(session)
-        build_document_pdf(
-            Path(document.pdf_path),
-            document.document_type,
-            customer_name,
-            document.document_number,
-            line_items,
-            deposit_returns=deposit_returns,
-            document_date=document_date,
-            delivery_date=document.delivery_date,
-            customer_address=anschrift_auf_beleg(document.document_type, customer_address, delivery_address),
-            delivery_fee_enabled=bool(document.delivery_fee_enabled),
-            delivery_fee_cents=document.delivery_fee_cents,
-            note_text=kopfhinweis(document.document_type, customer_address, delivery_address, document.delivery_comment),
-            footer_text=document.footer_text,
-            embed_fonts=e_rechnung_folgt,
-            girocode_konto=girocode_konto(session, document.document_type, payment_method),
-            deposit_stages=(
-                pfandstufen_fuer_beleg(lieferschein_pfandstufen(session), [item["deposit_cents"] for item in line_items])
-                if document.document_type in {"Lieferschein", "Rechnung"}
-                else ()
-            ),
-            rechnungsbezug=rechnungsbezug,
-            kopfangaben=kopfangaben,
-            preise_netto=bool(document.prices_net),
-        )
-        if e_rechnung_folgt:
-            e_invoice_service.build_and_embed_invoice(
-                Path(document.pdf_path),
-                belegnummer=document.document_number,
+        company_profile = get_company_profile(session) if (rechnungsartig and is_e_invoice_enabled(session)) else None
+        final_path = Path(document.pdf_path)
+        temp_path = _temporary_path(final_path)
+        try:
+            ausgabe.schreibe_pdf(
+                temp_path,
+                document.document_type,
+                customer_name,
+                document.document_number,
+                line_items,
                 belegdatum=document_date or "ohne-datum",
-                faelligkeitsdatum=due_date,
-                kundenname=customer_name,
-                kundenadresse=customer_address,
-                positionen=line_items,
                 pfand_rueckgaben=deposit_returns,
+                kundenadresse=anschrift_auf_beleg(document.document_type, customer_address, delivery_address),
                 lieferpauschale_aktiv=bool(document.delivery_fee_enabled),
                 lieferpauschale_cents=document.delivery_fee_cents,
-                company_profile=get_company_profile(session),
-                type_code=(
-                    e_invoice_service.CREDIT_NOTE_TYPE_CODE
-                    if document.document_type == "Gutschrift"
-                    else e_invoice_service.INVOICE_TYPE_CODE
+                lieferhinweis=kopfhinweis(
+                    document.document_type, customer_address, delivery_address, document.delivery_comment
                 ),
+                fusstext=document.footer_text,
+                company_profile=company_profile,
+                faelligkeitsdatum=due_date,
                 bezug=bezug,
                 zahlart=payment_method,
                 lieferdatum=document.delivery_date,
+                girocode_konto=girocode_konto(session, document.document_type, payment_method),
+                pfand_vordruck=pfand_vordruck,
                 rechnungsbezug=rechnungsbezug,
+                kopfangaben=kopfangaben,
                 preise_netto=bool(document.prices_net),
             )
+            if temp_path.exists():
+                os.replace(temp_path, final_path)
+        except Exception:
+            temp_path.unlink(missing_ok=True)
+            raise
         log_document_event(session, document.id, event, "PDF")
         session.commit()
         return document
@@ -175,37 +165,29 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str, e
         Path(document.customer.folder_path),
         exclude_path=excel_path,
     )
-    if document.document_type in {"Rechnung", "Gutschrift"}:
-        build_invoice_workbook(
-            excel_path,
+    temp_path = _temporary_path(excel_path)
+    try:
+        ausgabe.schreibe_excel(
+            temp_path,
+            document.document_type,
             customer_name,
             document.document_number,
             line_items,
-            document_date=document_date,
-            deposit_returns=deposit_returns,
-            delivery_fee_enabled=bool(document.delivery_fee_enabled),
-            delivery_fee_cents=document.delivery_fee_cents,
-            invoice_footer_text=document.footer_text,
-            source_workbook_path=source_workbook_path,
-            document_title=document.document_type,
+            belegdatum=(document_date if document.document_type in RECHNUNGSARTIGE_BELEGE else document.delivery_date) or "",
+            pfand_rueckgaben=deposit_returns,
+            lieferpauschale_aktiv=bool(document.delivery_fee_enabled),
+            lieferpauschale_cents=document.delivery_fee_cents,
+            lieferhinweis=document.delivery_comment,
+            fusstext=document.footer_text,
+            vorlage=source_workbook_path,
+            pfand_vordruck=pfand_vordruck,
             preise_netto=bool(document.prices_net),
         )
-    else:
-        build_delivery_note_workbook(
-            excel_path,
-            customer_name,
-            document.document_number,
-            line_items,
-            document_date=document.delivery_date,
-            deposit_returns=deposit_returns,
-            delivery_fee_enabled=bool(document.delivery_fee_enabled),
-            delivery_fee_cents=document.delivery_fee_cents,
-            delivery_comment=document.delivery_comment,
-            footer_text=document.footer_text,
-            source_workbook_path=source_workbook_path,
-            deposit_stages=lieferschein_pfandstufen(session),
-            preise_netto=bool(document.prices_net),
-        )
+        if temp_path.exists():
+            os.replace(temp_path, excel_path)
+    except Exception:
+        temp_path.unlink(missing_ok=True)
+        raise
     log_document_event(session, document.id, event, "Excel")
     session.commit()
     return document
@@ -228,9 +210,10 @@ def _content_from_snapshot(document: Document) -> tuple[list[dict], list[dict]] 
             "vat_rate_percent": line.vat_rate_percent,
             "note": line.note,
             "is_heading": line.line_type == "heading",
+            "is_surcharge": line.line_type == "surcharge",
         }
         for line in document.lines
-        if line.line_type in {"position", "heading"}
+        if line.line_type in {"position", "heading", "surcharge"}
     ]
     deposit_returns = [
         {

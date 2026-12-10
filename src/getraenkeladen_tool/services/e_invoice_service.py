@@ -101,6 +101,7 @@ def build_invoice_xml(
                 position["unit_price_cents"],
                 position.get("deposit_cents", 0),
                 position.get("vat_rate_percent", DEFAULT_VAT_RATE_PERCENT) / 100,
+                ist_zuschlag=bool(position.get("is_surcharge")),
             )
             for position in positionen
         ],

@@ -79,6 +79,9 @@ class CustomerFolderCustomerData:
     delivery_notes: str | None
     next_contact_date: str | None = None
     rhythm_weeks: int | None = None
+    abo_active: bool = False
+    self_reporting: bool = False
+    pause_until: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +137,9 @@ def _load_customer_context_in_background(session_factory, customer_id: int) -> C
                 delivery_notes=customer.delivery_notes,
                 next_contact_date=customer.next_contact_date,
                 rhythm_weeks=effective_rhythm_weeks(session, customer),
+                abo_active=bool(customer.abo_active),
+                self_reporting=bool(customer.self_reporting),
+                pause_until=customer.pause_until,
             ),
             folder_path=snapshot.folder_path,
             folder_exists=snapshot.folder_exists,
@@ -658,6 +664,9 @@ class CustomerFolderPanel(QWidget):
             follow_up.append("Abo")
         if getattr(customer, "self_reporting", False):
             follow_up.append("meldet sich selbst")
+        pause_until = getattr(customer, "pause_until", None)
+        if pause_until:
+            follow_up.append(f"pausiert bis {to_display_date(pause_until)}")
         self.customer_follow_up_label.setText(" · ".join(follow_up) or LEER)
         document_count = getattr(snapshot, "documents_count", len(getattr(snapshot, "documents", [])))
         self.customer_documents_label.setText(

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .components.flow_layout import FlowLayout
 from .components.format import euro
 from .components.data_table import DataTable, configure_columns
 from ..services.customer_service import list_active_customers
@@ -35,9 +36,13 @@ from .contact_dialog import ask_contact_result
 from .file_open import open_in_file_manager
 from ..services.daily_print_service import build_daily_print
 from ..services.pruef_service import RUECKLAUF_NACH_TAGEN, heute_zu_klaeren
+from ..services.sammellieferschein_service import sammel_lieferschein_vorschau, sammel_lieferscheine_erstellen
+from ..services.settings_service import get_auto_outputs
+from .background_task import run_with_progress
 from .customer_search_items import customer_search_items
 from .date_input import to_display_date
 from .layouts import bind_table_height, ContentSurface, MetricTile, PageHeader, SelectionHint, set_button_role
+from .sammellieferschein_dialog import SammelLieferscheinDialog
 from .searchable_select import SearchableSelect
 
 
@@ -203,15 +208,25 @@ class WorkStartPanel(QWidget):
             column.addWidget(table)
             column.addWidget(empty)
             if table is self.today_deliveries_table:
-                # Tagesdruck: Ladeliste + alle Lieferscheine von heute in einem PDF.
+                # Morgen-Stapel + Tagesdruck: fehlende Lieferscheine gesammelt anlegen, dann drucken.
+                self.create_today_delivery_notes_button = QPushButton("Lieferscheine für heute …")
+                self.create_today_delivery_notes_button.setToolTip(
+                    "Für alle noch offenen Bestellungen von heute gesammelt Lieferscheine erstellen."
+                )
+                set_button_role(self.create_today_delivery_notes_button, "secondary")
+                self.create_today_delivery_notes_button.setEnabled(False)
+                self.create_today_delivery_notes_button.clicked.connect(
+                    lambda _checked=False: self.create_today_delivery_notes()
+                )
                 self.print_today_button = QPushButton(f"{begriffe.TAGESDRUCK} heute")
                 self.print_today_button.setToolTip("Ladeliste und alle Lieferscheine von heute als ein PDF.")
                 set_button_role(self.print_today_button, "secondary")
                 self.print_today_button.clicked.connect(lambda _checked=False: self.print_today())
-                print_row = QHBoxLayout()
-                print_row.addStretch()
-                print_row.addWidget(self.print_today_button)
-                column.addLayout(print_row)
+                print_buttons = QWidget()
+                print_flow = FlowLayout(print_buttons)
+                print_flow.addWidget(self.create_today_delivery_notes_button)
+                print_flow.addWidget(self.print_today_button)
+                column.addWidget(print_buttons)
             if table is self.today_contacts_table:
                 # Odoo "Erledigt und naechste planen": Ergebnis eintragen, Wiedervorlage folgt.
                 self.call_done_button = QPushButton("Anruf erledigt")
@@ -338,6 +353,8 @@ class WorkStartPanel(QWidget):
                 for order in orders
             ],
         )
+        has_missing_notes = any(order.status == status_regeln.GEPLANT for order in orders)
+        self.create_today_delivery_notes_button.setEnabled(has_missing_notes)
         self._fill_compact_table(
             self.today_contacts_table,
             self.today_contacts_empty,
@@ -458,20 +475,85 @@ class WorkStartPanel(QWidget):
                 session.close()
             self._is_refreshing = False
 
+    def create_today_delivery_notes(self) -> None:
+        if self.session_factory is None:
+            return
+        today = date.today().isoformat()
+        session = self.session_factory()
+        try:
+            proposals = sammel_lieferschein_vorschau(session, today)
+        finally:
+            session.close()
+        if not proposals:
+            report(self, "Für heute sind keine offenen Bestellungen ohne Lieferschein vorhanden.", "info")
+            return
+        choice = self.confirm_today_delivery_notes(proposals, today)
+        if choice is None:
+            return
+        selected, open_print = choice
+        if not selected:
+            return
+
+        def _run() -> list[str]:
+            work_session = self.session_factory()
+            try:
+                assets = get_auto_outputs(work_session, "Lieferschein")
+                created = sammel_lieferscheine_erstellen(work_session, selected, assets)
+                return [doc.document_number for doc in created]
+            finally:
+                work_session.close()
+
+        try:
+            numbers = run_with_progress(
+                self,
+                f"Erstelle {len(selected)} Lieferscheine …",
+                _run,
+                title="Lieferscheine erstellen",
+            )
+        except Exception as error:  # noqa: BLE001
+            report(self, f"Lieferscheine konnten nicht erstellt werden: {error}", "error")
+            return
+        if numbers:
+            summary = (
+                f"{len(numbers)} Lieferscheine erstellt: {numbers[0]} bis {numbers[-1]}."
+                if len(numbers) > 1
+                else f"Lieferschein {numbers[0]} erstellt."
+            )
+            report(self, summary)
+        self.refresh()
+        if open_print and numbers:
+            self.print_today()
+
+    def confirm_today_delivery_notes(self, proposals, target_date: str):
+        dialog = SammelLieferscheinDialog(self, proposals, target_date)
+        if dialog.exec() != dialog.DialogCode.Accepted:
+            return None
+        return dialog.selected_proposals(), dialog.wants_daily_print()
+
     def print_today(self) -> None:
         if self.session_factory is None:
             return
-        session = self.session_factory()
+
+        def _run() -> Path:
+            session = self.session_factory()
+            try:
+                return build_daily_print(session, date.today().isoformat(), self.daily_print_dir)
+            finally:
+                session.close()
+
         try:
-            path = build_daily_print(session, date.today().isoformat(), self.daily_print_dir)
+            path = run_with_progress(
+                self,
+                "Tagesdruck (Ladeliste + Lieferscheine) wird erstellt …",
+                _run,
+                title="Tagesdruck",
+            )
         except ValueError as error:
             report(self, str(error), "info")
             return
         except Exception as error:  # noqa: BLE001 - Meldung statt Absturz
             report(self, f"Tagesdruck nicht möglich: {error}", "error")
             return
-        finally:
-            session.close()
         if not open_in_file_manager(path):
             report(self, f"Tagesdruck gespeichert: {path}", "info")
 

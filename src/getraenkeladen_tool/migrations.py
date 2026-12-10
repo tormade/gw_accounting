@@ -472,6 +472,56 @@ def _add_columns(connection, table: str, columns: dict[str, str]) -> None:
             connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {definition}"))
 
 
+def migration_20_adresse_und_aboschutz(connection) -> None:
+    """Strukturierte Adressfelder (Strasse/PLZ/Ort), Urlaubspause, Abo-Wochentag und feste Abo-Vorlage."""
+    from .kern.regeln.adresse import zerlege_adresse
+
+    _add_columns(
+        connection,
+        "customers",
+        {
+            "street": "VARCHAR(200)",
+            "postal_code": "VARCHAR(20)",
+            "city": "VARCHAR(120)",
+            "pause_until": "VARCHAR(20)",
+            "abo_weekday": "INTEGER",
+        },
+    )
+    tables = set(inspect(connection).get_table_names())
+    if "customers" in tables:
+        customer_columns = {column["name"] for column in inspect(connection).get_columns("customers")}
+        if "address" in customer_columns:
+            rows = connection.execute(
+                text(
+                    "SELECT id, address FROM customers "
+                    "WHERE address IS NOT NULL AND address != '' "
+                    "AND (street IS NULL OR street = '') AND (postal_code IS NULL OR postal_code = '') "
+                    "AND (city IS NULL OR city = '')"
+                )
+            ).fetchall()
+            for customer_id, address in rows:
+                street, postal_code, city = zerlege_adresse(address)
+                connection.execute(
+                    text(
+                        "UPDATE customers SET street = :street, postal_code = :postal_code, city = :city "
+                        "WHERE id = :customer_id"
+                    ),
+                    {"street": street, "postal_code": postal_code, "city": city, "customer_id": customer_id},
+                )
+    connection.execute(
+        text(
+            "CREATE TABLE IF NOT EXISTS customer_abo_items ("
+            "id INTEGER NOT NULL PRIMARY KEY, "
+            "customer_id INTEGER NOT NULL REFERENCES customers(id), "
+            "product_id INTEGER REFERENCES products(id), "
+            "product_name VARCHAR(200) NOT NULL, "
+            "quantity INTEGER NOT NULL DEFAULT 1, "
+            "sort_order INTEGER NOT NULL DEFAULT 0"
+            ")"
+        )
+    )
+
+
 MIGRATIONS = (
     migration_1_bisherige_spalten,
     migration_2_eindeutige_nummern,
@@ -492,6 +542,7 @@ MIGRATIONS = (
     migration_17_lieferanschrift,
     migration_18_winklmeier_feedback,
     migration_19_ein_feld_lieferhinweise,
+    migration_20_adresse_und_aboschutz,
 )
 
 

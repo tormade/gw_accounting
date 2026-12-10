@@ -319,12 +319,14 @@ def test_regenerating_keeps_the_individual_delivery_fee(session, tmp_path, monke
     )
     invoice = create_order_invoice(session, order.id, "RE-FEE", delivery_fee_enabled=True, delivery_fee_cents=500)
 
+    from getraenkeladen_tool.adapter import beleg_ausgabe
+
     captured = {}
     monkeypatch.setattr(
-        document_archive_service, "build_document_pdf", lambda *args, **kwargs: captured.setdefault("pdf", kwargs)
+        beleg_ausgabe, "build_document_pdf", lambda *args, **kwargs: captured.setdefault("pdf", kwargs)
     )
     monkeypatch.setattr(
-        document_archive_service, "build_invoice_workbook", lambda *args, **kwargs: captured.setdefault("excel", kwargs)
+        beleg_ausgabe, "build_invoice_workbook", lambda *args, **kwargs: captured.setdefault("excel", kwargs)
     )
     document_archive_service.regenerate_document_asset(session, invoice.id, "pdf")
     document_archive_service.regenerate_document_asset(session, invoice.id, "excel")

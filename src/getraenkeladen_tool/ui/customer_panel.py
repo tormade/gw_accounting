@@ -1,5 +1,6 @@
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDoubleSpinBox,
     QTabBar,
     QFileDialog,
@@ -44,7 +45,14 @@ from .components.choice_field import ChoiceField
 from .components.list_export import export_list_button
 from .components.object_card import CardSection
 from .components.flow_layout import FlowLayout
+from ..kern.regeln.adresse import fasse_adresse_zusammen, zerlege_adresse
 from ..kern.regeln.konflikt import geaenderte_felder
+from ..services.abo_service import (
+    ABO_WEEKDAY_LABELS,
+    copy_last_order_to_abo_items,
+    list_abo_items,
+    save_abo_items,
+)
 from .layouts import AdaptiveStack, ask_overwrite_foreign_change, ask_unsaved_changes, bind_table_height, ContentSurface, PageHeader, WorkspaceCard, configure_form_layout, set_button_role, set_equal_button_widths
 
 
@@ -123,6 +131,17 @@ class CustomerPanel(QWidget):
         self.folder_path.setPlaceholderText("leer lassen = Kunden/<Name> im Ablageordner")
         self.folder_path.setMinimumWidth(0)
         self.address = QLineEdit()
+        self._syncing_address = False
+        self.street = QLineEdit()
+        self.street.setPlaceholderText("Straße und Hausnummer")
+        self.postal_code = QLineEdit()
+        self.postal_code.setPlaceholderText("PLZ")
+        self.postal_code.setMaximumWidth(95)
+        self.city = QLineEdit()
+        self.city.setPlaceholderText("Ort")
+        self.address.textChanged.connect(self._on_address_text_changed)
+        for field in (self.street, self.postal_code, self.city):
+            field.textChanged.connect(self._on_structured_address_changed)
         self.next_contact_date = DateInput()
         self.delivery_notes = QLineEdit()
         self.delivery_notes.setPlaceholderText("wird auf den Lieferschein gedruckt, z. B. 7.30-16 Uhr, Kellerabgang links")
@@ -185,6 +204,21 @@ class CustomerPanel(QWidget):
         self.abo_active = QCheckBox("Abo – im Rhythmus liefern, Bestellung wird vorbereitet")
         self.abo_note = QLineEdit()
         self.abo_note.setPlaceholderText("z. B. alle 2 Wochen 4 Kisten Adelholzener")
+        self.pause_until = DateInput()
+        self.abo_weekday = QComboBox()
+        self.abo_weekday.addItem("kein fester Tag", None)
+        for idx, day_name in enumerate(ABO_WEEKDAY_LABELS):
+            self.abo_weekday.addItem(day_name, idx)
+        self.abo_template_label = QLabel("Keine feste Abo-Vorlage gespeichert (es gilt die letzte Bestellung).")
+        self.abo_template_label.setObjectName("muted")
+        self.abo_template_label.setWordWrap(True)
+        self.copy_abo_template_button = QPushButton("Letzte Bestellung als feste Abo-Vorlage speichern")
+        set_button_role(self.copy_abo_template_button, "secondary")
+        self.copy_abo_template_button.clicked.connect(self.save_last_order_as_abo_template)
+        self.clear_abo_template_button = QPushButton("Abo-Vorlage löschen")
+        set_button_role(self.clear_abo_template_button, "quiet")
+        self.clear_abo_template_button.clicked.connect(self.clear_abo_template)
+        self.clear_abo_template_button.setVisible(False)
         self.status_label = QLabel("Noch kein Kunde gespeichert.")
         self.status_label.setObjectName("muted")
         self.customers_table = DataTable(0, len(CUSTOMER_COLUMNS))
@@ -230,7 +264,12 @@ class CustomerPanel(QWidget):
         form.addRow("Kunde", self.customer_name)
         form.addRow("Kundennummer", self.customer_number)
         form.addRow("Kundenordner", self._folder_row())
-        form.addRow("Adresse", self.address)
+        address_row = QHBoxLayout()
+        address_row.setSpacing(6)
+        address_row.addWidget(self.street, 3)
+        address_row.addWidget(self.postal_code, 1)
+        address_row.addWidget(self.city, 2)
+        form.addRow("Adresse", address_row)
         # Telefon und Zahlart braucht man fast immer (Zahlart steuert jede Rechnung) -
         # nicht im zugeklappten Bereich verstecken (Bedienbarkeits-Test 2026-10-17, B6).
         form.addRow("Telefon", self.phone)
@@ -276,6 +315,18 @@ class CustomerPanel(QWidget):
         additional_details_form.addRow("Interne Notizen", self.internal_notes)
         additional_details_form.addRow("Priorität", self.priority)
         additional_details_form.addRow("Abo", self.abo_note)
+        additional_details_form.addRow("Abo-Liefertag", self.abo_weekday)
+        additional_details_form.addRow("Urlaub / Pause bis", self.pause_until)
+        abo_template_box = QVBoxLayout()
+        abo_template_box.setSpacing(4)
+        abo_template_box.addWidget(self.abo_template_label)
+        abo_template_buttons = QHBoxLayout()
+        abo_template_buttons.setSpacing(8)
+        abo_template_buttons.addWidget(self.copy_abo_template_button)
+        abo_template_buttons.addWidget(self.clear_abo_template_button)
+        abo_template_buttons.addStretch()
+        abo_template_box.addLayout(abo_template_buttons)
+        additional_details_form.addRow("Feste Abo-Vorlage", abo_template_box)
         invoice_reference_title = QLabel("Angaben auf der Rechnung (E-Rechnung)")
         invoice_reference_title.setObjectName("cardSectionTitle")
         additional_details_form.addRow(invoice_reference_title)
@@ -555,7 +606,7 @@ class CustomerPanel(QWidget):
             self.customer_name.setText(customer.name)
             self.customer_number.setText(customer.customer_number or "")
             self.folder_path.setText(customer.folder_path)
-            self.address.setText(customer.address or "")
+            self._set_address_fields(customer.address, customer.street, customer.postal_code, customer.city)
             self.phone.setText(customer.phone or "")
             self.contact_name.setText(customer.contact_name or "")
             self.contact_email.setText(customer.contact_email or "")
@@ -577,6 +628,9 @@ class CustomerPanel(QWidget):
             self.order_hint.setText(customer.order_hint or "")
             self.self_reporting.setChecked(bool(customer.self_reporting))
             self.abo_active.setChecked(bool(customer.abo_active))
+            self.pause_until.set_iso_date(customer.pause_until)
+            self._set_abo_weekday(customer.abo_weekday)
+            self._refresh_abo_template_label(session, customer.id)
             self._set_additional_details_expanded(self._has_additional_details(customer))
             self.loaded_form_snapshot = self._snapshot_from_customer(customer)
             self.loaded_record_state = self.loaded_form_snapshot
@@ -706,6 +760,9 @@ class CustomerPanel(QWidget):
             customer_number=self.customer_number.text().strip() or None,
             folder_path=self.folder_path.text().strip(),
             address=self.address.text().strip() or None,
+            street=self.street.text().strip() or None,
+            postal_code=self.postal_code.text().strip() or None,
+            city=self.city.text().strip() or None,
             phone=self.phone.text().strip() or None,
             contact_name=self.contact_name.text().strip() or None,
             contact_email=self.contact_email.text().strip() or None,
@@ -732,6 +789,8 @@ class CustomerPanel(QWidget):
             order_hint=self.order_hint.text().strip() or None,
             self_reporting=self.self_reporting.isChecked(),
             abo_active=self.abo_active.isChecked(),
+            pause_until=self.pause_until.iso_date() or None,
+            abo_weekday=self.abo_weekday.currentData(),
         )
 
     def confirm_possible_duplicate(self, names: list[str]) -> bool:
@@ -762,7 +821,7 @@ class CustomerPanel(QWidget):
         self.customer_name.clear()
         self.customer_number.setText(self._suggested_customer_number())
         self.folder_path.clear()
-        self.address.clear()
+        self._set_address_fields(None, None, None, None)
         self.phone.clear()
         self.contact_name.clear()
         self.contact_email.clear()
@@ -784,6 +843,11 @@ class CustomerPanel(QWidget):
         self.order_hint.clear()
         self.self_reporting.setChecked(False)
         self.abo_active.setChecked(False)
+        self.pause_until.set_iso_date(None)
+        self._set_abo_weekday(None)
+        self.abo_template_label.setText("Feste Abo-Vorlage kann nach dem Speichern aus einer Bestellung übernommen werden.")
+        self.copy_abo_template_button.setEnabled(False)
+        self.clear_abo_template_button.setVisible(False)
         self._set_additional_details_expanded(False)
         self.loaded_form_snapshot = self._form_snapshot()
         self.loaded_record_state = None
@@ -887,6 +951,8 @@ class CustomerPanel(QWidget):
             "order_hint": self.order_hint.text(),
             "self_reporting": self.self_reporting.isChecked(),
             "abo_active": self.abo_active.isChecked(),
+            "pause_until": self.pause_until.iso_date(),
+            "abo_weekday": self.abo_weekday.currentData(),
             "additional_details_expanded": self.additional_details_button.isChecked(),
         }
 
@@ -923,6 +989,8 @@ class CustomerPanel(QWidget):
             "order_hint": customer.order_hint or "",
             "self_reporting": bool(customer.self_reporting),
             "abo_active": bool(customer.abo_active),
+            "pause_until": customer.pause_until or "",
+            "abo_weekday": customer.abo_weekday,
             "additional_details_expanded": self._has_additional_details(customer),
         }
 
@@ -958,6 +1026,8 @@ class CustomerPanel(QWidget):
         self.order_hint.setText(snapshot["order_hint"])
         self.self_reporting.setChecked(snapshot.get("self_reporting", False))
         self.abo_active.setChecked(snapshot.get("abo_active", False))
+        self.pause_until.set_iso_date(snapshot.get("pause_until") or None)
+        self._set_abo_weekday(snapshot.get("abo_weekday"))
         self._set_additional_details_expanded(snapshot["additional_details_expanded"])
 
     def _set_invoice_reference_fields(self, customer: Customer | None) -> None:
@@ -991,5 +1061,93 @@ class CustomerPanel(QWidget):
                 customer.prices_net,
                 customer.surcharge_cents,
                 customer.internal_notes,
+                customer.pause_until,
+                customer.abo_weekday is not None,
             )
         )
+
+    def _on_address_text_changed(self, text: str) -> None:
+        if self._syncing_address:
+            return
+        self._syncing_address = True
+        try:
+            street, postal_code, city = zerlege_adresse(text)
+            self.street.setText(street or "")
+            self.postal_code.setText(postal_code or "")
+            self.city.setText(city or "")
+        finally:
+            self._syncing_address = False
+
+    def _on_structured_address_changed(self, _text: str) -> None:
+        if self._syncing_address:
+            return
+        self._syncing_address = True
+        try:
+            combined = fasse_adresse_zusammen(self.street.text(), self.postal_code.text(), self.city.text())
+            self.address.setText(combined or "")
+        finally:
+            self._syncing_address = False
+
+    def _set_address_fields(
+        self,
+        address: str | None,
+        street: str | None,
+        postal_code: str | None,
+        city: str | None,
+    ) -> None:
+        self._syncing_address = True
+        try:
+            if not any((street, postal_code, city)) and address:
+                street, postal_code, city = zerlege_adresse(address)
+            self.street.setText(street or "")
+            self.postal_code.setText(postal_code or "")
+            self.city.setText(city or "")
+            combined = address or fasse_adresse_zusammen(street, postal_code, city) or ""
+            self.address.setText(combined)
+        finally:
+            self._syncing_address = False
+
+    def _set_abo_weekday(self, weekday: int | None) -> None:
+        index = self.abo_weekday.findData(weekday)
+        self.abo_weekday.setCurrentIndex(index if index >= 0 else 0)
+
+    def _refresh_abo_template_label(self, session, customer_id: int | None) -> None:
+        if customer_id is None:
+            self.abo_template_label.setText("Feste Abo-Vorlage kann nach dem Speichern übernommen werden.")
+            self.copy_abo_template_button.setEnabled(False)
+            self.clear_abo_template_button.setVisible(False)
+            return
+        self.copy_abo_template_button.setEnabled(True)
+        items = list_abo_items(session, customer_id)
+        if items:
+            summary = ", ".join(f"{item.quantity} × {item.product.name if item.product else item.product_name}" for item in items)
+            self.abo_template_label.setText(f"Aktiv: {summary}")
+            self.clear_abo_template_button.setVisible(True)
+        else:
+            self.abo_template_label.setText("Keine feste Abo-Vorlage gespeichert (es gilt die letzte Bestellung).")
+            self.clear_abo_template_button.setVisible(False)
+
+    def save_last_order_as_abo_template(self) -> None:
+        if self.session_factory is None or self.current_customer_id is None:
+            return
+        session = self.session_factory()
+        try:
+            items = copy_last_order_to_abo_items(session, self.current_customer_id)
+            self._refresh_abo_template_label(session, self.current_customer_id)
+            report(self, f"Feste Abo-Vorlage gespeichert ({len(items)} Artikel).")
+        except Exception as error:  # noqa: BLE001
+            session.rollback()
+            report(self, f"Abo-Vorlage nicht gespeichert: {error}", "error")
+        finally:
+            session.close()
+
+    def clear_abo_template(self) -> None:
+        if self.session_factory is None or self.current_customer_id is None:
+            return
+        session = self.session_factory()
+        try:
+            save_abo_items(session, self.current_customer_id, [])
+            self._refresh_abo_template_label(session, self.current_customer_id)
+            report(self, "Feste Abo-Vorlage entfernt – es gilt wieder die letzte Bestellung.", "info")
+        finally:
+            session.close()

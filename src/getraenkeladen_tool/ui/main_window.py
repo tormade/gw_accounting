@@ -3,7 +3,7 @@ from datetime import date, datetime
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QMargins, QRect, Qt, QTimer
+from PySide6.QtCore import QEvent, QMargins, QRect, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -32,6 +32,7 @@ from .management_home_panel import ManagementHomePanel
 from .theme import stylesheet_for_scale
 from ..services.workload_service import get_workload_summary
 from ..services.abo_service import abo_bestellungen_anlegen, faellige_abo_vorschlaege
+from ..services.arbeitsplatz_service import database_change_token
 from .abo_dialog import ask_abo_orders
 from ..models import Document
 from .cards.document_cards import DeliveryNoteCard, InvoiceCard
@@ -39,6 +40,7 @@ from .cards.order_card import OrderCard
 from .components.banner import ObjectBanner
 from .components.icons import app_icon
 from .components.message_bar import MessageBar, notify
+from .components.quick_search_dialog import QuickSearchDialog
 from .components.screen_fit import fit_to_screen, scrollable
 from .order_list_panel import OrderListPanel
 from .order_panel import OrderPanel
@@ -363,6 +365,14 @@ class MainWindow(QMainWindow):
         self._install_shortcuts()
         self.setWindowIcon(app_icon())
         self._connect_window_title()
+        # Mehrplatz-Live-Sync: prueft leise auf fremde Aenderungen (NAS / zweiter PC).
+        self._last_db_token = database_change_token(self.config.database_path if self.config is not None else None)
+        self._live_sync_timer = QTimer(self)
+        self._live_sync_timer.setInterval(15_000)
+        self._live_sync_timer.timeout.connect(self.check_external_database_changes)
+        app_instance = QApplication.instance()
+        if self.config is not None and (app_instance is None or app_instance.platformName() != "offscreen"):
+            self._live_sync_timer.start()
         self.setCentralWidget(root)
         # Erst jetzt gehoeren alle Seiten zum Fenster und werden gefunden.
         self._install_shortcut_hints()
@@ -438,6 +448,7 @@ class MainWindow(QMainWindow):
         self.shortcuts: list[QShortcut] = []
         bindings = [
             ("Ctrl+F", self.focus_search),
+            ("Ctrl+K", self.open_quick_search),
             ("Ctrl+N", self.new_in_current_area),
             ("Ctrl+S", self.save_in_current_editor),
         ]
@@ -492,8 +503,56 @@ class MainWindow(QMainWindow):
         if not self._update_wird_installiert and not self.confirm_leave_current_work():
             event.ignore()
             return
+        if hasattr(self, "_live_sync_timer"):
+            self._live_sync_timer.stop()
         self.create_exit_backup()
         super().closeEvent(event)
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt-API
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self.check_external_database_changes()
+
+    def _has_open_unsaved_editor(self) -> bool:
+        return bool(
+            (self.orders_workspace.currentWidget() is self.order_panel and self.order_panel.has_unsaved_order_changes())
+            or (self.management_workspace.currentWidget() is self.customer_panel and self.customer_panel.has_unsaved_changes())
+            or (self.management_workspace.currentWidget() is self.product_panel and self.product_panel.has_unsaved_changes())
+        )
+
+    def check_external_database_changes(self) -> bool:
+        """Prueft, ob ein anderer PC die Datenbank geaendert hat, und laedt die aktuelle Liste nach."""
+        if self.config is None:
+            return False
+        token = database_change_token(self.config.database_path)
+        if token is None or token == self._last_db_token:
+            return False
+        self._last_db_token = token
+        if self._has_open_unsaved_editor():
+            return False
+        self.refresh_current_tab(self.navigation.currentRow())
+        return True
+
+    def open_quick_search(self) -> None:
+        """Globale Schnellsuche (Strg+K): springt zu Kunde, Bestellung, Ruecklauf oder Beleg."""
+        if self.session_factory is None:
+            return
+        dialog = QuickSearchDialog(self, self.session_factory)
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.selected_hit is None:
+            return
+        self.navigate_to_quick_search_hit(dialog.selected_hit)
+
+    def navigate_to_quick_search_hit(self, hit) -> None:
+        if not self.confirm_leave_current_work():
+            return
+        if hit.kind == "customer":
+            self.open_customer_focus(hit.entity_id)
+        elif hit.kind == "order":
+            self.open_order_for_id(hit.entity_id)
+        elif hit.kind == "return_open":
+            self.open_return_for_order(hit.entity_id)
+        elif hit.kind in ("delivery_note", "invoice"):
+            self.open_document_card(hit.entity_id)
 
     def _zeige_neue_version(self, version: str) -> None:
         # Bleibt stehen: Nach 6 Sekunden war der Hinweis weg, bevor man ihn bemerkt hatte.

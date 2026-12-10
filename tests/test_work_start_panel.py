@@ -31,64 +31,26 @@ def test_work_start_does_not_open_a_customer_while_typing_a_unique_match():
     assert selected_customer_ids == [1]
 
 
-def test_work_start_panel_shows_customer_search_and_open_returns_tasks():
-    source = Path("src/getraenkeladen_tool/ui/work_start_panel.py").read_text(encoding="utf-8")
+def test_work_start_and_return_invoice_panels_expose_expected_controls():
+    from getraenkeladen_tool.kern.regeln import begriffe
+    from getraenkeladen_tool.ui.document_workflow_panel import InvoicePanel, ReturnInvoicePanel
+    from getraenkeladen_tool.ui.main_window import MainWindow
+    from getraenkeladen_tool.ui.work_start_panel import WorkStartPanel
 
-    assert "class WorkStartPanel" in source
-    assert "customer_search_requested = Signal()" in source
-    assert "customer_selected = Signal(int)" in source
-    assert "return_selected = Signal(int)" in source
-    assert "Bestellung aufnehmen" in source
-    assert 'SearchableSelect("Kundenname eingeben' in source
-    assert "begriffe.LIEFERSCHEINE_OHNE_RECHNUNG" in source
-    assert "Alle Lieferscheine sind berechnet." in source
-    assert "Bitte erst Kunden importieren oder unter Verwaltung anlegen." in source
-    assert "list_active_customers" in source
-    assert "list_open_delivery_returns" in source
+    _app()
+    panel = WorkStartPanel(session_factory=None)
+    assert panel.customer_search_button.text() == "Alle Kunden öffnen"
+    assert panel.returns_table.minimumWidth() == 320
 
+    return_panel = ReturnInvoicePanel(session_factory=None)
+    assert isinstance(return_panel, InvoicePanel)
+    assert return_panel.page_title == begriffe.RUECKLAUF_ABRECHNEN
+    assert return_panel.create_both_button.text() == begriffe.RECHNUNG_ERSTELLEN
+    assert return_panel.back_button.text() == "Zurück zur Übersicht"
 
-def test_work_start_panel_uses_compact_task_panels_without_card_stretch():
-    source = Path("src/getraenkeladen_tool/ui/work_start_panel.py").read_text(encoding="utf-8")
-
-    assert "WorkspaceCard" not in source
-    assert 'work_column.setObjectName("workStartColumn")' in source
-    assert "work_column.setMaximumWidth(980)" not in source
-    assert 'panel.setObjectName("workTaskPanel")' in source
-    assert "panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)" in source
-    assert "self.work_flow = QBoxLayout(QBoxLayout.Direction.TopToBottom)" in source
-    assert "QGridLayout" not in source
-    assert "self.customer_select.setMinimumWidth" not in source
-    assert "self.returns_table.setMinimumWidth(320)" in source
-    assert "self.open_return_button.setVisible(bool(items))" in source
-    assert 'self.customer_search_button.setObjectName("secondaryActionButton")' in source
-    assert 'QPushButton("Alle Kunden öffnen")' in source
-
-
-def test_main_window_opens_work_start_as_first_arbeiten_screen():
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert "from .work_start_panel import WorkStartPanel" in source
-    assert "self.work_start_panel = WorkStartPanel(session_factory=session_factory)" in source
-    assert "self.delivery_workspace = AdaptiveStack()" in source
-    assert 'tabs.addTab(self.work_start_panel, "Start")' not in source
-    assert "self.work_start_panel.customer_search_requested.connect(self.open_customer_folder_tab)" in source
-    assert "self.work_start_panel.customer_selected.connect(self.open_customer_focus)" in source
-    assert "self.work_start_panel.return_selected.connect(self.open_return_for_order)" in source
-    assert "self.return_invoice_panel = ReturnInvoicePanel(" in source
-    assert 'tabs.addTab(self.return_invoice_panel, "Rücklauf")' not in source
-    assert "def open_return_for_order" in source
-    assert "self.return_invoice_panel.select_order(order_id)" in source
-
-
-def test_return_invoice_panel_uses_return_language():
-    source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
-
-    assert "class ReturnInvoicePanel(InvoicePanel)" in source
-    assert "back_requested = Signal()" in source
-    assert "show_work_overview_button = True" in source
-    assert "Zurück zur Übersicht" in source
-    assert "page_title = begriffe.RUECKLAUF_ABRECHNEN" in source
-    assert "create_both_button_text = begriffe.RECHNUNG_ERSTELLEN" in source
+    window = MainWindow(session_factory=None)
+    assert isinstance(window.work_start_panel, WorkStartPanel)
+    assert isinstance(window.return_invoice_panel, ReturnInvoicePanel)
 
 
 def test_overview_shows_today_and_tiles_lead_to_filtered_lists(tmp_path):

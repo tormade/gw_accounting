@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QDialog,
     QHBoxLayout,
@@ -26,15 +27,18 @@ from .components.data_table import DataTable, configure_columns, connect_search_
 from .components.list_export import export_list_button
 from ..services.belegausgabe_service import beleg_ausgeben, file_state
 from ..services.daily_print_service import build_daily_print
+from ..services.rechnungsmail_service import MAIL_ORDNER, sammel_rechnungsmail_entwuerfe
 from ..services.sammelabrechnung_service import sammel_abrechnen, sammel_vorschau
 from ..services.settings_service import get_auto_outputs
 from ..services.tagesabschluss_service import tagesabschluss
+from .background_task import run_with_progress
 from .datenpflege_panel import PreviewDialog
 from .date_input import ask_date
 from ..services.document_archive_service import document_totals, list_documents_by_type, regenerate_document_asset
 from ..services.document_event_service import describe_event, list_document_events
 from ..services.order_service import latest_order_document_number
 from ..kern.regeln import begriffe
+from ..kern.regeln.scan import parse_lieferschein_scan
 from .components.message_bar import report
 from .components.screen_fit import fit_to_screen
 from .date_input import to_display_date
@@ -214,25 +218,47 @@ class DocumentArchivePanel(QWidget):
         self.document_filter.currentIndexChanged.connect(self.apply_search)
         self.document_table.itemSelectionChanged.connect(self.update_action_buttons)
         self.document_table.itemDoubleClicked.connect(lambda _item: self.request_card_for_selected())
-        connect_search_enter(self.search_field, self.document_table, self.request_card_for_selected)
+        connect_search_enter(self.search_field, self.document_table, self._open_from_search_enter)
         self.refresh_archive()
+
+    def _open_from_search_enter(self) -> None:
+        """Bei QR-Scan (GW-LS:...) sofort in den offenen Ruecklauf springen; sonst Karte oeffnen."""
+        scanned = parse_lieferschein_scan(self.search_field.text())
+        if scanned is not None:
+            row = self.document_table.currentRow()
+            is_open_return = bool(self.row_flags.get(row, {}).get("return_open"))
+            self.search_field.clear()
+            if is_open_return:
+                self.request_return_for_selected()
+                return
+        self.request_card_for_selected()
 
     def print_day(self) -> None:
         """Ladeliste + alle Lieferscheine eines Tages als ein PDF erzeugen und oeffnen."""
         target_date = self.ask_print_date()
         if not target_date or self.session_factory is None:
             return
-        session = self.session_factory()
+
+        def _run() -> Path:
+            session = self.session_factory()
+            try:
+                return build_daily_print(session, target_date, self.daily_print_dir)
+            finally:
+                session.close()
+
         try:
-            path = build_daily_print(session, target_date, self.daily_print_dir)
+            path = run_with_progress(
+                self,
+                f"Tagesdruck für {to_display_date(target_date)} wird erstellt …",
+                _run,
+                title="Tagesdruck",
+            )
         except ValueError as error:
             report(self, str(error), "info")
             return
         except Exception as error:  # noqa: BLE001 - Meldung statt Absturz
             report(self, f"Tagesdruck nicht möglich: {error}", "error")
             return
-        finally:
-            session.close()
         self._open_url(path, path.name)
         self.refresh_archive()
 
@@ -463,7 +489,9 @@ class DocumentArchivePanel(QWidget):
         return ", ".join(missing)
 
     def apply_search(self) -> None:
-        query = self.search_field.text().strip().lower()
+        raw_query = self.search_field.text().strip()
+        scanned = parse_lieferschein_scan(raw_query)
+        query = (scanned or raw_query).lower()
         filter_value = self.document_filter.currentData()
         table = self.document_table
         table.clearSelection()
@@ -625,28 +653,66 @@ class DocumentArchivePanel(QWidget):
         session = self.session_factory()
         try:
             preview = sammel_vorschau(session, ids)
-            if not any(entry.ok for entry in preview):
-                reasons = "; ".join(f"{entry.delivery_note_number}: {entry.reason}" for entry in preview)
-                report(self, f"Nichts abzurechnen – {reasons}", "info")
-                return
-            if not self.confirm_batch(preview, document_date):
-                return
-            invoices = sammel_abrechnen(
-                session,
-                preview,
-                document_date,
-                assets=get_auto_outputs(session, "Rechnung"),
-                datev_upload_dir=getattr(self, "datev_upload_dir", None),
-            )
-            numbers = [invoice.document_number for invoice in invoices]
-        except Exception as error:  # noqa: BLE001 - verstaendliche Meldung statt Absturz
-            session.rollback()
-            report(self, f"Abrechnung abgebrochen: {error}", "error")
-            return
         finally:
             session.close()
-        report(self, f"{len(numbers)} Rechnungen erstellt: {numbers[0]} bis {numbers[-1]}." if len(numbers) > 1
-               else f"Rechnung {numbers[0]} erstellt.")
+        if not any(entry.ok for entry in preview):
+            reasons = "; ".join(f"{entry.delivery_note_number}: {entry.reason}" for entry in preview)
+            report(self, f"Nichts abzurechnen – {reasons}", "info")
+            return
+        self._batch_create_mail_drafts = False
+        if not self.confirm_batch(preview, document_date):
+            return
+        create_mails = bool(getattr(self, "_batch_create_mail_drafts", False))
+        datev_dir = getattr(self, "datev_upload_dir", None)
+
+        def _run() -> tuple[list[str], int, int]:
+            work_session = self.session_factory()
+            try:
+                invoices = sammel_abrechnen(
+                    work_session,
+                    preview,
+                    document_date,
+                    assets=get_auto_outputs(work_session, "Rechnung"),
+                    datev_upload_dir=datev_dir,
+                )
+                numbers = [invoice.document_number for invoice in invoices]
+                mail_count = 0
+                mail_skipped = 0
+                if create_mails and invoices:
+                    mail_res = sammel_rechnungsmail_entwuerfe(
+                        work_session,
+                        [invoice.id for invoice in invoices],
+                        ziel_ordner=MAIL_ORDNER,
+                        datev_upload_dir=datev_dir,
+                    )
+                    mail_count = len(mail_res.erstellt)
+                    mail_skipped = len(mail_res.ohne_mail)
+                return numbers, mail_count, mail_skipped
+            finally:
+                work_session.close()
+
+        try:
+            numbers, mail_count, mail_skipped = run_with_progress(
+                self,
+                f"Erstelle {sum(1 for e in preview if e.ok)} Rechnungen …",
+                _run,
+                title=begriffe.WIE_GELIEFERT_ABRECHNEN,
+            )
+        except Exception as error:  # noqa: BLE001 - verstaendliche Meldung statt Absturz
+            report(self, f"Abrechnung abgebrochen: {error}", "error")
+            return
+        msg = (
+            f"{len(numbers)} Rechnungen erstellt: {numbers[0]} bis {numbers[-1]}."
+            if len(numbers) > 1
+            else f"Rechnung {numbers[0]} erstellt."
+        )
+        if mail_count:
+            msg += f" {mail_count} Mail-Entwürfe vorbereitet"
+            if mail_skipped:
+                msg += f" ({mail_skipped} ohne E-Mail)"
+            msg += "."
+            open_in_file_manager(MAIL_ORDNER)
+        report(self, msg)
         self.refresh_archive()
 
     def confirm_batch(self, preview, document_date: str) -> bool:
@@ -665,8 +731,19 @@ class DocumentArchivePanel(QWidget):
             f"{count} Rechnungen mit Rechnungsdatum {to_display_date(document_date)} – Positionen, Pfand und "
             "Lieferpauschale genau wie auf dem Lieferschein. Nummern werden fortlaufend vergeben."
         )
-        return PreviewDialog(self, begriffe.WIE_GELIEFERT_ABRECHNEN, intro, ("Lieferschein", "Kunde", "Summe", "Ergebnis", "Hinweis"),
-                             rows).exec() == QDialog.DialogCode.Accepted
+        dialog = PreviewDialog(
+            self,
+            begriffe.WIE_GELIEFERT_ABRECHNEN,
+            intro,
+            ("Lieferschein", "Kunde", "Summe", "Ergebnis", "Hinweis"),
+            rows,
+        )
+        mail_box = QCheckBox("Danach für Kunden mit Rechnungs-E-Mail direkt Mail-Entwürfe (.eml) anlegen")
+        mail_box.setChecked(False)
+        dialog.layout().insertWidget(dialog.layout().count() - 1, mail_box)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        self._batch_create_mail_drafts = accepted and mail_box.isChecked()
+        return accepted
 
     def show_day_close(self) -> None:
         if self.session_factory is None:

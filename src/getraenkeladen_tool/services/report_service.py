@@ -357,7 +357,13 @@ def list_contacts_due_until(session: Session, target_date: str, since: str | Non
     )
     if since is not None:
         query = query.where(Customer.next_contact_date >= since)
-    return list(session.scalars(query))
+    customers = list(session.scalars(query))
+    # Pausierte Kunden (Urlaub/Pause bis >= Stichtag) fallen aus der Anrufliste heraus.
+    return [
+        customer
+        for customer in customers
+        if not ((customer.pause_until or "").strip()[:10] >= target_date)
+    ]
 
 
 def list_orders_for_delivery_date(session: Session, target_date: str) -> list[Order]:

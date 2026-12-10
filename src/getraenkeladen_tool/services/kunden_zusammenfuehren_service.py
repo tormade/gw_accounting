@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..kern.regeln.zusammenfuehren import Zusammenfuehrung, fuehre_felder_zusammen
-from ..models import Customer, CustomerAssortmentItem, CustomerContact, Document, Order
+from ..models import Customer, CustomerAboItem, CustomerAssortmentItem, CustomerContact, Document, Order
 from .audit_service import log_master_data_change
 from .customer_service import CUSTOMER_FIELD_LABELS
 
@@ -130,7 +130,7 @@ def merge_customers(session: Session, keep_id: int, remove_id: int, today: date 
             setattr(keep, name, value)
         for item in _movable_assortment(session, keep_id, remove_id):
             item.customer_id = keep.id
-        for model in (Order, Document, CustomerContact):
+        for model in (Order, Document, CustomerContact, CustomerAboItem):
             for row in session.scalars(select(model).where(model.customer_id == remove_id)):
                 row.customer_id = keep.id
         note = (

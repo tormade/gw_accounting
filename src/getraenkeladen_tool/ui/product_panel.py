@@ -20,10 +20,12 @@ from PySide6.QtCore import Qt, Signal
 
 from .components.search import passt, such_schluessel, trefferguete
 from .components.message_bar import report
+from .price_update_dialog import PriceUpdateDialog
 from .components.screen_fit import fit_to_screen
 from ..kern.regeln.betrag import parse_euro_cents
 from ..models import Product
 from ..schemas import ProductCreate
+from ..services.price_update_service import apply_bulk_price_change
 from ..services.product_service import (
     PRODUCT_FORM_FIELDS,
     find_duplicate_products,
@@ -207,7 +209,18 @@ class ProductPanel(QWidget):
         # Die Knoepfe brechen bei wenig Platz um (grosse Schrift, 150 % Skalierung).
         list_buttons = QWidget()
         list_button_flow = FlowLayout(list_buttons, spacing=8, align_right=True)
-        for button in (self.export_list_button, self.refresh_button, self.load_button, self.deactivate_button, self.restore_button):
+        self.bulk_price_button = QPushButton("Preise anpassen …")
+        set_button_role(self.bulk_price_button, "secondary")
+        self.bulk_price_button.setToolTip("Preise mehrerer Artikel gesammelt erhöhen oder senken (mit Vorschau)")
+        self.bulk_price_button.clicked.connect(self.open_bulk_price_dialog)
+        for button in (
+            self.export_list_button,
+            self.bulk_price_button,
+            self.refresh_button,
+            self.load_button,
+            self.deactivate_button,
+            self.restore_button,
+        ):
             list_button_flow.addWidget(button)
         list_actions.addWidget(list_buttons, 1)
         list_layout.addLayout(list_actions)
@@ -887,6 +900,30 @@ class ProductPanel(QWidget):
             field.setProperty("state", "")
         field.style().unpolish(field)
         field.style().polish(field)
+
+    def open_bulk_price_dialog(self) -> None:
+        if self.session_factory is None:
+            return
+        dialog = PriceUpdateDialog(self, self.session_factory)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        chosen = dialog.selected_previews()
+        if not chosen:
+            return
+        session = self.session_factory()
+        try:
+            changed = apply_bulk_price_change(session, chosen)
+        except Exception as error:  # noqa: BLE001
+            session.rollback()
+            report(self, f"Preise konnten nicht angepasst werden: {error}", "error")
+            return
+        finally:
+            session.close()
+        self.refresh_products()
+        report(
+            self,
+            f"{changed} Artikelpreis angepasst." if changed == 1 else f"{changed} Artikelpreise angepasst.",
+        )
 
 
 def _format_change_value(field_name: str, value: str | None) -> str:

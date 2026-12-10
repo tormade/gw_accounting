@@ -3,6 +3,7 @@ import re
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
+from ..kern.regeln.adresse import fasse_adresse_zusammen, zerlege_adresse
 from ..models import Customer, MasterDataChange
 from ..schemas import CustomerCreate
 from .audit_service import list_master_data_changes, log_master_data_change
@@ -29,10 +30,45 @@ def _check_customer_number(session: Session, number: str, own_id: int | None = N
         raise ValueError(f"Kundennummer {number} ist schon vergeben ({holder.name}).")
 
 
+def _sync_address_fields(data: dict, current: Customer | None = None) -> None:
+    """Haelt address und (street, postal_code, city) in beide Richtungen konsistent."""
+    structured_keys = ("street", "postal_code", "city")
+    has_structured_input = any(key in data for key in structured_keys)
+    has_address_input = "address" in data
+
+    if has_structured_input and any((data.get(key) or "").strip() for key in structured_keys):
+        street = data.get("street", current.street if current else None)
+        postal_code = data.get("postal_code", current.postal_code if current else None)
+        city = data.get("city", current.city if current else None)
+        data["street"] = (street or "").strip() or None
+        data["postal_code"] = (postal_code or "").strip() or None
+        data["city"] = (city or "").strip() or None
+        data["address"] = fasse_adresse_zusammen(data["street"], data["postal_code"], data["city"])
+    elif has_structured_input and not has_address_input:
+        street = data.get("street", current.street if current else None)
+        postal_code = data.get("postal_code", current.postal_code if current else None)
+        city = data.get("city", current.city if current else None)
+        data["street"] = (street or "").strip() or None
+        data["postal_code"] = (postal_code or "").strip() or None
+        data["city"] = (city or "").strip() or None
+        data["address"] = fasse_adresse_zusammen(data["street"], data["postal_code"], data["city"])
+    elif has_address_input:
+        street, postal_code, city = zerlege_adresse(data.get("address"))
+        data["street"] = street
+        data["postal_code"] = postal_code
+        data["city"] = city
+
+
 # Nummer pruefen und speichern ohne fremden PC dazwischen (Mehrplatzbetrieb).
 @mit_schreibsperre
 def create_customer(session: Session, payload: CustomerCreate) -> Customer:
     data = payload.model_dump()
+    # Strukturierte Felder nur dann vorrangig nutzen, wenn mindestens eines gesetzt ist.
+    if not any((data.get(k) or "").strip() for k in ("street", "postal_code", "city")):
+        data.pop("street", None)
+        data.pop("postal_code", None)
+        data.pop("city", None)
+    _sync_address_fields(data)
     number = (data.get("customer_number") or "").strip()
     if number:
         _check_customer_number(session, number)
@@ -50,6 +86,9 @@ CUSTOMER_FIELD_LABELS = {
     "customer_number": "Kundennummer",
     "folder_path": "Kundenordner",
     "address": "Adresse",
+    "street": "Straße",
+    "postal_code": "PLZ",
+    "city": "Ort",
     "phone": "Telefon",
     "contact_name": "Kontaktperson",
     "contact_email": "Kontakt-E-Mail",
@@ -70,6 +109,8 @@ CUSTOMER_FIELD_LABELS = {
     "order_hint": "Hinweis bei Bestellung",
     "self_reporting": "Meldet sich selbst",
     "abo_active": "Abo-Kunde",
+    "pause_until": "Pausiert bis",
+    "abo_weekday": "Abo-Liefertag",
     "invoice_recipient_name": "Rechnungsempfänger",
     "invoice_recipient_line2": "Empfänger Zusatzzeile",
     "buyer_reference": "Käuferreferenz",
@@ -111,6 +152,7 @@ def update_customer(session: Session, customer_id: int, payload: CustomerCreate)
     # Herkunft (source_file) und der Import keine Zahlart - beide duerfen nicht
     # still geloescht werden.
     changes = payload.model_dump(exclude_unset=True)
+    _sync_address_fields(changes, current=customer)
     if "customer_number" in changes:
         changes["customer_number"] = (changes["customer_number"] or "").strip() or customer.customer_number
         _check_customer_number(session, changes["customer_number"], own_id=customer.id)
