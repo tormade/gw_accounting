@@ -361,6 +361,7 @@ def create_order_invoice(
     datev_upload_dir: Path | None = None,
     assets: set[str] | None = None,
     document_date: str | None = None,
+    blank_totals_for_driver: bool = False,
 ) -> Document:
     """Rechnung zur Bestellung. Rechnungsdatum = heute, wenn nichts anderes angegeben."""
     order = get_order(session, order_id)
@@ -380,6 +381,7 @@ def create_order_invoice(
             delivery_fee_enabled=delivery_fee_enabled,
             delivery_fee_cents=delivery_fee_cents,
             footer_text=footer_text,
+            blank_totals_for_driver=blank_totals_for_driver,
         ),
         datev_upload_dir=datev_upload_dir,
         assets=assets,

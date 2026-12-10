@@ -105,10 +105,15 @@ class DateiBelegAusgabe:
         rechnungsbezug=None,
         kopfangaben: tuple[str, ...] | None = None,
         preise_netto: bool = False,
+        kontaktzeile: str | None = None,
+        summen_leer_fuer_fahrer: bool = False,
     ) -> None:
         # Eingebettete Schriften nur, wenn die E-Rechnung tatsaechlich folgt: PDF/A-3
         # verlangt sie, alle anderen Belege bleiben bei der Standardschrift.
-        e_rechnung_folgt = belegart in RECHNUNGSARTIGE and company_profile is not None
+        # Bei Vorabdruck mit leerem Summenblock fuer den Fahrer keine E-Rechnung einbetten.
+        e_rechnung_folgt = (
+            belegart in RECHNUNGSARTIGE and company_profile is not None and not summen_leer_fuer_fahrer
+        )
         build_document_pdf(
             ziel,
             belegart,
@@ -124,11 +129,13 @@ class DateiBelegAusgabe:
             footer_text=fusstext,
             embed_fonts=e_rechnung_folgt,
             delivery_date=lieferdatum,
-            girocode_konto=girocode_konto,
+            girocode_konto=None if summen_leer_fuer_fahrer else girocode_konto,
             deposit_stages=pfand_vordruck,
             rechnungsbezug=rechnungsbezug if belegart in RECHNUNGSARTIGE else None,
             kopfangaben=kopfangaben,
             preise_netto=preise_netto,
+            kontaktzeile=kontaktzeile,
+            summen_leer_fuer_fahrer=summen_leer_fuer_fahrer,
         )
         if e_rechnung_folgt:
             e_invoice_service.build_and_embed_invoice(

@@ -329,9 +329,60 @@ def _vat_rate_from_article_row(row: dict) -> float:
     return 7.0 if 1.07 in factors and 1.19 not in factors else 19.0
 
 
+def _row_value(row: dict, *aliases: str):
+    """Liest den ersten nicht-leeren Zellwert fuer eine Liste moeglicher Spaltennamen (case-insensitiv)."""
+    by_lower = {str(key).strip().casefold(): val for key, val in row.items() if key}
+    for alias in aliases:
+        val = by_lower.get(alias.casefold())
+        if val is not None and str(val).strip() != "":
+            return val
+    return None
+
+
+def _bool_flag_from_row(row: dict, *aliases: str) -> bool | None:
+    raw = _row_value(row, *aliases)
+    if raw is None:
+        return None
+    text = str(raw).strip().casefold()
+    if text in {"ja", "j", "x", "1", "true", "wahr", "netto", "b2b", "frei", "keine"}:
+        return True
+    if text in {"nein", "n", "0", "false", "falsch", "brutto"}:
+        return False
+    return None
+
+
+def _surcharge_from_row(row: dict) -> tuple[str | None, int]:
+    raw_amount = _row_value(row, "Zuschlag Betrag", "Stockwerkszuschlag", "Zuschlag €", "Zuschlag EUR")
+    raw_label = _row_value(row, "Zuschlag", "Zuschlag Text", "Zuschlag Bezeichnung")
+    cents = _price_to_cents(raw_amount) if raw_amount is not None else 0
+    if cents == 0 and raw_label is not None:
+        # Manchmal steht direkt "2,00" in der Spalte "Zuschlag"
+        cents = _price_to_cents(raw_label)
+        if cents > 0:
+            return "Zuschlag", cents
+    label = _clean_text(raw_label) or ("Stockwerkszuschlag" if cents > 0 and _row_value(row, "Stockwerkszuschlag") else None)
+    return label, cents
+
+
 def _customer_payload_from_row(path: Path, row_number: int, row: dict, name: str) -> CustomerCreate:
     # Spaltenkoepfe sind beim Einlesen schon ohne Randleerzeichen ("ABO ", "Festnetz ").
-    return CustomerCreate(
+    delivery_address = _clean_text(
+        _row_value(row, "Lieferanschrift", "Lieferadresse", "Abweichende Lieferadresse", "Abweichende Lieferanschrift")
+    )
+    invoice_recipient_name = _clean_text(
+        _row_value(row, "Rechnungsempfänger", "Firmenbezeichnung", "Rechnungsanschrift", "Re. Anschrift", "Re.-Anschrift", "Re Anschrift")
+    )
+    invoice_recipient_line2 = _clean_text(
+        _row_value(row, "Empfänger Zusatz", "Empfänger Zusatzzeile", "Firmenzusatz")
+    )
+    buyer_reference = _clean_text(_row_value(row, "Käuferreferenz", "Leitweg-ID"))
+    cost_center = _clean_text(_row_value(row, "Kostenstelle"))
+    supplier_number = _clean_text(_row_value(row, "Lieferantennummer", "Kreditorennummer", "Unsere Lieferantennr."))
+    prices_net_flag = _bool_flag_from_row(row, "Preise netto", "Netto", "Nettopreise", "B2B", "Gewerbe netto")
+    no_delivery_fee_flag = _bool_flag_from_row(row, "Keine Lieferpauschale", "Ohne Lieferpauschale", "Lieferpauschale frei")
+    surcharge_label, surcharge_cents = _surcharge_from_row(row)
+
+    payload_kwargs = dict(
         name=name,
         folder_path=default_customer_folder(name),
         address=_address_from_customer_row(row),
@@ -346,9 +397,23 @@ def _customer_payload_from_row(path: Path, row_number: int, row: dict, name: str
         rhythm_weeks=_positive_int_or_none(row.get("Rhythmus")),
         priority=_positive_int_or_none(row.get("Priorität")),
         last_delivery_date=_date_or_none(row.get("Lieferung")),
+        delivery_address=delivery_address,
+        invoice_recipient_name=invoice_recipient_name,
+        invoice_recipient_line2=invoice_recipient_line2,
+        buyer_reference=buyer_reference,
+        cost_center=cost_center,
+        supplier_number=supplier_number,
         source_file=str(path),
         source_row=row_number,
     )
+    if prices_net_flag is not None:
+        payload_kwargs["prices_net"] = prices_net_flag
+    if no_delivery_fee_flag is not None:
+        payload_kwargs["no_delivery_fee"] = no_delivery_fee_flag
+    if surcharge_cents > 0:
+        payload_kwargs["surcharge_label"] = surcharge_label
+        payload_kwargs["surcharge_cents"] = surcharge_cents
+    return CustomerCreate(**payload_kwargs)
 
 
 # Felder, fuer die die Lieferkunden-Liste die Wahrheit ist (AGENTS.md, Onboarding).
@@ -365,8 +430,18 @@ LIST_OWNED_CUSTOMER_FIELDS = (
     "abo_note",
     "rhythm_weeks",
     "priority",
+    "delivery_address",
+    "invoice_recipient_name",
+    "invoice_recipient_line2",
+    "buyer_reference",
+    "cost_center",
+    "supplier_number",
+    "surcharge_label",
     "source_row",
 )
+# Optionale boolesche/numerische Spalten aus neueren Masterlisten: nur uebernehmen,
+# wenn sie ausdruecklich in der Excel gesetzt wurden (sonst bestehenden Stand belassen).
+OPTIONAL_EXPLICIT_FIELDS = ("prices_net", "no_delivery_fee", "surcharge_cents")
 # Termine schreibt nach dem Onboarding das Programm fort ("Anruf erledigt",
 # Lieferung). Ein aelterer Stand aus der Liste darf sie nicht zurueckdrehen.
 LATER_DATE_WINS_FIELDS = ("next_contact_date", "last_delivery_date")
@@ -378,6 +453,12 @@ def _customer_list_updates(customer: Customer, payload: CustomerCreate) -> dict:
         value = getattr(payload, field_name)
         if value not in (None, "") and value != getattr(customer, field_name):
             updates[field_name] = value
+    explicit = payload.model_fields_set
+    for field_name in OPTIONAL_EXPLICIT_FIELDS:
+        if field_name in explicit:
+            value = getattr(payload, field_name)
+            if value != getattr(customer, field_name):
+                updates[field_name] = value
     for field_name in LATER_DATE_WINS_FIELDS:
         value = getattr(payload, field_name)
         current = getattr(customer, field_name)

@@ -74,5 +74,9 @@ class BelegAusgabe(Protocol):
         preise_netto: bool = False,
         # Nur Rechnung/Gutschrift: Empfaenger-Firmierung und Referenzen des Kunden.
         rechnungsbezug: "Rechnungsbezug | None" = None,
+        # Nur Lieferschein: Ansprechpartner + Telefon fuer den Fahrer unter dem Titelband.
+        kontaktzeile: str | None = None,
+        # Barzahler-Vorabdruck (Beispiel Pauli): Summenblock unten leer lassen fuer den Fahrer.
+        summen_leer_fuer_fahrer: bool = False,
     ) -> None:
         ...

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from ..adapter.beleg_ausgabe import DateiBelegAusgabe
 from ..kern.ports import BelegAusgabe
+from ..kern.regeln.kunde import lieferschein_kontaktzeile
 from ..kern.regeln.leergut import pfandstufen_fuer_beleg
 from ..kern.regeln.lieferanschrift import abweichende_lieferanschrift, anschrift_auf_beleg, kopfhinweis
 from ..kern.regeln.beleg import BelegParameter, BelegSummen, PfandRueckgabe, Position, berechne_beleg, nettopreis
@@ -182,6 +183,12 @@ def _create_document_core(
                 rechnungsbezug=rechnungsbezug,
                 kopfangaben=belegkopf_angaben(document_type, rechnungsbezug, bestellnummer, kommissionsnummer),
                 preise_netto=preise_netto,
+                kontaktzeile=(
+                    lieferschein_kontaktzeile(customer.contact_name, customer.phone)
+                    if document_type == "Lieferschein"
+                    else None
+                ),
+                summen_leer_fuer_fahrer=bool(payload.blank_totals_for_driver),
             )
 
         document = _store_document(

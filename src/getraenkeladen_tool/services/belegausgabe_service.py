@@ -28,6 +28,7 @@ def beleg_ausgeben(
     document_id: int,
     asset: str,
     datev_upload_dir: Path | None = None,
+    summen_leer_fuer_fahrer: bool = False,
 ) -> Path:
     """PDF oder Excel eines Belegs bereitstellen (erzeugen, falls noch nicht vorhanden)."""
     if asset not in {"pdf", "excel"}:
@@ -38,7 +39,13 @@ def beleg_ausgeben(
     path = Path(document.pdf_path if asset == "pdf" else document.excel_path)
 
     if not path.exists():
-        regenerate_document_asset(session, document_id, asset, event="datei_erzeugt")
+        regenerate_document_asset(
+            session,
+            document_id,
+            asset,
+            event="datei_erzeugt",
+            summen_leer_fuer_fahrer=summen_leer_fuer_fahrer,
+        )
         document = session.get(Document, document_id)
         _logger.info("%s erzeugt: %s %s", asset.upper(), document.document_type, document.document_number)
 

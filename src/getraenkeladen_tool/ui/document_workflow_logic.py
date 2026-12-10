@@ -45,6 +45,10 @@ class DocumentCreationRequest:
     document_date: str | None = None
     # Nur Lieferschein: Lieferhinweise aus dem Kundenstamm, ggf. geaendert zurueckschreiben.
     save_notes_to_customer: bool = False
+    # Optional im Belegdialog umgestellt (wird am Kunden gemerkt).
+    prices_net: bool | None = None
+    # Barzahler-Vorabdruck (Beispiel Pauli): Endsummen unten leer lassen fuer den Fahrer.
+    blank_totals_for_driver: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,7 +78,16 @@ def create_document_in_background(
         warnings: list[str] = []
         for asset in sorted(request.assets, key=lambda name: name != "pdf"):
             try:
-                beleg_ausgeben(session, document.id, asset, datev_upload_dir=request.datev_upload_dir)
+                if request.blank_totals_for_driver and asset == "pdf":
+                    beleg_ausgeben(
+                        session,
+                        document.id,
+                        asset,
+                        datev_upload_dir=request.datev_upload_dir,
+                        summen_leer_fuer_fahrer=True,
+                    )
+                else:
+                    beleg_ausgeben(session, document.id, asset, datev_upload_dir=request.datev_upload_dir)
                 produced.add(asset)
             except Exception as error:  # noqa: BLE001 - der Beleg selbst ist gespeichert
                 session.rollback()
@@ -105,13 +118,14 @@ def output_hint_text(assets: set[str] | frozenset[str]) -> str:
 
 
 def customer_note_changes(customer, request: DocumentCreationRequest) -> list[str]:
-    """Welche Lieferanweisungen das Erstellen im Kundenstamm aendert (fuer die Rueckfrage)."""
-    if not request.save_notes_to_customer:
-        return []
+    """Welche Kunden-Einstellungen das Erstellen im Kundenstamm aendert (fuer die Rueckfrage)."""
     changes = []
-    old = getattr(customer, "delivery_notes", None)
-    if ((old or "").strip() or None) != ((request.note or "").strip() or None):
-        changes.append("Lieferhinweise")
+    if request.save_notes_to_customer:
+        old = getattr(customer, "delivery_notes", None)
+        if ((old or "").strip() or None) != ((request.note or "").strip() or None):
+            changes.append("Lieferhinweise")
+    if request.prices_net is not None and bool(getattr(customer, "prices_net", False)) != bool(request.prices_net):
+        changes.append("Preise netto (Gewerbekunde)")
     return changes
 
 

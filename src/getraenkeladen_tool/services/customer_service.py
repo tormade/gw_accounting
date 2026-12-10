@@ -208,6 +208,39 @@ def lieferhinweise_uebernehmen(
     return ["Lieferhinweise"]
 
 
+def preise_netto_uebernehmen(
+    session: Session,
+    customer_id: int,
+    preise_netto: bool,
+    quelle: str = "Bestellung",
+) -> bool:
+    """Beim Bestellen oder Beleg-Erzeugen geaenderte Netto-Einstellung am Kunden merken.
+
+    Nur bei tatsaechlicher Aenderung; landet im Aenderungsprotokoll und laesst sich
+    jederzeit zuruecknehmen. Rueckgabe: True wenn geaendert, sonst False.
+    """
+    customer = session.get(Customer, customer_id)
+    if customer is None:
+        raise ValueError("Kunde wurde nicht gefunden.")
+    neu = bool(preise_netto)
+    alt = bool(customer.prices_net)
+    if alt == neu:
+        return False
+    log_master_data_change(
+        session,
+        entity_type="customer",
+        entity_id=customer.id,
+        action="update",
+        field_name="prices_net",
+        old_value=alt,
+        new_value=neu,
+        source=quelle,
+    )
+    customer.prices_net = neu
+    session.commit()
+    return True
+
+
 def archive_customer(session: Session, customer_id: int) -> Customer:
     customer = session.get(Customer, customer_id)
     if customer is None:
