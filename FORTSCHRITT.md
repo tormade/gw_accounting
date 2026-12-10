@@ -464,6 +464,14 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
   - **Strukturierte Adressfelder (`street`, `postal_code`, `city`):** `kern/regeln/adresse.py`, Migration 20 mit Backfill aus `address`, bidirektional synchron in `customer_service.py` und im Kundenformular (`Straße / PLZ / Ort`).
   - **Preisaenderungs-Assistent:** `services/price_update_service.py` + `ui/price_update_dialog.py` unter Verwaltung -> Artikel („Preise anpassen …“) fuer Gruppen-Erhoehungen/-Senkungen (€ oder %, kaufmaennisch gerundet) mit Live-Vorschau auf Kunden-Sonderpreise, offene Bestellungen und Audit-Protokoll.
   - Nachweis: `compileall -q src tests` ohne Fehler, `1021 passed` in `pytest` (inkl. 8 neuer Tests in `tests/test_paket1_und_technik.py` und aller Golden-Files).
+- Feinschliff aus Christianes Mails & Original-PDFs (Pauli, WISAG, Scott, Acrelec, 2026-12-10, wartet auf Abnahme):
+  - **`Preise netto (Gewerbekunde)` direkt in Bestellung & Belegdialog:** Checkbox in `order_panel.py` und `document_workflow_panel.py` mit Live-Netto-Summe, dezenter Firmenkunden-Heuristik (`kern/regeln/kunde.py`) und automatischem Merken am Kunden (`customer_service.preise_netto_uebernehmen`) inkl. Änderungsprotokoll.
+  - **Lieferschein-Kontaktzeile & Beleg-Details (`pdf_service.py`):** Ansprechpartner + Telefon unter dem Lieferschein-Titelband (`kern/regeln/kunde.py`), Eigentumsvorbehalt auf Lieferschein & Überweisungs-Rechnung, Gesamt-Kistenzahl in Spalte A der `Ihre Pfand Rückgabe`-Zeile.
+  - **Barzahler-Vorabdruck (Beispiel Frau Pauli):** Optionale Checkbox bei Bar-Rechnungen (`blank_totals_for_driver` / `summen_leer_fuer_fahrer`), damit Endsummen unten für den Fahrer leer bleiben.
+  - **Mehrere Rechnungs-E-Mails (`kern/regeln/rechnungsmail.py`):** Komma-/Semikolon-getrennte Adressen (z. B. Acrelec, WISAG) werden dedupliziert und als RFC-5322-Empfängerliste im `.eml`-Entwurf genutzt.
+  - **Masterliste-Importer (`master_data_import_service.py`):** Vorbereitet auf neue hintere Spalten (Lieferadresse, Firmenbezeichnung/Rechnungsempfänger, Preise netto, Keine Lieferpauschale, Stockwerkszuschlag, Käuferreferenz, Kostenstelle, Lieferantennummer), ohne bestehende Werte aus älteren Listen zu überschreiben.
+  - Nachweis: `compileall -q src tests` ohne Fehler, `1026 passed` in `pytest` (inkl. 5 neuer Tests in `tests/test_christiane_feedback_feinschliff.py` und aller Golden-Files).
+- Version 0.1.6 bereitgestellt (2026-12-10): Windows-Setup `Getraenke_Winklmeier_Setup_0.1.6.exe` (63 MB, 132 Windows-Dateien geprueft) mit NSIS gebaut, Ed25519-signiert und als Release `v0.1.6` in `tormade/gw_accounting_updates` veroeffentlicht.
 
 ## Offen
 

@@ -4,6 +4,7 @@ from pathlib import Path
 from PySide6.QtWidgets import (
     QSizePolicy,
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QDialog,
     QFormLayout,
@@ -45,12 +46,14 @@ from .order_panel_logic import (
 )
 from ..kern.regeln import begriffe
 from ..kern.regeln import status as status_regeln
+from ..kern.regeln.beleg import BelegParameter, PfandRueckgabe, Position, berechne_beleg, nettopreis
 from ..kern.regeln.betrag import parse_euro_cents, parse_euro_cents_or_zero
 from ..kern.regeln.konflikt import geaenderte_felder
+from ..kern.regeln.kunde import sieht_nach_gewerbe_aus
 from ..kern.regeln.zeitfenster import ZEITFENSTER, zeitfenster_vorschlag
 from ..schemas import DepositReturnCreate, OrderCreate, OrderLineCreate
 from ..services.automation_service import validate_order_before_save
-from ..services.customer_service import list_active_customers
+from ..services.customer_service import list_active_customers, preise_netto_uebernehmen
 from ..services.customer_assortment_service import list_customer_assortment
 from ..services.deposit_service import validate_deposit_returns
 from ..services.settings_service import get_deposit_stages
@@ -306,6 +309,20 @@ class OrderPanel(QWidget):
         customer_layout.addLayout(customer_form)
         customer_layout.addWidget(self.order_hint_band)
         customer_layout.addWidget(self.customer_summary)
+        # B2B-Netto-Schalter direkt bei der Bestellung: merkt sich den Stand beim Kunden.
+        self.prices_net_checkbox = QCheckBox("Preise netto (Gewerbekunde)")
+        self.prices_net_checkbox.setToolTip(
+            "Preise werden netto + MwSt. gerechnet (wie Scott) und für diesen Kunden dauerhaft gemerkt."
+        )
+        self.prices_net_hint = QLabel("")
+        self.prices_net_hint.setObjectName("muted")
+        self.prices_net_hint.setWordWrap(True)
+        prices_net_row = QHBoxLayout()
+        prices_net_row.setSpacing(10)
+        prices_net_row.addWidget(self.prices_net_checkbox)
+        prices_net_row.addWidget(self.prices_net_hint, 1)
+        customer_layout.addLayout(prices_net_row)
+        self.prices_net_checkbox.toggled.connect(self._on_prices_net_toggled)
         # Selten Gebrauchtes eingeklappt: Die Bestellnummer ist vorgeschlagen, neu
         # laden und zuruecksetzen braucht man kaum (Pruefung 2026-11-14).
         self.more_details_button = QPushButton(MORE_DETAILS_TITLE)
@@ -704,8 +721,16 @@ class OrderPanel(QWidget):
         if customer is None:
             self.customer_summary.setText("Noch kein Kunde ausgewählt.")
             self.order_hint_band.setVisible(False)
+            self.prices_net_checkbox.blockSignals(True)
+            self.prices_net_checkbox.setChecked(False)
+            self.prices_net_checkbox.blockSignals(False)
+            self.prices_net_hint.setText("")
             self.show_customer_assortment([])
             return
+        self.prices_net_checkbox.blockSignals(True)
+        self.prices_net_checkbox.setChecked(bool(getattr(customer, "prices_net", False)))
+        self.prices_net_checkbox.blockSignals(False)
+        self._refresh_prices_net_hint(customer)
         hint = (getattr(customer, "order_hint", None) or "").strip()
         self.order_hint_band.setText(f"Hinweis: {hint}")
         self.order_hint_band.setVisible(bool(hint))
@@ -1037,6 +1062,12 @@ class OrderPanel(QWidget):
                         return False
                 order = update_order(session, self.current_order_id, payload)
                 report(self, f"Bestellung {order.order_number} gespeichert.")
+            if preise_netto_uebernehmen(
+                session, customer_id, self.prices_net_checkbox.isChecked(), quelle="Bestellung"
+            ):
+                cached_customer = self.customers_by_id.get(customer_id)
+                if cached_customer is not None:
+                    cached_customer.prices_net = self.prices_net_checkbox.isChecked()
             self.current_order_id = order.id
             self.current_order_status = order.status
             self._loaded_order_state = order_fingerprint(order)
@@ -1646,11 +1677,68 @@ class OrderPanel(QWidget):
         finally:
             self.order_lines_table.blockSignals(False)
         leergut_cents = self.leergut.total_cents()
+        if self.prices_net_checkbox.isChecked():
+            positions = []
+            for row in range(self.order_lines_table.rowCount()):
+                name_item = self.order_lines_table.item(row, 0)
+                qty_item = self.order_lines_table.item(row, 1)
+                price_item = self.order_lines_table.item(row, 2)
+                dep_item = self.order_lines_table.item(row, 3)
+                try:
+                    qty = int(qty_item.text()) if qty_item is not None else 0
+                except ValueError:
+                    qty = 0
+                if qty <= 0:
+                    continue
+                pid = self._product_id_for_name(name_item.text() if name_item else "")
+                product = self.products_by_id.get(pid) if pid is not None else None
+                vat_rate = ((getattr(product, "vat_rate_percent", 19.0) or 19.0) / 100.0)
+                brutto_price = self._parse_euro_cents_or_zero(price_item.text() if price_item else "")
+                positions.append(
+                    Position(
+                        bezeichnung=name_item.text() if name_item else "",
+                        menge=qty,
+                        preis_cents=nettopreis(brutto_price, vat_rate),
+                        pfand_cents=self._parse_euro_cents_or_zero(dep_item.text() if dep_item else ""),
+                        mwst_satz=vat_rate,
+                    )
+                )
+            returns = [
+                PfandRueckgabe(name, qty, cents) for name, qty, cents in self.leergut.returns()
+            ]
+            summen = berechne_beleg(
+                positionen=positions,
+                ruecknahmen=returns,
+                parameter=BelegParameter(lieferpauschale_aktiv=False, preise_netto=True),
+            )
+            self.order_total_label.setText(f"Bestellsumme: {self._format_euro_cents(summen.brutto_cents)}")
+            self.order_breakdown_label.setText(
+                f"Netto {self._format_euro_cents(summen.netto_cents)}   +   "
+                f"MwSt. {self._format_euro_cents(summen.mwst_cents)}   =   "
+                f"Brutto {self._format_euro_cents(summen.brutto_cents)}"
+            )
+            return
         self.order_total_label.setText(f"Bestellsumme: {self._format_euro_cents(lines_cents - leergut_cents)}")
         breakdown = f"Artikel inkl. Pfand {self._format_euro_cents(lines_cents)}"
         if leergut_cents:
             breakdown += f"   −   Leergut zurück {self._format_euro_cents(leergut_cents)}"
         self.order_breakdown_label.setText(breakdown)
+
+    def _on_prices_net_toggled(self, _checked: bool) -> None:
+        customer = self.customers_by_id.get(self.customer_select.current_value())
+        self._refresh_prices_net_hint(customer)
+        self.update_order_total()
+
+    def _refresh_prices_net_hint(self, customer) -> None:
+        if customer is None:
+            self.prices_net_hint.setText("")
+            return
+        if self.prices_net_checkbox.isChecked():
+            self.prices_net_hint.setText("Netto-Preise + MwSt. – wird beim Speichern für diesen Kunden gemerkt.")
+        elif sieht_nach_gewerbe_aus(getattr(customer, "name", "")):
+            self.prices_net_hint.setText("Firmenkunde? Bei Bedarf anhaken – wird beim Speichern am Kunden gemerkt.")
+        else:
+            self.prices_net_hint.setText("")
 
     def _line_total_cents_for_row(self, row: int) -> int:
         quantity_item = self.order_lines_table.item(row, 1)

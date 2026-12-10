@@ -7,6 +7,7 @@ from openpyxl import load_workbook
 
 from ..adapter.beleg_ausgabe import DateiBelegAusgabe
 from .file_service import locked_file_message
+from ..kern.regeln.kunde import lieferschein_kontaktzeile
 from ..kern.regeln.leergut import pfandstufen_fuer_beleg
 from ..kern.regeln.rechnungsbezug import Rechnungsbezug, belegkopf_angaben
 from ..kern.regeln.lieferanschrift import abweichende_lieferanschrift, anschrift_auf_beleg, kopfhinweis
@@ -48,10 +49,22 @@ def document_totals(session: Session, document_ids: list[int]) -> dict[int, int]
     return {document_id: total for document_id, total in rows}
 
 
-def regenerate_document_asset(session: Session, document_id: int, asset: str, event: str = "neu_erzeugt") -> Document:
+def regenerate_document_asset(
+    session: Session,
+    document_id: int,
+    asset: str,
+    event: str = "neu_erzeugt",
+    summen_leer_fuer_fahrer: bool = False,
+) -> Document:
     """Erzeugt Excel oder PDF eines Belegs neu; eine gesperrte Datei ergibt eine klare Meldung."""
     try:
-        return _regenerate_document_asset(session, document_id, asset, event=event)
+        return _regenerate_document_asset(
+            session,
+            document_id,
+            asset,
+            event=event,
+            summen_leer_fuer_fahrer=summen_leer_fuer_fahrer,
+        )
     except PermissionError as error:
         session.rollback()
         raise ValueError(locked_file_message(error.filename)) from error
@@ -72,7 +85,13 @@ def _snapshot_delivery_address(document: Document) -> str | None:
     return abweichende_lieferanschrift(document.customer.address, document.customer.delivery_address)
 
 
-def _regenerate_document_asset(session: Session, document_id: int, asset: str, event: str = "neu_erzeugt") -> Document:
+def _regenerate_document_asset(
+    session: Session,
+    document_id: int,
+    asset: str,
+    event: str = "neu_erzeugt",
+    summen_leer_fuer_fahrer: bool = False,
+) -> Document:
     """Erzeugt Excel oder PDF eines Belegs neu.
 
     Quelle sind die beim Erzeugen gespeicherten Beleg-Snapshotzeilen. Damit ist ein
@@ -150,6 +169,12 @@ def _regenerate_document_asset(session: Session, document_id: int, asset: str, e
                 rechnungsbezug=rechnungsbezug,
                 kopfangaben=kopfangaben,
                 preise_netto=bool(document.prices_net),
+                kontaktzeile=(
+                    lieferschein_kontaktzeile(document.customer.contact_name, document.customer.phone)
+                    if document.document_type == "Lieferschein" and document.customer is not None
+                    else None
+                ),
+                summen_leer_fuer_fahrer=summen_leer_fuer_fahrer,
             )
             if temp_path.exists():
                 os.replace(temp_path, final_path)

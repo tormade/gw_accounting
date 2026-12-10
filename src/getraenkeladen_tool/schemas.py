@@ -100,6 +100,8 @@ class DocumentCreate(BaseModel):
     # Bestellnummer des Kunden (BT-13); leer = die der Bestellung.
     customer_order_reference: str | None = None
     commission_number: str | None = None
+    # Barzahler-Vorabdruck (Beispiel Pauli): Summenblock unten leer lassen fuer den Fahrer.
+    blank_totals_for_driver: bool = False
 
 
 class OrderLineCreate(BaseModel):

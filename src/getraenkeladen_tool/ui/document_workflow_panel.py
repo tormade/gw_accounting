@@ -43,7 +43,7 @@ from .document_workflow_logic import (
 )
 from ..kern.regeln.betrag import parse_euro_cents, parse_euro_cents_or_zero
 from ..kern.regeln import status as status_regeln
-from ..kern.regeln.zahlung import fusstext
+from ..kern.regeln.zahlung import fusstext, ist_bar
 from ..kern.regeln.beleg import BelegParameter, PfandRueckgabe, Position, berechne_beleg
 from ..schemas import DepositReturnCreate, DocumentLineItem
 from ..services.number_suggestion_service import suggest_document_number
@@ -60,7 +60,7 @@ from ..services.order_service import (
     resolve_line_unit_price,
 )
 from ..services.product_service import list_active_products
-from ..services.customer_service import lieferhinweise_uebernehmen
+from ..services.customer_service import lieferhinweise_uebernehmen, preise_netto_uebernehmen
 from ..services.company_profile_service import get_company_profile
 from ..services.document_service import bestellnummer_hinweis, kunden_rechnungsbezug
 from ..services.e_invoice_service import e_invoice_hints
@@ -155,6 +155,19 @@ class DocumentWorkflowPanel(QWidget):
             "Geänderte Lieferhinweise beim Kunden übernehmen. "
             "Ohne Haken gilt eine Änderung nur für diesen Lieferschein."
         )
+        # B2B-Netto-Schalter direkt im Belegfenster: merkt sich den Stand beim Kunden.
+        self.prices_net_checkbox = QCheckBox("Preise netto (Gewerbekunde)")
+        self.prices_net_checkbox.setToolTip(
+            "Preise netto + MwSt. rechnen (wie Scott) und dauerhaft am Kunden speichern."
+        )
+        # Barzahler-Vorabdruck (Beispiel Pauli): Summenblock unten leer lassen fuer den Fahrer.
+        self.blank_totals_for_driver_checkbox = QCheckBox(
+            "Summenblock unten leer lassen (Fahrer trägt Leergut & Barbetrag ein)"
+        )
+        self.blank_totals_for_driver_checkbox.setToolTip(
+            "Für Barzahler an der Haustür: PDF zeigt den Lieferwert, lässt Pfandrückgabe und Endsumme zum Ausfüllen leer."
+        )
+        self.blank_totals_for_driver_checkbox.setVisible(False)
         self.lines_table = QTableWidget(0, len(DOCUMENT_LINE_COLUMNS))
         self.lines_table.setHorizontalHeaderLabels(DOCUMENT_LINE_COLUMNS)
         # Artikelnamen bekommen den Platz, Zahlen nur so viel wie noetig (vorher abgeschnitten).
@@ -398,7 +411,15 @@ class DocumentWorkflowPanel(QWidget):
         note_row.addWidget(self.document_note, 1)
         finish_outer.addLayout(note_row)
         self.save_notes_to_customer.setVisible(self.shows_customer_delivery_notes)
-        finish_outer.addWidget(self.save_notes_to_customer)
+        options_row = QHBoxLayout()
+        options_row.setSpacing(16)
+        options_row.addWidget(self.prices_net_checkbox)
+        if self.shows_customer_delivery_notes:
+            options_row.addWidget(self.save_notes_to_customer)
+        options_row.addStretch()
+        finish_outer.addLayout(options_row)
+        finish_outer.addWidget(self.blank_totals_for_driver_checkbox)
+        self.prices_net_checkbox.toggled.connect(self._on_prices_net_toggled)
         document_layout.addWidget(finish_bar)
 
         body.addWidget(document_box)
@@ -572,6 +593,12 @@ class DocumentWorkflowPanel(QWidget):
             self.leergut.clear()
             self._load_products(session)
             self._customer_prices_net = bool(getattr(order.customer, "prices_net", False))
+            self.prices_net_checkbox.blockSignals(True)
+            self.prices_net_checkbox.setChecked(self._customer_prices_net)
+            self.prices_net_checkbox.blockSignals(False)
+            show_driver_blank = self.document_singular == "Rechnung" and ist_bar(order.customer.payment_method)
+            self.blank_totals_for_driver_checkbox.setVisible(show_driver_blank)
+            self.blank_totals_for_driver_checkbox.setChecked(False)
             self.document_note.setText(self._default_note_for_order(order))
             source_hint = self._fill_from_delivery_note(session, order)
             if source_hint is None:
@@ -731,6 +758,12 @@ class DocumentWorkflowPanel(QWidget):
             datev_upload_dir=self.datev_upload_dir,
             document_date=(self.document_date.iso_date() or None) if self.document_singular == "Rechnung" else None,
             save_notes_to_customer=self.shows_customer_delivery_notes and self.save_notes_to_customer.isChecked(),
+            prices_net=self.prices_net_checkbox.isChecked(),
+            blank_totals_for_driver=(
+                self.document_singular == "Rechnung"
+                and self.blank_totals_for_driver_checkbox.isVisible()
+                and self.blank_totals_for_driver_checkbox.isChecked()
+            ),
         )
 
     def _start_document_creation(self, request: DocumentCreationRequest, asset_label: str) -> None:
@@ -1156,6 +1189,10 @@ class DocumentWorkflowPanel(QWidget):
         self._fee_auto = None
         self.delivery_fee_hint.setText("von Hand gewählt")
 
+    def _on_prices_net_toggled(self, checked: bool) -> None:
+        self._customer_prices_net = bool(checked)
+        self.update_total()
+
     def _set_delivery_fee_cents(self, cents: int) -> None:
         self.delivery_fee_amount.setText(_format_euro_amount(cents))
 
@@ -1179,6 +1216,9 @@ class DeliveryNotePanel(DocumentWorkflowPanel):
 
     @staticmethod
     def _create_document_for_order(session, request: DocumentCreationRequest):
+        if request.prices_net is not None:
+            order = get_order(session, request.order_id)
+            preise_netto_uebernehmen(session, order.customer_id, request.prices_net, quelle="Lieferschein")
         delivery_note = create_order_delivery_order(
             session,
             request.order_id,
@@ -1325,6 +1365,9 @@ class InvoicePanel(DocumentWorkflowPanel):
 
     @staticmethod
     def _create_document_for_order(session, request: DocumentCreationRequest):
+        if request.prices_net is not None:
+            order = get_order(session, request.order_id)
+            preise_netto_uebernehmen(session, order.customer_id, request.prices_net, quelle="Rechnung")
         return create_order_invoice(
             session,
             request.order_id,
@@ -1338,6 +1381,7 @@ class InvoicePanel(DocumentWorkflowPanel):
             # Nur den Beleg speichern; die Dateien erzeugt danach die Belegausgabe.
             assets=set(),
             document_date=request.document_date,
+            blank_totals_for_driver=request.blank_totals_for_driver,
         )
 
 
