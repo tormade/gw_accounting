@@ -59,7 +59,9 @@ class StartBericht:
 
 def _connect(db_path: Path):
     def connect() -> sqlite3.Connection:
-        return sqlite3.connect(str(db_path), timeout=SQLITE_TIMEOUT_SECONDS, check_same_thread=False)
+        connection = sqlite3.connect(str(db_path), timeout=SQLITE_TIMEOUT_SECONDS, check_same_thread=False)
+        connection.execute("PRAGMA foreign_keys = ON")
+        return connection
 
     return connect
 

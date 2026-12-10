@@ -1,5 +1,15 @@
 from collections import defaultdict
 from dataclasses import dataclass, field
+from decimal import Decimal, ROUND_HALF_UP
+
+
+def _satz_decimal(mwst_satz: float) -> Decimal:
+    return Decimal(str(mwst_satz))
+
+
+def _runde_cent(wert: Decimal) -> int:
+    """Kaufmaennisches Runden (HALF_UP) auf ganze Cent - identisch zu Excel =ROUND(..., 2)."""
+    return int(wert.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
 @dataclass(frozen=True)
@@ -10,6 +20,8 @@ class Position:
     pfand_cents: int = 0
     # Steuersatz als Anteil (0.19 / 0.07). None = Standardsatz aus BelegParameter.
     mwst_satz: float | None = None
+    # Zuschlag (z. B. Stockwerkszuschlag): zaehlt im Geldwert mit, nicht in "Anz.".
+    ist_zuschlag: bool = False
 
 
 @dataclass(frozen=True)
@@ -31,13 +43,13 @@ class BelegParameter:
 
 
 def nettopreis(brutto_cents: int, mwst_satz: float) -> int:
-    """Netto-Einzelpreis zum Brutto-Artikelpreis, auf den Cent gerundet (11,01 -> 9,25)."""
-    return round(brutto_cents / (1 + mwst_satz))
+    """Netto-Einzelpreis zum Brutto-Artikelpreis, kaufmaennisch auf den Cent gerundet (11,01 -> 9,25)."""
+    return _runde_cent(Decimal(brutto_cents) / (Decimal("1") + _satz_decimal(mwst_satz)))
 
 
 def bruttopreis(netto_cents: int, mwst_satz: float) -> int:
     """Umkehrung von ``nettopreis``: nettopreis(bruttopreis(n)) == n fuer jeden Preis."""
-    return round(netto_cents * (1 + mwst_satz))
+    return _runde_cent(Decimal(netto_cents) * (Decimal("1") + _satz_decimal(mwst_satz)))
 
 
 @dataclass(frozen=True)
@@ -120,7 +132,7 @@ def berechne_beleg(
         netto_cents = sum(gruppe.netto_cents for gruppe in gruppen)
         mwst_cents = brutto_cents - netto_cents
     return BelegSummen(
-        mengen_summe=sum(position.menge for position in positionen),
+        mengen_summe=sum(position.menge for position in positionen if not position.ist_zuschlag),
         positionssummen_cents=positionssummen,
         ruecknahme_summen_cents=ruecknahme_summen,
         lieferwert_cents=lieferwert_cents,
@@ -135,7 +147,7 @@ def berechne_beleg(
 
 
 def verteile_mwst(bruttozeilen: list[tuple[int, float]]) -> list[MwstZeile]:
-    """Netto/MwSt. je Zeile, so dass jede Satzgruppe exakt round(Brutto / (1 + Satz)) ergibt.
+    """Netto/MwSt. je Zeile, so dass jede Satzgruppe exakt kaufmaennisch gerundet Brutto / (1 + Satz) ergibt.
 
     Wie Odoo ("round globally"): Erst je Zeile runden, dann den Rundungsrest der
     Gruppe auf die betragsmaessig groesste Zeile legen. So stimmen Beleg-Netto
@@ -145,7 +157,7 @@ def verteile_mwst(bruttozeilen: list[tuple[int, float]]) -> list[MwstZeile]:
     zeilen = [berechne_mwst_zeile(brutto, satz) for brutto, satz in bruttozeilen]
     for satz in {satz for _brutto, satz in bruttozeilen}:
         indizes = [index for index, (_brutto, zeilensatz) in enumerate(bruttozeilen) if zeilensatz == satz]
-        ziel = round(sum(bruttozeilen[index][0] for index in indizes) / (1 + satz))
+        ziel = nettopreis(sum(bruttozeilen[index][0] for index in indizes), satz)
         rest = ziel - sum(zeilen[index].netto_cents for index in indizes)
         if rest:
             groesste = max(indizes, key=lambda index: abs(bruttozeilen[index][0]))
@@ -155,15 +167,15 @@ def verteile_mwst(bruttozeilen: list[tuple[int, float]]) -> list[MwstZeile]:
 
 
 def verteile_mwst_auf_netto(nettozeilen: list[tuple[int, float]]) -> list[MwstZeile]:
-    """MwSt. je Nettozeile, so dass jede Satzgruppe exakt round(Netto * Satz) ergibt.
+    """MwSt. je Nettozeile, so dass jede Satzgruppe exakt kaufmaennisch gerundet Netto * Satz ergibt.
 
     Gegenstueck zu ``verteile_mwst`` fuer Netto-Belege: erst je Zeile runden, den
     Rundungsrest der Gruppe auf die betragsmaessig groesste Zeile legen.
     """
-    zeilen = [MwstZeile(netto, round(netto * satz), satz) for netto, satz in nettozeilen]
+    zeilen = [MwstZeile(netto, _runde_cent(Decimal(netto) * _satz_decimal(satz)), satz) for netto, satz in nettozeilen]
     for satz in {satz for _netto, satz in nettozeilen}:
         indizes = [index for index, (_netto, zeilensatz) in enumerate(nettozeilen) if zeilensatz == satz]
-        ziel = round(sum(nettozeilen[index][0] for index in indizes) * satz)
+        ziel = _runde_cent(Decimal(sum(nettozeilen[index][0] for index in indizes)) * _satz_decimal(satz))
         rest = ziel - sum(zeilen[index].mwst_cents for index in indizes)
         if rest:
             groesste = max(indizes, key=lambda index: abs(nettozeilen[index][0]))
@@ -187,9 +199,9 @@ def summen_aus_bruttozeilen(bruttozeilen: list[tuple[int, float]]) -> tuple[int,
 
 
 def berechne_mwst_zeile(brutto_cents: int, mwst_satz: float) -> MwstZeile:
-    """Rundet eine einzelne Bruttoposition in Netto/MwSt. - die Rundungsbasis fuer jede
+    """Rundet eine einzelne Bruttoposition kaufmaennisch in Netto/MwSt. - die Rundungsbasis fuer jede
     Position der E-Rechnung (EN16931 verlangt Rundung je Position, nicht je Beleg)."""
-    netto_cents = round(brutto_cents / (1 + mwst_satz))
+    netto_cents = nettopreis(brutto_cents, mwst_satz)
     return MwstZeile(netto_cents=netto_cents, mwst_cents=brutto_cents - netto_cents, mwst_satz=mwst_satz)
 
 

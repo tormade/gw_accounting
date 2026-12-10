@@ -8,8 +8,9 @@ from getraenkeladen_tool.services.number_suggestion_service import (
 )
 
 
-def test_suggest_order_number_increments_latest_order_number(session):
-    session.add(Order(order_number="AUF-1009", customer_id=1, order_date="2026-07-05", delivery_date="2026-07-05"))
+def test_suggest_order_number_increments_latest_order_number(session, tmp_path):
+    customer = create_customer(session, CustomerCreate(name="Cafe Nord", folder_path=str(tmp_path / "Cafe")))
+    session.add(Order(order_number="AUF-1009", customer_id=customer.id, order_date="2026-07-05", delivery_date="2026-07-05"))
     session.commit()
 
     assert suggest_order_number(session, prefix="AUF-") == "AUF-1010"

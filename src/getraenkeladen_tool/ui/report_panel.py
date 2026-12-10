@@ -42,11 +42,16 @@ from .components.list_export import export_list_button
 from .components.format import euro as _euro
 from .components.message_bar import report
 from ..services.druck_service import DRUCK_ORDNER, druckfassung
-from ..services.erinnerung_service import erinnerungen_drucken, faellige_erinnerungen
+from ..services.erinnerung_service import (
+    erinnerungen_als_mail_entwuerfe,
+    erinnerungen_drucken,
+    faellige_erinnerungen,
+)
 from ..services.kontoauszug_service import read_bank_csv, uebernehmen, zuordnen
+from ..services.rechnungsmail_service import MAIL_ORDNER
 from .datenpflege_panel import PreviewDialog
 from .file_open import open_in_file_manager
-from .geld_dialogs import BankImportDialog
+from .geld_dialogs import BankImportDialog, ErinnerungenDialog
 from .date_input import DateInput, to_display_date
 from .layouts import (
     ContentSurface,
@@ -472,6 +477,9 @@ class ReportPanel(QWidget):
             if not due:
                 report(self, "Keine Zahlungserinnerung fällig.", "info")
                 return
+            self._reminders_due = due
+            self._reminders_action = "print"
+            self._reminders_selected = list(due)
             rows = [
                 (entry.document_number, entry.customer_name, f"{entry.level}. Erinnerung", f"{entry.days_overdue} Tage",
                  _euro(entry.remaining_cents))
@@ -479,17 +487,47 @@ class ReportPanel(QWidget):
             ]
             if not self.confirm_reminders(rows):
                 return
-            archived = erinnerungen_drucken(session, due, self._outputs_dir() / "Erinnerungen")
-            # Abgelegt mit Briefbogen; geoeffnet wird die Fassung fuer das Druckerpapier.
-            path = druckfassung(session, archived, DRUCK_ORDNER / f"{archived.stem}_Druck.pdf")
+            selected = self._reminders_selected or due
+            action = self._reminders_action
+            if action == "email":
+                result = erinnerungen_als_mail_entwuerfe(
+                    session,
+                    selected,
+                    ziel_ordner=MAIL_ORDNER,
+                    datev_upload_dir=getattr(self, "datev_upload_dir", None),
+                )
+                target_to_open = MAIL_ORDNER if result.erstellt else None
+            else:
+                archived = erinnerungen_drucken(session, selected, self._outputs_dir() / "Erinnerungen")
+                # Abgelegt mit Briefbogen; geoeffnet wird die Fassung fuer das Druckerpapier.
+                path = druckfassung(session, archived, DRUCK_ORDNER / f"{archived.stem}_Druck.pdf")
+                target_to_open = path
         finally:
             session.close()
-        if not open_in_file_manager(path):
-            report(self, f"Erinnerungen gespeichert: {path.name}", "info")
+        if self._reminders_action == "email":
+            created = len(result.erstellt)
+            skipped = len(result.ohne_mail)
+            msg = f"{created} Erinnerungs-Mail-Entwürfe vorbereitet"
+            if skipped:
+                msg += f" ({skipped} ohne E-Mail-Adresse übersprungen)"
+            if target_to_open is not None:
+                open_in_file_manager(target_to_open)
+            report(self, msg + ".")
+            return
+        if not open_in_file_manager(target_to_open):
+            report(self, f"Erinnerungen gespeichert: {target_to_open.name}", "info")
         else:
-            report(self, f"{len(rows)} Zahlungserinnerungen erstellt – im PDF drucken.")
+            report(self, f"{len(selected)} Zahlungserinnerungen erstellt – im PDF drucken.")
 
     def confirm_reminders(self, rows) -> bool:
+        due = getattr(self, "_reminders_due", None)
+        if due:
+            dialog = ErinnerungenDialog(self, due)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return False
+            self._reminders_action = dialog.action
+            self._reminders_selected = dialog.selected_reminders()
+            return bool(self._reminders_selected)
         intro = "Für diese überfälligen Rechnungen wird je ein Brief erstellt (ein PDF zum Drucken) und im Verlauf vermerkt."
         return PreviewDialog(self, "Zahlungserinnerungen", intro, ("Rechnung", "Kunde", "Stufe", "überfällig", "offen"),
                              rows).exec() == QDialog.DialogCode.Accepted

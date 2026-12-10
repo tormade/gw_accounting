@@ -30,6 +30,7 @@ from ..kern.regeln.beleg import BelegParameter, BelegSummen, PfandRueckgabe, Pos
 from ..kern.regeln.leergut import lieferschein_leergutzeilen
 from ..kern.regeln.girocode import GiroKonto, epc_text
 from ..kern.regeln.rechnungsbezug import Rechnungsbezug
+from ..kern.regeln.scan import lieferschein_qr_payload
 from ..models import DEFAULT_VAT_RATE_PERCENT
 from .file_service import ensure_parent_folder
 
@@ -267,7 +268,7 @@ def _build_story(
         _positionen(line_items, beleg_summen, delivery_fee_enabled, schrift, preise_netto),
         _pfandrueckgabe(deposit_returns, beleg_summen, is_delivery_note, schrift,
                         deposit_stages),
-        *_summen(title, beleg_summen, schrift, preise_netto),
+        *_summen(title, beleg_summen, schrift, preise_netto, document_number=document_number),
         *_fuss(footer_text, payment_code, schrift),
     ]
 
@@ -399,11 +400,13 @@ def _positionen(
             continue
         name, height = _produktzelle(item["name"], row, schrift, style)
         note = (item.get("note") or "").strip()
+        is_surcharge = bool(item.get("is_surcharge"))
+        deposit_cents = item.get("deposit_cents", 0)
         rows.append(
             [
-                str(quantity) if quantity > 0 else "",
+                "" if is_surcharge else (str(quantity) if quantity > 0 else ""),
                 name,
-                _betrag(item.get("deposit_cents", 0)),
+                "" if (is_surcharge and not deposit_cents) else _betrag(deposit_cents),
                 _betrag(item["unit_price_cents"]),
                 _betrag(beleg_summen.positionssummen_cents[index]) if quantity > 0 else "",
                 note,
@@ -517,7 +520,13 @@ def _auffuellen(rows: list[list], heights: list[float], min_rows: int, row_heigh
         heights.append(row_height)
 
 
-def _summen(title: str, beleg_summen: BelegSummen, schrift: _Schrift, preise_netto: bool = False) -> list:
+def _summen(
+    title: str,
+    beleg_summen: BelegSummen,
+    schrift: _Schrift,
+    preise_netto: bool = False,
+    document_number: str | None = None,
+) -> list:
     """Zeilen 41-43. Netto/MwSt. kommen aus dem gemeinsamen Rechenergebnis
     (berechne_beleg) - dieselben Werte wie auf der Karte und in der E-Rechnung, je
     Steuersatz. Der Lieferschein weist keine Steuer aus (wie Dolibarr/Odoo): Ein
@@ -529,7 +538,7 @@ def _summen(title: str, beleg_summen: BelegSummen, schrift: _Schrift, preise_net
             [_pt(ROW_GROSS)],
             _gross_style(schrift),
         )
-        return [gross, Spacer(1, 2 * mm), _empfangsquittung(schrift)]
+        return [gross, Spacer(1, 2 * mm), _empfangsquittung(schrift, document_number=document_number)]
 
     betrag_wort = _BETRAG_WORT.get(title, "Betrag")
     zuschlag = "zuzügl. " if preise_netto else ""
@@ -562,11 +571,39 @@ def _gross_style(schrift: _Schrift, row: int = 0) -> list:
     ]
 
 
-def _empfangsquittung(schrift: _Schrift) -> Table:
-    """Feld fuer den Fahrer: Bemerkungen notieren und Empfang quittieren lassen.
+def _empfangsquittung(schrift: _Schrift, document_number: str | None = None) -> Table:
+    """Feld fuer den Fahrer: Bemerkungen notieren, Empfang quittieren lassen + QR-Code fuer 1-Sekunden-Ruecklauf.
 
-    Der ausgefuellte Lieferschein ist die Grundlage fuer den Ruecklauf (Rechnung)."""
+    Der ausgefuellte Lieferschein ist die Grundlage fuer den Ruecklauf (Rechnung).
+    Der kleine QR-Code rechts enthaelt ``GW-LS:<Lieferscheinnummer>`` ohne die Box zu erhoehen."""
     label = ParagraphStyle("BelegFeld", fontName=schrift.regular, fontSize=_pt(8), leading=_pt(10))
+    qr_col_width = 16 * mm
+    if (document_number or "").strip():
+        qr_drawing = _girocode_bild(lieferschein_qr_payload(document_number), 13 * mm)
+        box = Table(
+            [
+                [Paragraph(f"<font name='{schrift.bold}'>Bemerkungen</font>", label), "", qr_drawing],
+                [Paragraph(f"<font name='{schrift.bold}'>Ware erhalten</font><br/>Datum, Unterschrift", label), "", ""],
+            ],
+            colWidths=[sum(GRID_COLUMNS[:2]), sum(GRID_COLUMNS[2:]) - qr_col_width, qr_col_width],
+            rowHeights=[9 * mm, 13 * mm],
+            hAlign="LEFT",
+        )
+        box.setStyle(
+            TableStyle(
+                [
+                    ("GRID", (0, 0), (-1, -1), GRID_LINE_WIDTH, colors.black),
+                    ("SPAN", (2, 0), (2, 1)),
+                    ("VALIGN", (0, 0), (1, 1), "TOP"),
+                    ("VALIGN", (2, 0), (2, 1), "MIDDLE"),
+                    ("ALIGN", (2, 0), (2, 1), "CENTER"),
+                    ("PADDING", (0, 0), (1, 1), CELL_PADDING),
+                    ("PADDING", (2, 0), (2, 1), 1),
+                ]
+            )
+        )
+        return box
+
     box = Table(
         [
             [Paragraph(f"<font name='{schrift.bold}'>Bemerkungen</font>", label), ""],
@@ -695,6 +732,7 @@ def _berechne(
                 preis_cents=item["unit_price_cents"],
                 pfand_cents=item.get("deposit_cents", 0),
                 mwst_satz=item.get("vat_rate_percent", DEFAULT_VAT_RATE_PERCENT) / 100,
+                ist_zuschlag=bool(item.get("is_surcharge")),
             )
             for item in line_items
         ],

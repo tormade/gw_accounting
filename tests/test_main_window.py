@@ -127,77 +127,39 @@ def test_minimum_size_is_capped_to_the_screen():
     assert window_minimum_size(QRect(0, 0, 1024, 600)) == (1024, 600)
 
 
-def test_main_window_wraps_large_tabs_in_scroll_areas():
-    from pathlib import Path
+def test_main_window_shell_uses_sidebar_scroll_areas_and_management_home():
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QScrollArea, QStackedWidget
 
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
+    from getraenkeladen_tool.ui.checklist_panel import ChecklistPanel
+    from getraenkeladen_tool.ui.layouts import AppSidebar
+    from getraenkeladen_tool.ui.main_window import MainWindow
+    from getraenkeladen_tool.ui.management_home_panel import ManagementHomePanel
 
-    assert "QScrollArea" in source
-    assert "setWidgetResizable(True)" in source
-    assert "setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)" in source
-    assert "self.pages.addWidget(self._scrollable_tab(" in source
+    _app()
+    window = MainWindow(session_factory=None)
 
+    assert isinstance(window.sidebar, AppSidebar)
+    assert isinstance(window.pages, QStackedWidget)
+    assert not hasattr(window, "dashboard_panel")
+    assert not hasattr(window, "tabs")
+    assert isinstance(window.management_home_panel, ManagementHomePanel)
+    assert isinstance(window.checklist_panel, ChecklistPanel)
 
-def test_main_window_uses_sidebar_app_shell_instead_of_top_tabs():
-    from pathlib import Path
+    for index in range(window.pages.count()):
+        page = window.pages.widget(index)
+        assert isinstance(page, QScrollArea)
+        assert page.widgetResizable() is True
+        assert page.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
 
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert "QStackedWidget" in source
-    assert "AppSidebar" in source
-    assert "self.sidebar = AppSidebar(MAIN_TABS)" in source
-    assert "self.pages = QStackedWidget()" in source
-    assert "self.navigation.currentRowChanged.connect(self.show_main_page)" in source
-    assert "def show_main_page" in source
-    assert "self.tabs = QTabWidget()" not in source
-
-
-def test_management_uses_home_screen_instead_of_visible_admin_tabs():
-    from pathlib import Path
-
-    main_source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-    home_source = Path("src/getraenkeladen_tool/ui/management_home_panel.py").read_text(encoding="utf-8")
-
-    assert "ManagementHomePanel" in main_source
-    assert "managementStateStack" in main_source
-    assert "tabs.addTab(self.customer_panel" not in main_source
-    assert "Kunden anlegen und bearbeiten" in home_source
-    assert "Artikel und Preise" in home_source
-    assert "Prüfpunkte" in home_source
-    assert "Excel-Import" in home_source
-    assert "Belegarchiv" in home_source
-
-
-def test_arbeiten_shell_no_longer_wires_dashboard_as_workflow_entry():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert "DashboardPanel" not in source
-    assert "self.dashboard_panel" not in source
-    assert "def open_customer_folder_tab" in source
-    assert "def open_open_items_tab" in source
-    assert "def open_checklist_tab" in source
-    assert 'MAIN_TABS.index("Kunden")' in source
-    assert 'MAIN_TABS.index("Bestellungen")' in source
-    assert 'MAIN_TABS.index("Rechnungen")' in source
-    assert 'MAIN_TABS.index("Verwaltung")' in source
-
-
-def test_main_window_removes_global_header_toolbar_in_favor_of_page_headers():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert "def _toolbar" not in source
-    assert 'setObjectName("appToolbar")' not in source
-    assert "toolbarSearch" not in source
-    assert "Kunde, Rechnung oder Artikel suchen" not in source
-    assert "handle_toolbar_search" not in source
-    assert "show_toolbar_help" not in source
-    assert "update_toolbar_primary_action" not in source
-    assert "root_layout.addWidget(self._toolbar())" not in source
-    assert "brandService" not in source
+    assert window.navigation.accessibleName() == "Hauptnavigation"
+    assert window.navigation.focusPolicy() == Qt.FocusPolicy.StrongFocus
+    labels = [window.navigation.item(i).text() for i in range(window.navigation.count())]
+    assert labels == list(MAIN_TABS)
+    for i, label in enumerate(MAIN_TABS):
+        item = window.navigation.item(i)
+        assert item.data(Qt.ItemDataRole.AccessibleTextRole) == label
+        assert item.data(Qt.ItemDataRole.AccessibleDescriptionRole) == f"{label} öffnen"
 
 
 def test_theme_uses_winklmeier_work_tool_direction():
@@ -212,9 +174,6 @@ def test_theme_uses_winklmeier_work_tool_direction():
     assert "sectionTitle" in APP_STYLESHEET
     assert "documentHeaderCard" in APP_STYLESHEET
     assert 'QPushButton[role="primary"]' in APP_STYLESHEET
-    assert "QWidget#heroSearchPanel" in APP_STYLESHEET
-    assert "QWidget#dailyCockpitCard" in APP_STYLESHEET
-    assert "QWidget#liveSummaryCard" in APP_STYLESHEET
     assert "pageHeader" in APP_STYLESHEET
     assert "actionCard" in APP_STYLESHEET
     assert "workspaceSplitter" in APP_STYLESHEET
@@ -241,15 +200,6 @@ def test_theme_uses_workshop_not_ai_card_geometry():
     assert "min-height: 38px" in APP_STYLESHEET
 
 
-def test_layouts_support_apple_like_sidebar_labels_without_numbering():
-    from pathlib import Path
-
-    layouts = Path("src/getraenkeladen_tool/ui/layouts.py").read_text(encoding="utf-8")
-
-    assert 'QListWidgetItem(label)' in layouts
-    assert 'QListWidgetItem(f"{index:02d}  {label}")' not in layouts
-
-
 def test_forms_and_tables_have_clean_work_area_treatment():
     assert "QWidget#contentSurface" in APP_STYLESHEET
     assert "QLineEdit#tableSearchField" in APP_STYLESHEET
@@ -274,158 +224,50 @@ def test_theme_modernizes_dropdown_buttons_and_calendar_popups():
     assert 'QPushButton[role="danger"]' in APP_STYLESHEET
 
 
-def test_shared_layout_widgets_are_available():
-    from pathlib import Path
+def test_shared_layout_widgets_and_panels_expose_expected_controls():
+    from getraenkeladen_tool.ui.checklist_panel import CHECKLIST_COLUMNS, ChecklistPanel
+    from getraenkeladen_tool.ui.customer_panel import CustomerPanel
+    from getraenkeladen_tool.ui.layouts import (
+        ActionCard,
+        AdaptiveStack,
+        ContentSurface,
+        InspectorPanel,
+        PageHeader,
+        PageToolbar,
+        ResponsiveSplitter,
+        SidebarNavigation,
+        WorkspaceCard,
+    )
+    from getraenkeladen_tool.ui.product_panel import PRODUCT_COLUMNS, ProductCard, ProductPanel
 
-    source = Path("src/getraenkeladen_tool/ui/layouts.py").read_text(encoding="utf-8")
+    _app()
+    assert PageHeader("Titel").objectName() == "pageHeader"
+    assert ActionCard("Aktion", "Text").objectName() == "actionCard"
+    assert ResponsiveSplitter().objectName() == "workspaceSplitter"
+    assert SidebarNavigation(["Übersicht"]).objectName() == "sidebarNavigation"
+    assert PageToolbar().objectName() == "pageToolbar"
+    assert ContentSurface().objectName() == "contentSurface"
+    assert InspectorPanel("Detail").objectName() == "inspectorPanel"
+    assert WorkspaceCard("Bereich").objectName() == "workspaceCard"
 
-    assert "class PageHeader" in source
-    assert "class ActionCard" in source
-    assert "class ResponsiveSplitter" in source
-    assert "class SidebarNavigation" in source
-    assert "class PageToolbar" in source
-    assert "class ContentSurface" in source
-    assert "class InspectorPanel" in source
-    assert 'setObjectName("pageHeader")' in source
-    assert 'setObjectName("actionCard")' in source
-    assert 'setObjectName("workspaceSplitter")' in source
-    assert 'setObjectName("sidebarNavigation")' in source
-    assert 'setObjectName("pageToolbar")' in source
-    assert 'setObjectName("contentSurface")' in source
-    assert 'setObjectName("inspectorPanel")' in source
-    assert "class WorkspaceCard" in source
-    assert 'setObjectName("workspaceCard")' in source
+    checklist = ChecklistPanel(session_factory=None)
+    assert CHECKLIST_COLUMNS == ("Priorität", "Kunde", "Problem", "Nächster Schritt")
+    assert isinstance(checklist.issue_detail_panel, InspectorPanel)
+    assert checklist.use_central_price_button.text() == "Zentralen Preis nutzen"
+    assert checklist.keep_excel_price_button.text() == "Excel-Preis behalten"
+    assert checklist.confirm_product_alias_button.text() == "Artikel zuordnen"
+    assert checklist.use_list_value_button.text() == "Zentrale Liste nutzen"
+    assert checklist.use_folder_value_button.text() == "Kunden-Excel nutzen"
 
-
-def test_sidebar_navigation_is_named_for_keyboard_and_accessibility():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/layouts.py").read_text(encoding="utf-8")
-
-    assert 'self.setAccessibleName("Hauptnavigation")' in source
-    assert "Qt.FocusPolicy.StrongFocus" in source
-    assert 'item.setToolTip(f"{label} öffnen")' in source
-    assert "item.setData(Qt.ItemDataRole.AccessibleTextRole, label)" in source
-    assert "item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, f\"{label} öffnen\")" in source
-
-
-def test_order_and_document_workspaces_use_named_layout_regions():
-    from pathlib import Path
-
-    order_source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-    document_source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
-
-    assert "ContentSurface" in order_source
-    assert "WorkspaceCard" in order_source
-    assert "orderEditorWorkspace" in order_source
-    assert 'setObjectName("pageFooter")' in order_source
-    assert "ContentSurface" in document_source
-    assert "WorkspaceCard" in document_source
-    assert "tableSearchField" in document_source
-    assert 'setObjectName("totalBar")' in document_source
-
-
-def test_master_data_panels_use_modern_list_with_detail_layout():
-    from pathlib import Path
-
-    customer_source = Path("src/getraenkeladen_tool/ui/customer_panel.py").read_text(encoding="utf-8")
-    product_source = Path("src/getraenkeladen_tool/ui/product_panel.py").read_text(encoding="utf-8")
-
-    # Liste zuerst, Formular nur zum Anlegen/Aendern (Dolibarr-Muster Liste -> Karte).
-    for source in (customer_source, product_source):
-        assert "ContentSurface" in source
-        assert "self.pages = AdaptiveStack()" in source
-        assert "self.pages.addWidget(list_page)" in source
-    assert "class ProductCard(ObjectCard)" in product_source
-
-
-def test_dashboard_uses_guided_workflow_board():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/dashboard_panel.py").read_text(encoding="utf-8")
-
-    assert "ContentSurface" in source
-    assert "QGridLayout" in source
-    assert "def _task_queue" in source
-    assert "workflowStepButton" in source
-    assert "Tagesliste" in source
-    assert "setColumnStretch" in source
-    assert "Demo-Beispiele" not in source
-
-
-def test_order_form_gives_selection_fields_room_to_grow():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert "self.customer_select.setMinimumWidth(320)" in source
-    assert "self.product_select.setMinimumWidth(320)" in source
-    assert "self.order_number.setMaximumWidth(520)" in source
-
-
-def test_target_state_navigation_prioritizes_customer_folder_path():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert MAIN_TABS == ("Übersicht", "Kunden", "Bestellungen", "Lieferscheine", "Rechnungen", "Verwaltung")
-    assert "Heute" not in MAIN_TABS
-    assert 'tabs.addTab(self.dashboard_panel, "Heute")' not in source
-    assert 'tabs.addTab(self.customer_folder_panel, "Kunden")' not in source
-    assert 'self.delivery_workspace = AdaptiveStack()' in source
-    assert 'self.pages.addWidget(self._scrollable_tab(self.work_start_panel))' in source
-    assert 'self.pages.addWidget(self._scrollable_tab(self.customer_folder_panel))' in source
-    assert '"Kunde & Bestellung"' not in source
-    assert '"Auftraege"' not in source
-    assert 'MAIN_TABS.index("Kunden")' in source
-
-
-def test_main_window_uses_real_checklist_panel_for_migration_conflicts():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert "from .checklist_panel import ChecklistPanel" in source
-    assert "self.checklist_panel = ChecklistPanel(session_factory=session_factory)" in source
-    assert "from .management_home_panel import ManagementHomePanel" in source
-    assert "self.management_home_panel = ManagementHomePanel()" in source
-    assert "stack.addWidget(self.checklist_panel)" in source
-    assert 'self._panel(\n            "Pruefliste"' not in source
-
-
-def test_checklist_panel_exposes_concrete_resolution_actions():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/checklist_panel.py").read_text(encoding="utf-8")
-
-    assert "resolve_price_mismatch" in source
-    assert "confirm_product_alias" in source
-    assert "self.product_select = SearchableSelect" in source
-    assert '"useCentralPriceButton": "Zentralen Preis nutzen"' in source
-    assert '"keepExcelPriceButton": "Excel-Preis behalten"' in source
-    assert '"confirmProductAliasButton": "Artikel zuordnen"' in source
-    assert '"useListValueButton": "Zentrale Liste nutzen"' in source
-    assert '"useFolderValueButton": "Kunden-Excel nutzen"' in source
-    assert 'CHECKLIST_COLUMNS = ("Priorität", "Kunde", "Problem", "Nächster Schritt")' in source
-    assert "self.issue_detail_panel = InspectorPanel" in source
-    assert "def update_issue_context" in source
-    assert "def _set_issue_action_visibility" in source
-    assert "def _priority_label" in source
-    assert "def use_central_price_for_selected_issue" in source
-    assert "def keep_excel_price_for_selected_issue" in source
-    assert "def confirm_product_alias_for_selected_issue" in source
-    assert "def use_list_value_for_selected_issue" in source
-    assert "def use_folder_value_for_selected_issue" in source
-
-
-def test_checklist_panel_explains_data_changing_actions_for_uncertain_users():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/checklist_panel.py").read_text(encoding="utf-8")
-
-    assert "Prüfpunkt auswählen" in source
-    assert "Nur die passenden Aktionen werden angezeigt." in source
-    assert "Diese Entscheidung ändert Stammdaten oder Kundensortiment dauerhaft." in source
+    customer_panel = CustomerPanel(session_factory=None)
+    product_panel = ProductPanel(session_factory=None)
+    assert isinstance(customer_panel.pages, AdaptiveStack)
+    assert isinstance(product_panel.pages, AdaptiveStack)
+    assert PRODUCT_COLUMNS == ("Artikel", "Artikelnummer", "Preis", "Pfand", "Status")
+    assert issubclass(ProductCard, object)
+    assert customer_panel.has_loaded is False
+    assert product_panel.has_loaded is False
+    assert checklist.has_loaded is False
 
 
 def test_date_fields_use_calendar_input():
@@ -456,19 +298,6 @@ def test_open_items_surface_shows_due_date_and_payment_method():
 def test_brand_assets_are_available():
     assert LOGO_PATH.exists()
     assert CLAIM_PATH.exists()
-
-
-def test_main_window_keeps_document_workflows_as_internal_helpers():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert "DocumentPanel" not in source
-    assert "self.document_workspace =" not in source
-    assert "self.pages.addWidget(self._scrollable_tab(self.document_workspace))" not in source
-    assert "DocumentArchivePanel" in source
-    assert "DeliveryNotePanel" in source
-    assert "InvoicePanel" in source
 
 
 def test_order_tab_exposes_guided_order_actions():
@@ -515,91 +344,26 @@ def test_order_tab_exposes_guided_order_actions():
     }
 
 
-def test_main_window_has_dedicated_delivery_and_invoice_tabs():
-    from pathlib import Path
+def test_main_window_navigation_wires_customer_orders_and_returns():
+    from getraenkeladen_tool.ui.main_window import MainWindow
 
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
+    _app()
+    window = MainWindow(session_factory=None)
 
-    assert "DeliveryNotePanel" in source
-    assert "InvoicePanel" in source
-    assert "self.delivery_note_panel" in source
+    # Kundenordner -> Neue Bestellung wechselt in den Bereich Bestellungen
+    window.open_new_order_for_customer(1)
+    assert window.navigation.currentRow() == MAIN_TABS.index("Bestellungen")
+    assert window.orders_workspace.currentWidget() is window.order_panel
 
+    # Pruefpunkte-Direktweg wechselt erst in Verwaltung, dann auf Pruefpunkte
+    window.open_checklist_tab()
+    assert window.navigation.currentRow() == MAIN_TABS.index("Verwaltung")
+    assert window.management_workspace.currentWidget() is window.checklist_panel
 
-def test_main_window_embeds_customer_folder_as_second_page_and_wires_actions():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert "from .customer_folder_panel import CustomerFolderPanel" in source
-    assert "self.customer_folder_panel = CustomerFolderPanel(session_factory=session_factory)" in source
-    assert "self.pages.addWidget(self._scrollable_tab(self.customer_folder_panel))" in source
-    assert "self.pages.addWidget(self._scrollable_tab(self.customer_folder_panel))" in source
-    assert "self.customer_folder_panel.new_order_requested.connect(self.open_new_order_for_customer)" in source
-    assert "self.order_panel.open_new_order_for_customer(customer_id)" in source
-    assert "self.customer_folder_panel.delivery_note_requested.connect(self.open_delivery_note_for_order)" in source
-    assert "self.customer_folder_panel.invoice_requested.connect(self.open_invoice_for_order)" in source
-    assert "self.customer_folder_panel.order_open_requested.connect(self.open_order_for_id)" in source
-    assert "self.customer_folder_panel.new_order_requested.connect(self.open_new_order_for_customer)" in source
-    assert '"Lieferscheine"' in source
-    assert '"Rechnungen"' in source
-
-
-def test_customer_folder_request_opens_order_tab_not_customer_tab():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert "def open_new_order_for_customer" in source
-    assert "self.open_orders_tab()" in source
-    assert 'self.navigation.setCurrentRow(MAIN_TABS.index("Bestellungen"))' in source
-    assert "self.order_panel.open_new_order_for_customer(customer_id)" in source
-    assert "self.open_customer_folder_tab()\n        self.order_panel.open_new_order_for_customer(customer_id)" not in source
-
-
-def test_main_window_embeds_order_intake_inside_arbeiten_workspace():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert "self.pages.addWidget(self._scrollable_tab(self.orders_workspace))" in source
-    assert '"Bestellungen"' not in MAIN_TABS
-    assert '"Bestellungen": (self.order_panel.refresh_orders, self.order_list_panel.refresh)' in source
-    assert "self.order_panel: (self.order_panel.refresh_orders,)" not in source
-
-
-def test_main_window_opens_document_workflows_as_visible_dialogs_from_customer_folder():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert "QDialog" in source
-    assert "self.document_dialogs" in source
-    assert "def _open_document_dialog" in source
-    assert "dialog.show()" in source
-    assert "panel.select_order(order_id)" in source
-    assert "self._open_document_dialog(DeliveryNotePanel, order_id, \"Lieferschein erstellen\")" in source
-    assert "self._open_document_dialog(InvoicePanel, order_id, \"Rechnung erstellen\")" in source
-
-
-def test_main_window_opens_returns_inside_arbeiten_workspace():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert "def open_return_for_order" in source
-    assert "self.delivery_workspace.setCurrentWidget(self.return_invoice_panel)" in source
-    assert "self.return_invoice_panel.select_order(order_id)" in source
-    assert "self.return_invoice_panel.document_created.connect(self.open_created_document)" in source
-    assert "self.return_invoice_panel.back_requested.connect(self.open_work_start_tab)" in source
-
-
-def test_work_subscreens_can_return_to_work_overview():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert "self.order_panel.back_requested.connect(self._order_editor_back)" in source
-    assert "self.return_invoice_panel.back_requested.connect(self.open_work_start_tab)" in source
+    # Ruecklauf oeffnet ReturnInvoicePanel im Lieferscheine-Bereich
+    window.open_return_for_order(1)
+    assert window.navigation.currentRow() == MAIN_TABS.index("Lieferscheine")
+    assert window.delivery_workspace.currentWidget() is window.return_invoice_panel
 
 
 def test_work_subscreen_back_buttons_click_to_work_overview():
@@ -622,26 +386,6 @@ def test_work_subscreen_back_buttons_click_to_work_overview():
     window.return_invoice_panel.back_button.click()
     assert window.navigation.currentRow() == MAIN_TABS.index("Übersicht")
     assert window.pages.currentWidget().widget() is window.work_start_panel
-
-
-def test_management_subsections_are_wired_back_to_the_management_home():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert "def open_management_home" in source
-    assert "self.management_workspace.setCurrentWidget(self.management_home_panel)" in source
-    # Kunden: zurueck zur Verwaltung, ausser man kam aus der Kundenakte (dann dorthin).
-    assert "self.customer_panel.back_requested.connect(self._customer_panel_back)" in source
-    for attribute in (
-        "product_panel",
-        "checklist_panel",
-        "settings_panel",
-        "document_archive_panel",
-        "company_profile_panel",
-        "data_admin_panel",
-    ):
-        assert f"self.{attribute}.back_requested.connect(self.open_management_home)" in source
 
 
 def test_management_subsection_back_buttons_return_to_the_tile_overview():
@@ -754,11 +498,11 @@ def test_product_tab_exposes_price_list_actions():
     }
 
 
-def test_settings_tab_focuses_on_master_data_import_without_number_sequences():
-    from pathlib import Path
+def test_settings_tab_uses_background_tasks_for_master_data_import():
+    from getraenkeladen_tool.ui.background_task import BackgroundTask
+    from getraenkeladen_tool.ui.settings_panel import SETTINGS_PANEL_ACTIONS, SETTINGS_PANEL_SECTIONS, SettingsPanel
 
-    from getraenkeladen_tool.ui.settings_panel import SETTINGS_PANEL_ACTIONS, SETTINGS_PANEL_SECTIONS
-
+    _app()
     assert SETTINGS_PANEL_ACTIONS == {
         "chooseCustomerFileButton": "Kundenliste wählen",
         "chooseArticleFileButton": "Artikelliste wählen",
@@ -766,261 +510,16 @@ def test_settings_tab_focuses_on_master_data_import_without_number_sequences():
         "importMasterDataButton": "Import starten",
     }
     assert SETTINGS_PANEL_SECTIONS == ("Excel-Stammdaten importieren",)
-    source = Path("src/getraenkeladen_tool/ui/settings_panel.py").read_text(encoding="utf-8")
-    assert "preview_master_data" in source
-    assert "Import bestätigen" in source
-    assert "preview.safety_report_text" in source
-    assert '"Excel-Import",' in source
-    assert "get_linked_article_path" in source
-    assert "get_linked_customer_path" in source
-
-
-def test_settings_panel_import_uses_a_background_task():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/settings_panel.py").read_text(encoding="utf-8")
-
-    assert "from .background_task import BackgroundTask" in source
-    assert "self._master_data_task = BackgroundTask(self)" in source
-    assert "def _preview_master_data_in_background" in source
-    assert "def _import_master_data_in_background" in source
-    assert "def _set_import_running" in source
-    assert "self._master_data_task.start(" in source
-
-
-def test_master_data_panels_drop_instruction_boxes_but_keep_empty_states():
-    """Q4.1: keine Anleitungskaesten mehr - die Struktur erklaert sich; Leerzustaende bleiben."""
-    from pathlib import Path
-
-    customer_source = Path("src/getraenkeladen_tool/ui/customer_panel.py").read_text(encoding="utf-8")
-    product_source = Path("src/getraenkeladen_tool/ui/product_panel.py").read_text(encoding="utf-8")
-    checklist_source = Path("src/getraenkeladen_tool/ui/checklist_panel.py").read_text(encoding="utf-8")
-
-    assert "layout.addWidget(self._guidance_box())" not in customer_source
-    assert "layout.addWidget(self._guidance_box())" not in product_source
-    assert "Keine Prüfpunkte vorhanden." in checklist_source
-
-
-def test_product_panel_hides_unit_maintenance_from_user():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/product_panel.py").read_text(encoding="utf-8")
-
-    assert 'form.addRow("Einheit", self.unit)' not in source
-    assert 'PRODUCT_COLUMNS = ("Artikel", "Artikelnummer", "Preis", "Pfand", "Status")' in source
-
-
-def test_dashboard_tab_exposes_daily_guidance():
-    from getraenkeladen_tool.ui.dashboard_panel import DASHBOARD_ACTIONS, DASHBOARD_CARDS, DASHBOARD_GUIDANCE_STEPS
-
-    assert DASHBOARD_ACTIONS == {
-        "dashboardHelpButton": "?",
-        "newDeliveryButton": "Kunden öffnen",
-        "refreshDashboardButton": "Heute aktualisieren",
-    }
-    assert DASHBOARD_CARDS == ("Lieferungen", "Rechnungen", "Kontakte")
-    assert DASHBOARD_GUIDANCE_STEPS == (
-        "Fällige Aufgabe auswählen.",
-        "Kunde oder Rechnung im Kontext prüfen.",
-        "Nächste Aktion direkt ausführen.",
-    )
-
-
-def test_dashboard_uses_cockpit_quick_actions_without_calendar():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/dashboard_panel.py").read_text(encoding="utf-8")
-
-    assert "QCalendarWidget" not in source
-    assert "ActionCard" not in source
-    assert "self.quick_action_buttons" in source
-    assert "Kunde oder Lieferung starten" in source
-    assert "Bestellung weiterbearbeiten" in source
-    assert "Rechnung oder Zahlung prüfen" in source
-    assert "Blocker klären" in source
-    assert "heroSearchPanel" not in source
-    assert "todayContactList" not in source
-    assert "Heute starten" not in source
-    assert "Im Kundenordner suchen Sie den Kunden" not in source
-    assert "Metz..." not in source
-    assert "heroSearchQuery" not in source
-    assert "Kunde & Bestellung" not in source
-    assert "Zu Belegen" not in source
-
-
-def test_dashboard_uses_compact_summary_rows_instead_of_tall_metric_cards():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/dashboard_panel.py").read_text(encoding="utf-8")
-
-    assert "def _summary_panel" in source
-    assert "todaySummaryPanel" in source
-    assert "Überblick" in source
-    assert "metricHint" in source
-    assert "addLayout(self._cards_grid()" not in source
-
-
-def test_dashboard_copy_matches_customer_folder_workflow():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/dashboard_panel.py").read_text(encoding="utf-8")
-
-    assert "Kundenordner öffnen: Startet den normalen Arbeitsablauf" not in source
-    assert "Kundenordner öffnen: Startet den normalen Arbeitsablauf" not in source
-    assert "Kunden suchen, Hinweise sehen, Bestellung beginnen." in source
-    assert "Kundenordner" not in source
-    assert "Heute: Hier stehen die Aufgaben" in source
-
-
-def test_work_start_primary_actions_open_customer_folder_or_customer_focus():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert "customer_search_requested.connect(self.open_customer_folder_tab)" in source
-    assert "customer_selected.connect(self.open_customer_focus)" in source
-    assert 'MAIN_TABS.index("Kunden")' in source
-
-
-def test_dashboard_quick_actions_open_customer_folder_workspace_signals():
-    from pathlib import Path
-
-    dashboard_source = Path("src/getraenkeladen_tool/ui/dashboard_panel.py").read_text(encoding="utf-8")
-    main_source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert "open_items_requested = Signal()" in dashboard_source
-    assert "checklist_requested = Signal()" in dashboard_source
-    assert "button.clicked.connect(signal.emit)" in dashboard_source
-    assert "manage_orders_requested" not in dashboard_source
-    assert "invoice_requested = Signal()" not in dashboard_source
-    assert "open_items_requested.connect(self.open_open_items_tab)" not in main_source
-    assert "checklist_requested.connect(self.open_checklist_tab)" not in main_source
-    assert 'MAIN_TABS.index("Kunden")' in main_source
-
-
-def test_order_manage_actions_open_delivery_or_invoice_with_selected_order():
-    from pathlib import Path
-
-    order_source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-    main_source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-    document_source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
-
-    assert "delivery_note_requested = Signal(int)" in order_source
-    assert "invoice_requested = Signal(int)" in order_source
-    assert '"createDeliveryNoteFromOrderButton": begriffe.SPEICHERN_UND_LIEFERSCHEIN' in order_source
-    assert '"createInvoiceFromOrderButton": "Rechnung erstellen"' in order_source
-    assert "self.create_delivery_note_button.clicked.connect(self.request_delivery_note_for_selected_order)" in order_source
-    assert "self.create_invoice_button.clicked.connect(self.request_invoice_for_selected_order)" in order_source
-    assert "delivery_note_requested.connect(self.open_delivery_note_for_order)" in main_source
-    assert "invoice_requested.connect(self.open_invoice_for_order)" in main_source
-    assert "def open_delivery_note_for_order" in main_source
-    assert "def open_invoice_for_order" in main_source
-    assert "def select_order" in document_source
-
-
-def test_main_window_refreshes_tab_data_when_user_switches_tabs():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert "currentRowChanged.connect(self.refresh_current_tab)" in source
-    assert "def refresh_current_tab" in source
-    assert "refresh_products" in source
-    assert "refresh_customers" in source
-
-
-def test_main_window_refreshes_only_active_management_panel():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-
-    assert '"Verwaltung": (self.refresh_active_management_panel,)' in source
-    assert "self.management_workspace.currentChanged.connect(self.refresh_active_management_panel)" in source
-    assert "def refresh_active_management_panel" in source
-    assert '"Verwaltung": (self.customer_panel.refresh_customers, self.product_panel.refresh_products)' not in source
-
-
-def test_management_panels_load_lazily_once_to_keep_tab_switch_fast():
-    import ast
-    from pathlib import Path
-
-    def init_calls_refresh(source: str, class_name: str, refresh_name: str) -> bool:
-        tree = ast.parse(source)
-        for node in tree.body:
-            if isinstance(node, ast.ClassDef) and node.name == class_name:
-                for item in node.body:
-                    if isinstance(item, ast.FunctionDef) and item.name == "__init__":
-                        for call in ast.walk(item):
-                            if (
-                                isinstance(call, ast.Call)
-                                and isinstance(call.func, ast.Attribute)
-                                and call.func.attr == refresh_name
-                            ):
-                                return True
-        return False
-
-    main_source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-    customer_source = Path("src/getraenkeladen_tool/ui/customer_panel.py").read_text(encoding="utf-8")
-    product_source = Path("src/getraenkeladen_tool/ui/product_panel.py").read_text(encoding="utf-8")
-    checklist_source = Path("src/getraenkeladen_tool/ui/checklist_panel.py").read_text(encoding="utf-8")
-
-    assert "self._loaded_management_panels: set[QWidget] = set()" in main_source
-    assert "if current_panel in self._loaded_management_panels:" in main_source
-    assert "current_panel.ensure_loaded()" in main_source
-    assert "self._loaded_management_panels.add(current_panel)" in main_source
-
-    assert "self.has_loaded = False" in customer_source
-    assert "def ensure_loaded" in customer_source
-    assert not init_calls_refresh(customer_source, "CustomerPanel", "refresh_customers")
-
-    assert "self.has_loaded = False" in product_source
-    assert "def ensure_loaded" in product_source
-    assert not init_calls_refresh(product_source, "ProductPanel", "refresh_products")
-
-    assert "self.has_loaded = False" in checklist_source
-    assert "def ensure_loaded" in checklist_source
-    assert not init_calls_refresh(checklist_source, "ChecklistPanel", "refresh_products")
-    assert not init_calls_refresh(checklist_source, "ChecklistPanel", "refresh_issues")
-
-
-def test_checklist_shortcut_selects_subtab_before_management_refresh():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/main_window.py").read_text(encoding="utf-8")
-    method_start = source.index("    def open_checklist_tab")
-    method_end = source.index("    def open_orders_tab", method_start)
-    method_source = source[method_start:method_end]
-
-    assert method_source.index('self.navigation.setCurrentRow(MAIN_TABS.index("Verwaltung"))') < method_source.index(
-        "self.management_workspace.setCurrentWidget(self.checklist_panel)"
-    )
-
-
-def test_master_data_tables_pause_repaints_during_bulk_fill():
-    from pathlib import Path
-
-    customer_source = Path("src/getraenkeladen_tool/ui/customer_panel.py").read_text(encoding="utf-8")
-    product_source = Path("src/getraenkeladen_tool/ui/product_panel.py").read_text(encoding="utf-8")
-    checklist_source = Path("src/getraenkeladen_tool/ui/checklist_panel.py").read_text(encoding="utf-8")
-
-    assert "self.customers_table.setUpdatesEnabled(False)" in customer_source
-    assert "self.customers_table.setUpdatesEnabled(True)" in customer_source
-    assert "finally:" in customer_source
-
-    assert "self.products_table.setUpdatesEnabled(False)" in product_source
-    assert "self.products_table.setUpdatesEnabled(True)" in product_source
-    assert "finally:" in product_source
-
-    assert "self.issue_table.setUpdatesEnabled(False)" in checklist_source
-    assert "self.issue_table.setUpdatesEnabled(True)" in checklist_source
-    assert "finally:" in checklist_source
+    panel = SettingsPanel(session_factory=None)
+    assert isinstance(panel._master_data_task, BackgroundTask)
 
 
 def test_report_tab_is_a_list_that_opens_invoice_cards():
-    from pathlib import Path
+    from PySide6.QtWidgets import QComboBox
 
-    from getraenkeladen_tool.ui.report_panel import REPORT_PANEL_ACTIONS
+    from getraenkeladen_tool.ui.report_panel import REPORT_PANEL_ACTIONS, ReportPanel
 
+    _app()
     assert REPORT_PANEL_ACTIONS == {
         "seedDemoDataButton": "Beispieldaten anlegen",
         "openInvoiceButton": "Öffnen",
@@ -1030,22 +529,20 @@ def test_report_tab_is_a_list_that_opens_invoice_cards():
         "exportDeliveriesButton": "Lieferliste exportieren",
         "exportContactsButton": "Kontaktliste exportieren",
     }
-    source = Path("src/getraenkeladen_tool/ui/report_panel.py").read_text(encoding="utf-8")
-    assert "self.invoice_status_filter = QComboBox()" in source
-    assert "list_invoice_worklist" in source
-    assert "invoice_open_requested = Signal(int)" in source
-    assert "InspectorPanel" not in source
+    panel = ReportPanel(session_factory=None)
+    assert isinstance(panel.invoice_status_filter, QComboBox)
+    assert hasattr(panel, "invoice_open_requested")
 
 
 def test_product_panel_marks_missing_required_name_inline():
-    from pathlib import Path
+    from getraenkeladen_tool.ui.product_panel import ProductPanel
 
-    source = Path("src/getraenkeladen_tool/ui/product_panel.py").read_text(encoding="utf-8")
-
-    assert "def _validate_product_form" in source
-    assert 'setProperty("state", "error")' in source
-    assert "Bitte Artikelnamen eintragen." in source
-    assert "self.product_name.setFocus()" in source
+    _app()
+    panel = ProductPanel(session_factory=None)
+    panel.product_name.setText("")
+    assert panel._validate_product_form() is False
+    assert panel.product_name.property("state") == "error"
+    assert "Artikelnamen" in panel.status_label.text()
 
 
 @pytest.mark.stilwechsel

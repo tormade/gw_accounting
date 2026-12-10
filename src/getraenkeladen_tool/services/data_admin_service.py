@@ -14,7 +14,9 @@ from sqlalchemy.orm import Session
 from ..kern.regeln.festschreibung import ist_festgeschrieben
 from ..models import (
     Customer,
+    CustomerAboItem,
     CustomerAssortmentItem,
+    CustomerContact,
     Document,
     DocumentEvent,
     DocumentLine,
@@ -214,6 +216,10 @@ def _delete_document_dependents(session: Session, document_ids: list[int]) -> No
     session.query(OpenItem).filter(OpenItem.document_id.in_(document_ids)).delete(synchronize_session=False)
     session.query(DocumentLine).filter(DocumentLine.document_id.in_(document_ids)).delete(synchronize_session=False)
     session.query(DocumentEvent).filter(DocumentEvent.document_id.in_(document_ids)).delete(synchronize_session=False)
+    # Selbstreferenz (Gutschrift -> stornierte Rechnung) loesen, damit Foreign-Key-Pruefung sauber bleibt.
+    session.query(Document).filter(Document.reference_document_id.in_(document_ids)).update(
+        {Document.reference_document_id: None}, synchronize_session=False
+    )
 
 
 def delete_order(session: Session, order_id: int) -> bool:
@@ -260,6 +266,7 @@ def _delete_transactional_tables(session: Session) -> ResetSummary:
     session.query(DocumentEvent).delete(synchronize_session=False)
     session.query(OpenItem).delete(synchronize_session=False)
     session.query(DocumentLine).delete(synchronize_session=False)
+    session.query(Document).update({Document.reference_document_id: None}, synchronize_session=False)
     session.query(Document).delete(synchronize_session=False)
     session.query(OrderLine).delete(synchronize_session=False)
     session.query(OrderDepositReturn).delete(synchronize_session=False)
@@ -282,6 +289,8 @@ def reset_all_data(session: Session) -> ResetSummary:
     summary = _delete_transactional_tables(session)
     summary.customers = session.query(Customer).count()
     summary.products = session.query(Product).count()
+    session.query(CustomerAboItem).delete(synchronize_session=False)
+    session.query(CustomerContact).delete(synchronize_session=False)
     session.query(CustomerAssortmentItem).delete(synchronize_session=False)
     session.query(ProductAlias).delete(synchronize_session=False)
     session.query(OnboardingIssue).delete(synchronize_session=False)

@@ -440,6 +440,30 @@ Das Produktziel steht in `docs/zielbild.md`: ein schlankes lokales Windows-Buero
 - Firmendaten unter `Verwaltung -> Firmendaten` mit den echten Winklmeier-Angaben (USt-IdNr, Steuernummer, IBAN/BIC) befuellen, dann E-Rechnung aktivieren.
 - Excel-Fortschreibung im naechsten UAT mit echten Kundenordnern visuell gegen Originalausdruck pruefen.
 - Git-Worktree-Verknüpfung ist repariert; der Datenintegritäts- und Arbeitsfluss-Checkpoint ist fachlich, technisch und visuell geprüft.
+- Unabhaengiger Code-Audit & Umsetzung Phase 1 + Phase 2 (2026-12-10, wartet auf Thomas' Abnahme vor Commit):
+  - **Phase 1 (Bugfixes & Datenintegritaet):**
+    - Netto-Gutschriften (`document_service.cancel_invoice`): doppelter `/1,19`-Abzug behoben (`invoice.prices_net` + `preise_bereits_netto`), atomares Speichern unter `@mit_schreibsperre`, Ueberschriften/Zuschlaege/Notizen bleiben erhalten.
+    - SEPA-Ordnerkopie (`belegausgabe_service.beleg_ausgeben` + `document_service.apply_pdf_folder_copies`): auch beim realen UI-/Sammelabrechnungs-Weg (`assets=set()` -> `beleg_ausgeben`) wird jetzt idempotent in DATEV- und SEPA-Ordner kopiert.
+    - Netto-Auswertungen & Bestelluebersicht (`evaluation_service.quantities_by_article`, `order_service.list_order_overview`): kein doppelter MwSt.-Abzug bei `prices_net=True`, korrekte Netto-/Steuersatzberechnung.
+    - Excel-Vorlagen & atomare PDF-/Excel-Nacherzeugung (`excel_service.py`, `document_archive_service.py`): Fallback auf freie Vorlagenzeilen verhindert `IndexError` bei vollen Kundenvorlagen; Nacherzeugung ueber `DateiBelegAusgabe` mit atomarem `os.replace`.
+    - Datenbank-Integritaet (`db.py`, `data_admin_service.py`): `PRAGMA foreign_keys = ON` aktiviert; `reset_all_data()` loescht auch `CustomerContact` und loest `reference_document_id`-Selbstverweise sauber auf.
+    - Kaufmaennische Rundung (`kern/regeln/beleg.py`): `Decimal` + `ROUND_HALF_UP` analog Excel `=ROUND(..., 2)`.
+  - **Phase 2 (Architektur, Tests & Handbuch):**
+    - Zuschlaege sauber als `line_type="surcharge"` / `ist_zuschlag=True` modelliert (zaehlen nicht mehr in Artikelmengen/`Anz.` mit, in Excel/PDF/E-Rechnung/Kern durchgaengig).
+    - Toter Code entfernt (`ui/dashboard_panel.py`, leeres `src/models/`); reine Logik aus UI-Monolithen in `ui/document_workflow_logic.py` und `ui/order_panel_logic.py` herausgeloest.
+    - 10 neue End-to-End-Integrationstests (`tests/test_belegfluss_integritaet.py`) ergaenzt und ~96 fragile `read_text()`-Quelltext-Grep-Tests durch echte Widget-/Verhaltenstests ersetzt.
+    - Bedienungsanleitung (`docs/Bedienungsanleitung_Getraenke_Winklmeier.pdf`, `scripts/anleitung/anleitung.html`, `scripts/anleitung/take_screenshots.py`): Offscreen-Bildschirmgroessen-Bug behoben (`VIRTUAL_SCREEN 1440x960` + Ausklappen innerer Rollbereiche), veraltete Texte/Markierungen aktualisiert und PDF neu erzeugt (62 Seiten, 8,0 MB, alle 39 Screenshots vollstaendig und visuell geprueft).
+  - Nachweis: `compileall -q src tests` ohne Fehler, `1013 passed` in `pytest` (inkl. Golden-Files Metzgerei Karl, Pauli, Scott).
+- Paket 1 („Tagesfluss komplett durchziehen“) & Abschnitt 3 („Bedienung, Tempo, Robustheit“) umgesetzt (2026-12-10, wartet auf Thomas' Abnahme vor Commit):
+  - **Morgen-Stapel (Sammel-Lieferscheine):** Neuer Service `services/sammellieferschein_service.py` + `ui/sammellieferschein_dialog.py`, direkt auf der Uebersicht neben „Tagesdruck heute“ angebunden (Vorschau mit Lieferpauschale/Kundenzuschlag, fortlaufende Nummern unter Schreibsperre, optionaler Direktstart des Tagesdrucks).
+  - **Sammel-Mail & Zahlungserinnerung per E-Mail:** `rechnungsmail_service.sammel_rechnungsmail_entwuerfe` (Checkbox direkt in der Sammelabrechnung „wie geliefert“); `erinnerung_service.erinnerungen_als_mail_entwuerfe` + neuer `ErinnerungenDialog` mit Wahl zwischen PDF-Druck und E-Mail-Entwuerfen inkl. Original-Rechnungs-PDF-Anhang.
+  - **QR-Code auf Lieferschein & 1-Sekunden-Ruecklauf-Scan:** Dezenter 13-mm-QR-Code (`GW-LS:<Nr>`) rechts in der Empfangsquittung ohne zusaetzliche Zeilenhoehe (`pdf_service.py`, `kern/regeln/scan.py`), automatische Scan-Erkennung im Lieferschein-Suchfeld und in `Strg+K` (springt sofort in den offenen Ruecklauf).
+  - **Abo-Schutz & Urlaubspause:** Migration 20 (`migrations.py`) + `Customer.pause_until`, `Customer.abo_weekday`, Tabelle `customer_abo_items`. Pausierte Kunden fallen automatisch aus Anrufliste und Abo-Vorschlaegen; feste Abo-Vorlagen schuetzen vor einmaligen Sonderbestellungen; Wochentags-Ausrichtung im `AboOrdersDialog`; Pflege im Kundenformular und Anzeige auf der Kundenkarte.
+  - **Excel-Tippen & globale Schnellsuche (`Strg+K`):** `ui/components/excel_table.py` (direktes Tippen + Enter-Zeilensprung in Bestellung, Lieferschein/Ruecklauf und Leergut-Tabelle); `services/quick_search_service.py` + `ui/components/quick_search_dialog.py` ueber `Strg+K` im Hauptfenster.
+  - **Mehrplatz-Live-Sync & Hintergrund-Fortschritt:** `arbeitsplatz_service.database_change_token` + sanfter Sync bei Fenster-Fokus / 15-s-Timer in `MainWindow` (ohne laufende Formulare zu ueberschreiben); `background_task.run_with_progress` fuer Tagesdruck, Sammel-Lieferscheine, Sammelabrechnung und manuelle Datensicherung.
+  - **Strukturierte Adressfelder (`street`, `postal_code`, `city`):** `kern/regeln/adresse.py`, Migration 20 mit Backfill aus `address`, bidirektional synchron in `customer_service.py` und im Kundenformular (`Straße / PLZ / Ort`).
+  - **Preisaenderungs-Assistent:** `services/price_update_service.py` + `ui/price_update_dialog.py` unter Verwaltung -> Artikel („Preise anpassen …“) fuer Gruppen-Erhoehungen/-Senkungen (€ oder %, kaufmaennisch gerundet) mit Live-Vorschau auf Kunden-Sonderpreise, offene Bestellungen und Audit-Protokoll.
+  - Nachweis: `compileall -q src tests` ohne Fehler, `1021 passed` in `pytest` (inkl. 8 neuer Tests in `tests/test_paket1_und_technik.py` und aller Golden-Files).
 
 ## Offen
 

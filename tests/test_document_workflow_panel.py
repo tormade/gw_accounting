@@ -66,12 +66,13 @@ def test_document_workflow_offers_visible_change_order_action_after_selection(mo
 
 
 def test_document_workflow_uses_shared_background_task_for_generation():
-    source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
+    _app()
+    from getraenkeladen_tool.ui.background_task import BackgroundTask
+    from getraenkeladen_tool.ui.document_workflow_panel import DeliveryNotePanel
 
-    assert "from .background_task import BackgroundTask" in source
-    assert "self._document_task.start(" in source
-    assert "def _set_document_creation_running" in source
-    assert "def _create_document_in_background" in source
+    panel = DeliveryNotePanel(session_factory=None)
+    assert isinstance(panel._document_task, BackgroundTask)
+    assert callable(panel._set_document_creation_running)
 
 
 def test_document_background_operation_returns_a_primitive_result(monkeypatch):
@@ -83,9 +84,9 @@ def test_document_background_operation_returns_a_primitive_result(monkeypatch):
     session = SimpleNamespace(closed=False)
     session.close = lambda: setattr(session, "closed", True)
     # Die Dateien erzeugt seit der Belegausgabe ein eigener Schritt nach dem Speichern.
-    monkeypatch.setattr("getraenkeladen_tool.ui.document_workflow_panel.beleg_ausgeben", lambda *args, **kwargs: None)
+    monkeypatch.setattr("getraenkeladen_tool.ui.document_workflow_logic.beleg_ausgeben", lambda *args, **kwargs: None)
     monkeypatch.setattr(
-        "getraenkeladen_tool.ui.document_workflow_panel.verify_document_assets",
+        "getraenkeladen_tool.ui.document_workflow_logic.verify_document_assets",
         lambda _session, _document_id, expected_assets: SimpleNamespace(ok=expected_assets == {"excel", "pdf"}),
     )
     request = DocumentCreationRequest(
@@ -125,9 +126,9 @@ def test_document_background_operation_fails_when_expected_assets_are_missing(mo
     session = SimpleNamespace(closed=False)
     session.close = lambda: setattr(session, "closed", True)
     # Die Dateien erzeugt seit der Belegausgabe ein eigener Schritt nach dem Speichern.
-    monkeypatch.setattr("getraenkeladen_tool.ui.document_workflow_panel.beleg_ausgeben", lambda *args, **kwargs: None)
+    monkeypatch.setattr("getraenkeladen_tool.ui.document_workflow_logic.beleg_ausgeben", lambda *args, **kwargs: None)
     monkeypatch.setattr(
-        "getraenkeladen_tool.ui.document_workflow_panel.verify_document_assets",
+        "getraenkeladen_tool.ui.document_workflow_logic.verify_document_assets",
         lambda _session, _document_id, expected_assets: SimpleNamespace(
             ok=False,
             checks=(SimpleNamespace(ok=False, message="PDF-Datei vorhanden."),),

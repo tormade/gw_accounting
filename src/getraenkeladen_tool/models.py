@@ -20,6 +20,11 @@ class Customer(Base):
     customer_number: Mapped[str | None] = mapped_column(String(30), nullable=True)
     folder_path: Mapped[str] = mapped_column(String(500))
     address: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    # Strukturierte Adressfelder (Migration 20): fuer E-Rechnung, Briefbogen & Touren.
+    # ``address`` bleibt als einzeilige Zusammenfassung rueckwaertskompatibel synchron.
+    street: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    postal_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(120), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(100), nullable=True)
     contact_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     contact_email: Mapped[str | None] = mapped_column(String(200), nullable=True)
@@ -58,6 +63,11 @@ class Customer(Base):
     # Anruf, am Faelligkeitstag steht eine vorbereitete Bestellung bereit (Migration 14).
     self_reporting: Mapped[bool] = mapped_column(Boolean(), default=False, server_default="0")
     abo_active: Mapped[bool] = mapped_column(Boolean(), default=False, server_default="0")
+    # Urlaubs-/Pause-Ende (ISO-Datum YYYY-MM-DD, Migration 20): Kunde faellt bis
+    # einschliesslich dieses Datums aus Anrufliste und Abo-Vorschlaegen heraus.
+    pause_until: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Optionaler fester Abo-Liefertag (0=Montag .. 6=Sonntag, Migration 20).
+    abo_weekday: Mapped[int | None] = mapped_column(Integer(), nullable=True)
     # Rechnungsbezug fuer die E-Rechnung (kern/regeln/rechnungsbezug, Migration 16).
     # Allgemein fuer alle Kunden, Anlass waren die Vorgaben der WISAG.
     invoice_recipient_name: Mapped[str | None] = mapped_column(String(200), nullable=True)  # BT-44
@@ -84,6 +94,21 @@ class CustomerContact(Base):
     note: Mapped[str | None] = mapped_column(Text(), nullable=True)
     next_contact_date: Mapped[str | None] = mapped_column(String(20), nullable=True)
     created_at: Mapped[str] = mapped_column(String(30))
+
+
+class CustomerAboItem(Base):
+    """Feste Abo-Vorlage eines Kunden (Migration 20): schuetzt vor einmaligen Sonderbestellungen."""
+
+    __tablename__ = "customer_abo_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"))
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), nullable=True)
+    product_name: Mapped[str] = mapped_column(String(200))
+    quantity: Mapped[int] = mapped_column(Integer(), default=1)
+    sort_order: Mapped[int] = mapped_column(Integer(), default=0)
+
+    product: Mapped["Product | None"] = relationship()
 
 
 class Product(Base):

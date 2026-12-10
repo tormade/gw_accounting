@@ -15,7 +15,7 @@ from ..kern.regeln.lieferanschrift import abweichende_lieferanschrift, anschrift
 from ..kern.regeln.beleg import BelegParameter, BelegSummen, PfandRueckgabe, Position, berechne_beleg, nettopreis
 from ..kern.regeln.rechnungsbezug import Rechnungsbezug, belegkopf_angaben, bereinigt, fehlende_bestellnummer
 from ..kern.regeln.zahlung import faelligkeitsdatum, fusstext, ist_sepa
-from ..models import Customer, DEFAULT_VAT_RATE_PERCENT, Document, DocumentLine, OpenItem, Order, Payment
+from ..models import Customer, DEFAULT_VAT_RATE_PERCENT, Document, DocumentEvent, DocumentLine, OpenItem, Order, Payment
 from ..schemas import DepositReturnCreate, DocumentCreate, DocumentLineItem
 from .company_profile_service import get_company_profile
 from .file_naming_service import DocumentPaths, build_document_paths
@@ -38,6 +38,26 @@ def create_document(
     assets: set[str] | None = None,
     ausgabe: BelegAusgabe | None = None,
 ) -> Document:
+    return _create_document_core(
+        session,
+        payload,
+        datev_upload_dir=datev_upload_dir,
+        assets=assets,
+        ausgabe=ausgabe,
+    )
+
+
+def _create_document_core(
+    session: Session,
+    payload: DocumentCreate,
+    *,
+    datev_upload_dir: Path | None = None,
+    assets: set[str] | None = None,
+    ausgabe: BelegAusgabe | None = None,
+    preise_netto_vorgabe: bool | None = None,
+    preise_bereits_netto: bool = False,
+    auto_commit: bool = True,
+) -> Document:
     is_partial_generation = assets is not None
     # None = beides (bisheriges Verhalten); eine leere Menge = nur den Beleg speichern
     # (Belegausgabe: PDF/Excel entstehen spaeter per Knopf, siehe belegausgabe_service).
@@ -54,8 +74,13 @@ def create_document(
     document = _existing_document(session, document_type, document_number)
     # Gewerbekunde mit Netto-Preisen: Die Artikelpreise (brutto im Stamm) werden hier
     # einmal in Nettopreise umgerechnet; alles Weitere rechnet mit Nettobetraegen.
-    preise_netto = bool(document.prices_net) if document is not None else bool(customer.prices_net)
-    if preise_netto:
+    # Bei Gutschriften zu bestehenden Netto-Rechnungen kommen die Snapshot-Zeilen schon
+    # netto an (``preise_bereits_netto=True``) und duerfen kein zweites Mal geteilt werden.
+    if preise_netto_vorgabe is not None:
+        preise_netto = preise_netto_vorgabe
+    else:
+        preise_netto = bool(document.prices_net) if document is not None else bool(customer.prices_net)
+    if preise_netto and not preise_bereits_netto:
         payload = _netto_payload(payload)
     if document is not None and not is_partial_generation:
         raise ValueError(_duplicate_number_message(document_type))
@@ -186,15 +211,11 @@ def create_document(
                 else:
                     document.excel_created_at = created_at
 
-        if document_type in {"Rechnung", "Gutschrift"} and datev_upload_dir is not None and "pdf" in requested_assets:
-            document.datev_export_path = _try_copy_to_datev(paths.pdf_path, datev_upload_dir, document_date)
-        sepa_folder = get_sepa_folder(session)
-        if document_type == "Rechnung" and ist_sepa(customer.payment_method) and sepa_folder and "pdf" in requested_assets:
-            # Zweite Ablage fuer den Lastschrifteinzug, gleiche Monatsordner wie DATEV.
-            if _try_copy_to_datev(paths.pdf_path, sepa_folder, document_date) is not None:
-                log_document_event(session, document.id, "sepa_ordner", str(sepa_folder))
+        if "pdf" in requested_assets:
+            apply_pdf_folder_copies(session, document, paths.pdf_path, datev_upload_dir=datev_upload_dir)
 
-        session.commit()
+        if auto_commit:
+            session.commit()
     except PermissionError as error:
         session.rollback()
         for temp_path in temp_paths.values():
@@ -207,9 +228,47 @@ def create_document(
             temp_path.unlink(missing_ok=True)
         _logger.exception("Beleg konnte nicht erstellt werden: %s %s", document_type, document_number)
         raise
-    session.refresh(document)
+    if auto_commit:
+        session.refresh(document)
     _logger.info("Beleg gespeichert: %s %s (%s)", document_type, document_number, ", ".join(sorted(requested_assets)))
     return document
+
+
+def apply_pdf_folder_copies(
+    session: Session,
+    document: Document,
+    pdf_path: Path,
+    *,
+    datev_upload_dir: Path | None = None,
+) -> None:
+    """Ein gemeinsamer Pfad fuer DATEV- und SEPA-Ordnerkopien nach der PDF-Erzeugung.
+
+    Wird sowohl bei direkter Erstellung (``create_document``) als auch bei
+    nachtraeglicher/getrennter Ausgabe (``beleg_ausgeben``, UI, Sammelabrechnung)
+    genutzt, damit keine Kopie still entfaellt.
+    """
+    if not pdf_path.is_file():
+        return
+    document_date = document.document_date or document.delivery_date or "ohne-datum"
+    if document.document_type in RECHNUNGSARTIGE_BELEGE and datev_upload_dir is not None and not document.datev_export_path:
+        document.datev_export_path = _try_copy_to_datev(pdf_path, datev_upload_dir, document_date)
+
+    payment_method = document.payment_method or (document.customer.payment_method if document.customer is not None else None)
+    sepa_folder = get_sepa_folder(session)
+    if document.document_type == "Rechnung" and ist_sepa(payment_method) and sepa_folder:
+        target = sepa_folder / document_date[:7] / pdf_path.name
+        already_logged = (
+            session.scalar(
+                select(DocumentEvent.id)
+                .where(DocumentEvent.document_id == document.id)
+                .where(DocumentEvent.event == "sepa_ordner")
+                .limit(1)
+            )
+            is not None
+        )
+        copied = str(target) if target.is_file() else _try_copy_to_datev(pdf_path, sepa_folder, document_date)
+        if copied is not None and not already_logged:
+            log_document_event(session, document.id, "sepa_ordner", str(sepa_folder))
 
 
 def _temporary_path(final_path: Path) -> Path:
@@ -417,6 +476,7 @@ def is_invoice_cancelled(session: Session, invoice_id: int) -> bool:
     )
 
 
+@mit_schreibsperre
 def cancel_invoice(
     session: Session,
     invoice_id: int,
@@ -453,6 +513,7 @@ def cancel_invoice(
     if not snapshot:
         raise ValueError("Zu dieser Altrechnung fehlen die gespeicherten Positionen. Bitte manuell stornieren.")
     fee_line = next((line for line in snapshot if line.line_type == "delivery_fee"), None)
+    invoice_is_net = bool(invoice.prices_net)
     payload = DocumentCreate(
         customer_id=invoice.customer_id,
         order_id=invoice.order_id,
@@ -470,9 +531,12 @@ def cancel_invoice(
                 deposit_cents=line.deposit_cents,
                 vat_rate_percent=line.vat_rate_percent,
                 product_id=line.product_id,
+                note=line.note,
+                is_heading=line.line_type == "heading",
+                is_surcharge=line.line_type == "surcharge",
             )
             for line in snapshot
-            if line.line_type == "position"
+            if line.line_type in {"position", "heading", "surcharge"}
         ],
         deposit_returns=[
             DepositReturnCreate(name=line.name, quantity=line.quantity, deposit_cents=line.deposit_cents)
@@ -487,7 +551,18 @@ def cancel_invoice(
         ),
         reference_document_id=invoice.id,
     )
-    credit_note = create_document(session, payload, datev_upload_dir=datev_upload_dir, ausgabe=ausgabe, assets=assets)
+    # Gutschrift und Storno-Status laufen atomar in einer Transaktion; bei Netto-Rechnungen
+    # sind die Snapshot-Zeilen bereits netto und duerfen nicht erneut geteilt werden.
+    credit_note = _create_document_core(
+        session,
+        payload,
+        datev_upload_dir=datev_upload_dir,
+        ausgabe=ausgabe,
+        assets=assets,
+        preise_netto_vorgabe=invoice_is_net,
+        preise_bereits_netto=invoice_is_net,
+        auto_commit=False,
+    )
 
     if open_item is not None:
         open_item.status = "storniert"
@@ -594,7 +669,14 @@ def _netto_payload(payload: DocumentCreate) -> DocumentCreate:
 def _document_calculation(payload: DocumentCreate, preise_netto: bool = False) -> BelegSummen:
     return berechne_beleg(
         positionen=[
-            Position(item.name, item.quantity, item.unit_price_cents, item.deposit_cents, item.vat_rate_percent / 100)
+            Position(
+                item.name,
+                item.quantity,
+                item.unit_price_cents,
+                item.deposit_cents,
+                item.vat_rate_percent / 100,
+                ist_zuschlag=item.is_surcharge,
+            )
             for item in payload.line_items
         ],
         ruecknahmen=[
@@ -617,7 +699,7 @@ def _document_snapshot_lines(document_id: int, payload: DocumentCreate, preise_n
         lines.append(
             DocumentLine(
                 document_id=document_id,
-                line_type="heading" if item.is_heading else "position",
+                line_type="heading" if item.is_heading else ("surcharge" if item.is_surcharge else "position"),
                 name=item.name,
                 quantity=item.quantity,
                 unit_price_cents=item.unit_price_cents,

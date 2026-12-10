@@ -8,6 +8,9 @@ class CustomerCreate(BaseModel):
     customer_number: str | None = None
     folder_path: str = Field(min_length=1)
     address: str | None = None
+    street: str | None = None
+    postal_code: str | None = None
+    city: str | None = None
     phone: str | None = None
     contact_name: str | None = None
     contact_email: str | None = None
@@ -24,6 +27,8 @@ class CustomerCreate(BaseModel):
     order_hint: str | None = None
     self_reporting: bool = False
     abo_active: bool = False
+    pause_until: str | None = None
+    abo_weekday: int | None = Field(default=None, ge=0, le=6)
     delivery_address: str | None = None
     no_delivery_fee: bool = False
     surcharge_label: str | None = None
@@ -65,6 +70,8 @@ class DocumentLineItem(BaseModel):
     note: str | None = None
     # Zwischenueberschrift (z. B. zweiter Lieferort "Showroom Parkring"): nur Text.
     is_heading: bool = False
+    # Zuschlag (z. B. Stockwerkszuschlag): zaehlt im Geldwert mit, nicht in "Anz." / Traegern.
+    is_surcharge: bool = False
 
 
 class DepositReturnCreate(BaseModel):

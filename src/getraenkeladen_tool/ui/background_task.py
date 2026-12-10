@@ -10,7 +10,8 @@ sein; ORM-Instanzen dürfen die Thread-Grenze nicht passieren.
 from collections.abc import Callable
 from weakref import ref
 
-from PySide6.QtCore import QObject, QThread, Signal, Slot
+from PySide6.QtCore import QEventLoop, QObject, Qt, QThread, Signal, Slot
+from PySide6.QtWidgets import QApplication, QProgressDialog, QWidget
 
 
 class _TaskWorker(QObject):
@@ -144,3 +145,48 @@ class BackgroundTask(QObject):
         if on_finished is not None:
             on_finished()
         self.finished.emit()
+
+
+def run_with_progress(
+    parent: QWidget | None,
+    label: str,
+    operation: Callable[[], object],
+    *,
+    title: str = "Bitte warten",
+) -> object:
+    """Fuehrt eine laengere Aufgabe ohne UI-Einfrieren aus und zeigt einen Wartedialog.
+
+    Im Offscreen-Testmodus laeuft die Aufgabe deterministisch synchron, damit
+    automatische Tests ohne EventLoop-Timing auskommen.
+    """
+    app = QApplication.instance()
+    if app is None or app.platformName() == "offscreen":
+        return operation()
+
+    progress = QProgressDialog(label, None, 0, 0, parent)
+    progress.setWindowTitle(title)
+    progress.setWindowModality(Qt.WindowModality.ApplicationModal)
+    progress.setMinimumDuration(250)
+    progress.setAutoClose(False)
+    progress.setAutoReset(False)
+
+    outcome: dict[str, object] = {}
+    loop = QEventLoop(parent)
+    task = BackgroundTask(parent)
+
+    def on_success(value: object) -> None:
+        outcome["result"] = value
+
+    def on_error(error: Exception) -> None:
+        outcome["error"] = error
+
+    def on_finished() -> None:
+        progress.close()
+        loop.quit()
+
+    task.start(operation, on_success=on_success, on_error=on_error, on_finished=on_finished)
+    if task.is_running:
+        loop.exec()
+    if "error" in outcome:
+        raise outcome["error"]  # type: ignore[misc]
+    return outcome.get("result")

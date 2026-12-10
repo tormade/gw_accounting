@@ -59,6 +59,20 @@ def lade_arbeitsplatz(base_dir: Path) -> Arbeitsplatz:
     return Arbeitsplatz(Path(ordner) if ordner else None)
 
 
+def database_change_token(db_path: Path | None) -> tuple[int, int] | None:
+    """Leichtgewichtiger Fingerabdruck (mtime_ns, Groesse) der SQLite-Datei fuer Mehrplatz-Sync.
+
+    Kostet keine SQL-Abfrage und funktioniert ueber NAS im DELETE-Journal-Modus.
+    """
+    if db_path is None:
+        return None
+    try:
+        stat = db_path.stat()
+    except OSError:
+        return None
+    return (stat.st_mtime_ns, stat.st_size)
+
+
 def speichere_arbeitsplatz(base_dir: Path, datenordner: Path | None) -> None:
     base_dir.mkdir(parents=True, exist_ok=True)
     datei = base_dir / ARBEITSPLATZ_DATEI

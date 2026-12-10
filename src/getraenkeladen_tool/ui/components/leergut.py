@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 from ...kern.regeln.betrag import parse_euro_cents
 from ...services.deposit_service import deposit_presets
 from ..layouts import bind_table_height, set_button_role
+from .excel_table import configure_excel_typing
 
 NAME, ANZAHL, PFAND, GUTSCHRIFT = range(4)
 # "Summe" statt "Gutschrift": Gutschrift heisst im Programm nur der Storno-Beleg.
@@ -88,13 +89,14 @@ class LeergutErfassung(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setItemDelegateForColumn(ANZAHL, _AnzahlDelegate(self.table))
+        configure_excel_typing(self.table, {ANZAHL})
         self.table.setEditTriggers(
             QAbstractItemView.EditTrigger.CurrentChanged
             | QAbstractItemView.EditTrigger.SelectedClicked
             | QAbstractItemView.EditTrigger.DoubleClicked
             | QAbstractItemView.EditTrigger.AnyKeyPressed
         )
-        self.table.setItemDelegateForColumn(ANZAHL, _AnzahlDelegate(self.table))
         self.table.setAccessibleName("Leergut zurück: je Pfandstufe die Anzahl eintragen")
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(NAME, QHeaderView.ResizeMode.Stretch)

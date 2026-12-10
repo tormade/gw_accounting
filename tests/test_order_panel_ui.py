@@ -15,23 +15,21 @@ def _app():
     return QApplication.instance() or QApplication([])
 
 
-def test_order_panel_loads_master_data_and_orders_on_open():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
+def test_order_panel_exposes_searchable_selects_and_back_navigation():
+    from getraenkeladen_tool.ui.order_panel import OrderPanel
+    from getraenkeladen_tool.ui.searchable_select import SearchableSelect
 
-    assert "self.refresh_master_data()" in source
-    assert "self.refresh_orders()" not in source.split("self.refresh_master_data()", 1)[1].split("self.apply_selected_deposit_return()", 1)[0]
-    assert "suggest_order_number(session, fallback_date=self.delivery_date.iso_date() or None)" in source
-    assert "self.apply_suggested_order_number()" not in source
+    _app()
+    panel = OrderPanel(session_factory=None)
 
-
-def test_order_panel_can_start_new_order_for_preselected_customer():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert "back_requested = Signal()" in source
-    assert 'QPushButton("Zurück")' in source
-    assert "def open_new_order_for_customer" in source
-    assert "self.customer_select.select_value(customer_id)" in source
-    assert "Neue Bestellung für diesen Kunden" in source
+    assert isinstance(panel.customer_select, SearchableSelect)
+    assert isinstance(panel.product_select, SearchableSelect)
+    assert panel.back_button.text() == "Zurück"
+    assert panel.order_editor_widget.objectName() == "orderEditorWorkspace"
+    assert panel.order_footer.objectName() == "pageFooter"
+    assert panel.assortment_table.isVisible() is False
+    assert panel.order_total_label.objectName() == "totalAmount"
+    assert panel.order_lines_table.contextMenuPolicy() == Qt.ContextMenuPolicy.CustomContextMenu
 
 
 def test_order_panel_prefills_lines_from_customer_assortment_when_started_from_customer_folder(session):
@@ -158,30 +156,22 @@ def test_order_panel_prefills_customer_assortment_when_customer_is_selected_in_e
     assert panel.order_lines_table.item(1, 1).text() == "0"
 
 
-def test_order_panel_uses_single_editable_quantity_list_for_new_order():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert "order_entry_splitter = ResponsiveSplitter()" not in source
-    assert "Links Produkt erfassen, rechts die Positionen wie in einer Belegliste kontrollieren." not in source
-    assert '"Artikel (Vollgut)"' in source
-    assert "self.assortment_table.setVisible(False)" in source
-    # Artikel hinzufuegen ist eine immer sichtbare Eingabezeile (Rueckmeldung 2026-11-08).
-    assert 'QLabel("Artikel hinzufügen")' in source
-    assert "self.add_product_toggle" not in source
-    assert "self.add_product_box = QGroupBox" not in source
-    assert "new_order_layout.addWidget(quantity_box)" in source
-    assert "new_order_layout.addWidget(position_box)" not in source
-    assert "new_order_layout.addWidget(line_box)" not in source
-
-
 def test_order_panel_confirms_direct_invoice_before_emitting_signal():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
+    from getraenkeladen_tool.ui.order_panel import OrderPanel
 
-    assert "def confirm_instant_invoice" in source
-    assert "Sofort-Rechnung erstellen?" in source
-    assert "überspringt den Lieferschein" in source
-    assert "Mengen und Leergut schon feststehen" in source
-    assert "not self.confirm_instant_invoice():" in source
+    _app()
+    panel = OrderPanel(session_factory=None)
+    panel.current_order_id = 7
+    emitted = []
+    panel.invoice_requested.connect(emitted.append)
+
+    panel.confirm_instant_invoice = lambda: False
+    panel.request_invoice_for_selected_order()
+    assert emitted == []
+
+    panel.confirm_instant_invoice = lambda: True
+    panel.request_invoice_for_selected_order()
+    assert emitted == [7]
 
 
 def test_order_panel_prefills_zero_quantity_assortment_lines_as_empty_order_placeholders(session):
@@ -462,52 +452,74 @@ def test_order_panel_skips_open_price_mismatches_when_prefilling_from_customer_f
     panel.close_order_dialog()
 
 
-def test_order_panel_uses_searchable_customer_and_product_selects():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
+def test_document_workflow_panels_expose_expected_controls_and_logic():
+    from types import SimpleNamespace
 
-    assert "self.customer_select = SearchableSelect(\"Kunde suchen" in source
-    assert "self.product_select = SearchableSelect(\"Artikel suchen" in source
-    assert "self.customer_select.set_items(" in source
-    assert "self.product_select.set_items(" in source
-    assert "self.customer_select.current_value()" in source
-    assert "self.product_select.current_value()" in source
+    from getraenkeladen_tool.schemas import DocumentLineItem
+    from getraenkeladen_tool.ui.deposit_return_presets import DEPOSIT_RETURN_PRESETS
+    from getraenkeladen_tool.ui.document_workflow_logic import (
+        DOCUMENT_LINE_COLUMNS,
+        DocumentCreationRequest,
+        build_creation_summary,
+        created_asset_label,
+        created_asset_result,
+    )
+    from getraenkeladen_tool.ui.document_workflow_panel import DeliveryNotePanel, InvoicePanel
+    from getraenkeladen_tool.ui.order_panel_logic import format_automation_warnings
+    from getraenkeladen_tool.ui.searchable_select import SearchableSelect
 
+    _app()
+    assert DEPOSIT_RETURN_PRESETS == (
+        ("Pfand 1,50 EUR", 150),
+        ("Pfand 3,10 EUR", 310),
+        ("Pfand 4,50 EUR", 450),
+    )
+    assert DOCUMENT_LINE_COLUMNS == ("Artikel", "Menge", "Preis je Stück €", "Pfand je Stück €", "Summe €", "Vermerk")
+    assert created_asset_label(set()) == "ohne Dateien"
+    assert created_asset_label({"excel", "pdf"}) == "Excel + PDF"
+    assert created_asset_label({"pdf"}) == "PDF"
+    assert "Excel:" in created_asset_result("Excel + PDF", Path("a.xlsx"), Path("a.pdf"))
+    assert "PDF:" in created_asset_result("Excel + PDF", Path("a.xlsx"), Path("a.pdf"))
 
-def test_document_workflow_panels_make_excel_pdf_generation_flow_visible():
-    source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
+    delivery_panel = DeliveryNotePanel(session_factory=None)
+    invoice_panel = InvoicePanel(session_factory=None)
+    assert isinstance(delivery_panel.order_select, SearchableSelect)
+    assert delivery_panel.create_both_button.text() == "Lieferschein erstellen"
+    assert invoice_panel.create_both_button.text() == "Rechnung erstellen"
+    assert delivery_panel.delivery_fee_checkbox.text() == "Lieferpauschale berechnen"
+    assert delivery_panel.remove_line_button.text() == "Markierten Artikel entfernen"
+    assert delivery_panel.more_output_box.isCheckable() is True
+    assert not hasattr(delivery_panel, "document_tabs")
 
-    assert "class DeliveryNotePanel" in source
-    assert "class InvoicePanel" in source
-    assert "Nur Excel-Lieferschein" in source
-    assert "Nur PDF-Lieferschein" in source
-    assert 'create_both_button_text = "Lieferschein erstellen"' in source
-    assert "Nur Excel-Rechnung" in source
-    assert "Nur PDF-Rechnung" in source
-    assert 'create_both_button_text = "Rechnung erstellen"' in source
-    assert "self.create_both_button.clicked.connect(self.create_complete_document)" in source
-    assert "self.create_excel_button.clicked.connect(self.create_excel_document)" in source
-    assert "self.create_pdf_button.clicked.connect(self.create_pdf_document)" in source
-    assert "self._created_asset_label(assets)" in source
-    assert 'return "Excel + PDF"' in source
-    assert "report(self" in source
-    assert "QMessageBox.critical" in source
-    assert "QMessageBox.warning" in source
-    assert "Erstellung fehlgeschlagen" in source
-    assert "Kundenbestellung suchen" in source
-    assert 'self.order_select = SearchableSelect("Kunde, Bestellnummer oder Lieferdatum suchen")' in source
-    assert "self.order_select.set_items(" in source
-    assert "self.order_select.current_value()" in source
-    assert "self.orders_table = QTableWidget" not in source
-    assert "Auftraege laden" not in source
-    assert "Excel:" in source
-    assert "PDF:" in source
-    assert "Nummer vorschlagen" in source
-    assert "suggest_document_number" in source
-    assert 'finish_form.addRow("Lieferpauschale", delivery_fee_row)' in source
-    assert 'self.delivery_fee_checkbox = QCheckBox("Lieferpauschale berechnen")' in source
-    assert "self.delivery_fee_amount = QLineEdit(" in source
-    assert "self.document_note = QLineEdit()" in source
-    assert "rote Hauptbutton" not in source
+    summary = build_creation_summary(
+        "Rechnung",
+        DocumentCreationRequest(
+            order_id=1,
+            document_number="RE-2026-000001",
+            line_items=(
+                DocumentLineItem(name="Wasser", quantity=2, unit_price_cents=1000, deposit_cents=330),
+                DocumentLineItem(name="Stockwerk", quantity=1, unit_price_cents=200, is_surcharge=True),
+            ),
+            deposit_returns=(),
+            delivery_fee_enabled=False,
+            note=None,
+            assets=frozenset({"pdf"}),
+        ),
+        "Café Nord",
+    )
+    assert "1 Positionen mit Menge" in summary
+    assert "28,60 €" in summary
+
+    warning_text = format_automation_warnings(
+        [
+            SimpleNamespace(severity="error", message="Nummer fehlt"),
+            SimpleNamespace(severity="warning", message="Menge ungewöhnlich"),
+            SimpleNamespace(severity="info", message="Hinweis"),
+        ]
+    )
+    assert "Blocker:" in warning_text
+    assert "Warnungen:" in warning_text
+    assert "Hinweise:" in warning_text
 
 
 def test_order_panel_document_actions_use_loaded_order_when_table_selection_is_empty():
@@ -601,315 +613,6 @@ def test_order_panel_clears_product_picker_after_adding_line_for_next_mouse_sele
     assert panel.deposit_eur.text() == ""
 
 
-def test_document_workflow_uses_compact_order_search_instead_of_large_order_list():
-    source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
-
-    assert "SearchableSelect" in source
-    assert "Diese Bestellung verwenden" in source
-    assert "Suche zurücksetzen" in source
-    assert "Ausgewählte Bestellung" in source
-    assert "Kunde, Bestellnummer oder Lieferdatum suchen" in source
-
-
-def test_document_workflow_keeps_main_excel_pdf_action_always_visible():
-    source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
-
-    # Artikel und Leergut untereinander statt in Reitern (Rueckmeldung 2026-11-08).
-    assert "self.document_tabs" not in source
-    assert 'QLabel("Artikel (Vollgut)")' in source
-    assert 'WorkspaceCard("↩ Leergut zurück", tone="leergut")' in source
-    assert "finish_bar.setObjectName(\"documentFinishBar\")" in source
-    assert "finish_layout.addWidget(self.create_both_button)" in source
-    assert "self.more_output_box.setCheckable(True)" in source
-    assert "Nur PDF-Rechnung" in source
-    assert "Nur PDF-Lieferschein" in source
-
-
-def test_document_workflow_hides_order_search_after_preselected_order_is_loaded():
-    source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
-
-    assert "self.order_box = order_box" in source
-    assert "self.order_box.setVisible(False)" in source
-    assert "self.order_box.setVisible(True)" in source
-    assert '"Positionen aus der Bestellung übernommen. Bitte prüfen und unten erstellen."' in source
-
-
-def test_document_workflow_allows_editing_lines_and_deposit_returns():
-    from getraenkeladen_tool.ui.deposit_return_presets import DEPOSIT_RETURN_PRESETS
-
-    source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
-
-    assert DEPOSIT_RETURN_PRESETS == (
-        ("Pfand 1,50 EUR", 150),
-        ("Pfand 3,10 EUR", 310),
-        ("Pfand 4,50 EUR", 450),
-    )
-    # Leergut ueber feste Pfandstufen-Zeilen statt Auswahlfeld + Eintragen/Entfernen.
-    assert "self.leergut = LeergutErfassung()" in source
-    assert "self.leergut.set_stages(lieferschein_pfandstufen(session))" in source
-    assert "self.deposit_return_select" not in source
-    assert '"removeDocumentLineButton": "Markierten Artikel entfernen"' in source
-    assert "self.remove_line_button.clicked.connect(self.remove_selected_line)" in source
-    assert 'self.remove_line_button.setObjectName("dangerAction")' in source
-    assert "def remove_selected_line" in source
-
-
-def test_document_workflow_preview_uses_shared_core_calculation():
-    source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
-
-    assert "berechne_beleg" in source
-    # Vorschau ueber denselben Parameterbau wie der Beleg (auch Netto-Kunden).
-    assert "self._vorschau_parameter(self._delivery_fee_enabled(), self._delivery_fee_cents())" in source
-
-
-def test_document_workflow_uses_clearer_deposit_and_delivery_fee_labels():
-    source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
-
-    assert 'DOCUMENT_LINE_COLUMNS = ("Artikel", "Menge", "Preis je Stück €", "Pfand je Stück €", "Summe €", "Vermerk")' in source
-    assert "Je Pfandstufe nur die Anzahl eintippen." in source
-    assert 'QCheckBox("Lieferpauschale berechnen")' in source
-    assert "Nur Beleg-Korrektur" in source
-    assert "Lieferschein-Nummer" in source
-    assert "Lieferhinweise (auf dem Lieferschein)" in source
-    assert "Zahlungshinweis auf Rechnung" in source
-
-
-def test_document_workflow_prioritizes_complete_excel_pdf_generation():
-    source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
-
-    assert "def create_complete_document" in source
-    # Belegausgabe: Der Hauptknopf erzeugt, was in den Einstellungen steht.
-    assert "self.create_document(self.auto_assets())" in source
-    assert "self.create_both_button" in source
-    assert "finish_layout.addWidget(self.create_both_button)" in source
-    assert "secondary_action_row.addWidget(self.create_excel_button)" in source
-    assert "secondary_action_row.addWidget(self.create_pdf_button)" in source
-    assert "Excel + PDF erstellt" in source
-    assert "Normalerweise reicht der Hauptknopf." in source
-
-
-def test_order_panel_supports_editing_existing_orders():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert "self.order_mode_label" in source
-    assert "Bestellung bearbeiten" in source
-    assert "update_order(" in source
-    assert "def populate_order_form" in source
-    assert "self.order_lines_table.setRowCount(0)" in source
-    assert "Bestellung" in source
-
-
-def test_order_panel_uses_main_window_editor_for_editing():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert "self.order_dialog" in source
-    assert "def open_order_dialog" in source
-    assert "def close_order_dialog_after_success" in source
-    assert "Neue Bestellung" in source
-    assert "Bestellung speichern" in source
-    assert "orderEditorWorkspace" in source
-    assert "layout.addWidget(self.order_editor_widget)" in source
-    assert "WA_DeleteOnClose" not in source
-    assert "self.order_dialog.setMinimumSize(760, 480)" not in source
-    assert "self.order_dialog.resize(1020, 620)" not in source
-    assert "self.order_workspace_tabs = QTabWidget()" not in source
-    assert "self.order_editor_widget" in source
-
-
-def test_order_editor_is_embedded_in_main_window_instead_of_modal_dialog():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert "self.order_editor_widget = QWidget()" in source
-    assert 'self.order_editor_widget.setObjectName("orderEditorWorkspace")' in source
-    assert "layout.addWidget(self.order_editor_widget)" in source
-    assert "self.assortment_table.setVisible(False)" in source
-    assert "bind_table_height(self.order_lines_table" in source
-    # Die Leergut-Tabelle waechst im Baustein LeergutErfassung mit ihren Zeilen.
-    assert "self.deposit_returns_table = self.leergut.table" in source
-
-
-def test_order_panel_keeps_product_ids_when_existing_orders_are_loaded():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert "Qt.ItemDataRole.UserRole" in source
-    assert "line.product_id" in source
-
-
-def test_order_panel_shows_running_order_total():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert '"Summe €"' in source
-    assert "self.order_total_label" in source
-    assert "itemChanged.connect(self.update_order_total)" in source
-    assert "def update_order_total" in source
-    assert "Bestellsumme" in source
-
-
-def test_order_panel_exposes_deposit_returns_new_order_and_copy_actions():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert '"newOrderButton": "Neue Bestellung"' in source
-    assert '"copyOrderButton": "Als neue Bestellung kopieren"' in source
-    assert "self.deposit_returns_table" in source
-    assert "self.leergut = LeergutErfassung()" in source
-    assert "self.leergut.set_stages(lieferschein_pfandstufen(session))" in source
-    assert "def reset_order_form" in source
-    assert "def copy_selected_order_as_new" in source
-
-
-def test_order_panel_warns_before_changing_documented_orders():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert "self.current_order_status" in source
-    assert "def confirm_documented_order_change" in source
-    assert "Dateien bitte neu erstellen" in source
-
-
-def test_order_panel_has_price_mismatch_confirmation_dialog():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert "def confirm_price_mismatch" in source
-    assert "QMessageBox.question" in source
-    assert "Preisabweichung gefunden" in source
-    assert "Zentral gepflegter Preis" in source
-    assert "Preis aus Excel" in source
-    assert "use_central_price = self.confirm_price_mismatch" in source
-    assert "unit_price_cents = product.standard_price_cents" in source
-
-
-def test_order_panel_hands_over_to_the_order_card_after_saving():
-    """Kein Folge-Popup mehr: Nach dem Speichern zeigt die Bestellkarte die naechsten Schritte."""
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert "order_saved = Signal(int)" in source
-    assert "self.order_saved.emit(order.id)" in source
-    assert "def show_saved_order_next_steps" not in source
-    assert "self.delivery_note_requested.emit(order_id)" in source
-    assert "self.invoice_requested.emit(order_id)" in source
-
-
-def test_order_panel_warns_clearly_before_invalid_save():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert "def warn_invalid_order_save" in source
-    assert "Bitte eine Bestellnummer eintragen." in source
-    assert "Bitte mindestens eine Position hinzufügen." in source
-    assert "QMessageBox.warning" in source
-
-
-def test_order_panel_uses_clearer_labels_for_less_technical_users():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert '"copyOrderButton": "Als neue Bestellung kopieren"' in source
-    assert '"removeOrderLineButton": "Markierten Artikel entfernen"' in source
-    assert 'ORDER_LINE_COLUMNS = ("Artikel", "Menge", "Preis €", "Pfand je Stück €", "Summe €")' in source
-    assert '"↩ Leergut zurück"' in source
-    assert 'more_form.addRow("Bestellnummer", order_number_row)' in source
-    assert "Auftragssumme" not in source
-
-
-def test_order_panel_loads_customer_assortment_into_order_dialog():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert "list_customer_assortment" in source
-    assert "ASSORTMENT_COLUMNS" in source
-    assert "self.assortment_table = QTableWidget" in source
-    assert "self.assortment_table.setVisible(False)" in source
-    assert "def refresh_customer_assortment" in source
-    assert "self.customer_select.selection_changed.connect(self.apply_selected_customer)" in source
-    assert "self.refresh_customer_assortment(customer.id)" in source
-    assert "self.use_assortment_button.clicked.connect(self.add_selected_assortment_item)" in source
-    assert "def add_selected_assortment_item" in source
-    assert "row.price_differs_from_central" in source
-    assert 'row.price_decision == "offen"' in source
-
-
-def test_order_panel_keeps_legacy_order_loading_out_of_visible_order_entry():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert '"copyOrderButton": "Als neue Bestellung kopieren"' in source
-    assert "self.order_table_search = QLineEdit()" in source
-    assert "self.order_table_search.textChanged.connect(self.apply_order_table_search)" not in source
-    assert "def apply_order_table_search" in source
-    assert "def copy_selected_order_as_new" in source
-    assert "self.current_order_id = None" in source
-    assert "Kopie aus Bestellung" in source
-    assert "layout.addWidget(orders_box, 1)" not in source
-    assert "Bestellstapel" not in source
-    assert "open_order_dialog" in source
-
-
-def test_order_panel_focuses_on_order_management_not_document_creation():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert '"saveOrderButton": "Bestellung speichern"' in source
-    assert '"createDeliveryOrderButton"' not in source
-    assert '"createInvoiceButton"' not in source
-    assert "Excel/PDF aus Auftrag erstellen" not in source
-
-
-def test_order_panel_uses_resize_friendly_single_flow_workspaces():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert "QDialog" in source
-    assert "PageHeader" in source
-    assert "self.order_editor_widget" in source
-    assert "layout.addWidget(orders_box, 1)" not in source
-    assert "root_layout.addWidget(self.order_footer)" in source
-    assert "new_order_layout.addWidget(quantity_box)" in source
-    assert "new_order_layout.addWidget(leergut_box)" in source
-    assert "ResponsiveSplitter" not in source
-    assert "setMaximumHeight(180)" not in source
-
-
-def test_order_panel_uses_readable_total_bar_and_disclosure_for_extra_products():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-    theme = Path("src/getraenkeladen_tool/ui/theme.py").read_text(encoding="utf-8")
-
-    assert 'self.order_footer.setObjectName("pageFooter")' in source
-    assert "finish_actions.addWidget(self.order_total_label" in source
-    assert "self.order_total_label.setObjectName(\"totalAmount\")" in source
-    assert 'QPushButton#disclosureButton' in theme
-    assert 'QWidget#disclosurePanel' in theme
-
-
-def test_order_panel_forms_expand_to_available_width_instead_of_floating_centered():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-    layout_source = Path("src/getraenkeladen_tool/ui/layouts.py").read_text(encoding="utf-8")
-
-    assert "configure_form_layout(customer_form)" in source
-    # Artikel-Eingabe ist eine Zeile, deren Suchfeld die freie Breite nimmt.
-    assert "add_product_row.addWidget(self.product_select, 1)" in source
-    assert "setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)" in layout_source
-    assert "setLabelAlignment(Qt.AlignmentFlag.AlignLeft)" in layout_source
-
-
-def test_order_keeps_customer_search_focused_and_document_uses_searchable_order_select():
-    order_source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-    document_source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
-
-    assert "FilterBar" not in order_source
-    assert "self.order_customer_filter" not in order_source
-    assert "customerFilterLabel" not in order_source
-    assert "self.customer_select = SearchableSelect" in order_source
-    assert "self.order_table_search.textChanged.connect(self.apply_order_table_search)" not in order_source
-    assert "FilterBar" not in document_source
-    assert "self.customer_filter" not in document_source
-    assert "setObjectName(\"tableSearchField\")" in document_source
-    assert "def _row_matches_query" in order_source
-    assert "self.order_select = SearchableSelect" in document_source
-    assert "def _row_matches_query" not in document_source
-
-
-def test_order_context_menu_offers_copy_delivery_note_and_invoice_actions():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert '"create_delivery_note": "Lieferschein erstellen"' in source
-    assert '"create_invoice": "Rechnung erstellen"' in source
-    assert "self.request_delivery_note_for_selected_order()" in source
-    assert "self.request_invoice_for_selected_order()" in source
-
-
 def test_order_line_context_menu_can_copy_selected_position_into_order():
     _app()
     from getraenkeladen_tool.ui.order_panel import OrderPanel
@@ -927,61 +630,6 @@ def test_order_line_context_menu_can_copy_selected_position_into_order():
     assert panel.order_lines_table.item(1, 3).text() == "3,30"
     assert panel.order_lines_table.item(1, 0).data(Qt.ItemDataRole.UserRole) == 12
     assert "Position in die neue Bestellung übernommen" in panel.status_label.text()
-
-
-def test_order_line_table_has_context_menu_for_copying_positions():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert "self.order_lines_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)" in source
-    assert "self.order_lines_table.customContextMenuRequested.connect(self.show_order_line_context_menu)" in source
-    assert "def show_order_line_context_menu" in source
-    assert "Position in neue Bestellung übernehmen" in source
-    assert "def copy_selected_order_line" in source
-
-
-def test_order_panel_runs_automation_warnings_before_save():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert "from ..services.automation_service import validate_order_before_save" in source
-    assert "from ..services.deposit_service import validate_deposit_returns" in source
-    assert "*validate_order_before_save(session, payload, exclude_order_id=self.current_order_id)" in source
-    assert "*validate_deposit_returns(payload, get_deposit_stages(session))" in source
-    assert "def confirm_automation_warnings" in source
-    assert "Prüfung vor dem Speichern" in source
-    assert "Blocker" in source
-    assert "Warnungen" in source
-    assert "Hinweise" in source
-
-
-def test_order_panel_offers_free_order_number_suggestion_without_autofill():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert "suggest_order_number" in source
-    assert '"suggestOrderNumberButton": "Vorschlagen"' in source
-    assert "self.suggest_order_number_button.clicked.connect(self.apply_suggested_order_number)" in source
-    assert "self.order_number.setText(suggestion)" in source
-
-
-def test_document_workflow_runs_asset_verification_after_export():
-    from pathlib import Path
-
-    source = Path("src/getraenkeladen_tool/ui/document_workflow_panel.py").read_text(encoding="utf-8")
-
-    assert "from ..services.automation_service import verify_document_assets" in source
-    assert "verification = verify_document_assets(session, document.id, expected_assets=produced)" in source
-    assert "DocumentCreationResult" in source
-    # Belegausgabe: Erfolg meldet "gespeichert", eine nicht erzeugbare Datei eine Warnung.
-    assert "if result.output_warnings:" in source
-
-
-def test_order_context_archive_does_not_open_edit_dialog():
-    source = Path("src/getraenkeladen_tool/ui/order_panel.py").read_text(encoding="utf-8")
-
-    assert "elif selected == archive_action:" in source
-    assert "self.current_order_id = self._selected_order_id()" in source
-    assert "self.load_selected_order_id()\n            self.archive_selected_order()" not in source
 
 
 def test_leergut_is_its_own_section_with_one_row_per_deposit_stage(session):

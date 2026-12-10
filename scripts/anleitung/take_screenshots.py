@@ -25,11 +25,20 @@ if OUT.exists():
 OUT.mkdir(parents=True)
 os.chdir(WORK)
 
-from PySide6.QtCore import QSize, QTimer, Qt  # noqa: E402
+from PySide6.QtCore import QRect, QSize, QTimer, Qt  # noqa: E402
 from PySide6.QtGui import QDesktopServices, QImage, QPainter, QColor  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QScrollArea, QTabBar, QWidget  # noqa: E402
 
+import getraenkeladen_tool.ui.components.screen_fit as screen_fit_module  # noqa: E402
+import getraenkeladen_tool.ui.main_window as main_window_module  # noqa: E402
 from getraenkeladen_tool.app import activate_storage_root, create_app, create_runtime  # noqa: E402
+
+# Im Offscreen-Modus meldet Qt standardmaessig nur 800x600 physische Pixel (bei 2x-Skalierung
+# 400x300 logisch), wodurch MainWindow._fit_frame_to_screen und screen_fit alle Fenster und
+# Dialoge zusammenschieben wuerden. Fuer die Anleitung simulieren wir einen echten Desktop.
+VIRTUAL_SCREEN = QRect(0, 0, 1440, 960)
+main_window_module._available_screen_geometry = lambda: VIRTUAL_SCREEN
+screen_fit_module.available_geometry = lambda _widget=None: VIRTUAL_SCREEN
 
 OPENED: list[str] = []
 
@@ -56,8 +65,8 @@ app = create_app()
 runtime = create_runtime(WORK)
 activate_storage_root(runtime.session_factory)
 window = MainWindow(session_factory=runtime.session_factory, config=runtime.config)
-window.resize(1440, 900)
 window.show()
+window.resize(1440, 900)
 TODAY = date.today()
 META: dict[str, dict] = {}
 
@@ -112,7 +121,26 @@ def content_shot(name: str, seconds: float = 1.2) -> None:
     pump(seconds)
     page = window.pages.currentWidget()
     inner = page.widget() if isinstance(page, QScrollArea) else page
-    save(name, inner)
+    # Seiten mit eigenem innerem Rollbereich (Bestellung erfassen, Einstellungen) fuer
+    # das Bildschirmfoto vollstaendig ausklappen, damit keine halbe Seite im PDF landet.
+    expanded: list[tuple[QScrollArea, int]] = []
+    for area in inner.findChildren(QScrollArea):
+        if area.isVisibleTo(inner) and area.widget() is not None:
+            content_h = area.widget().sizeHint().height()
+            if content_h > area.viewport().height():
+                expanded.append((area, area.minimumHeight()))
+                area.setMinimumHeight(content_h + 12)
+    if expanded:
+        pump(0.3)
+        inner.adjustSize()
+        pump(0.2)
+    try:
+        save(name, inner)
+    finally:
+        for area, old_min in expanded:
+            area.setMinimumHeight(old_min)
+        if expanded:
+            pump(0.1)
 
 
 def modal_shot(name: str, trigger, setup=None, delay: int = 900) -> None:

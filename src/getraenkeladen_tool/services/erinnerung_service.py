@@ -8,6 +8,7 @@ nur, was eine Faelligkeit hat (Ueberweisung) - Lastschriften zieht man selbst ei
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from email.message import EmailMessage
 from functools import partial
 from pathlib import Path
 
@@ -20,7 +21,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..kern.regeln.girocode import epc_text
+from ..kern.regeln.rechnungsmail import rechnungsmail_empfaenger
 from ..models import Document, DocumentEvent, OpenItem
+from .belegausgabe_service import beleg_ausgeben
+from .company_profile_service import get_company_profile
 from .file_service import ensure_parent_folder
 from .girocode_service import girocode_konto
 from .pdf_service import (
@@ -31,6 +35,7 @@ from .pdf_service import (
     _girocode_block,
     _load_letterhead,
 )
+from .rechnungsmail_service import MAIL_ORDNER, SammelMailErgebnis
 from .report_service import paid_cents, remaining_cents
 from .settings_service import get_reminder_days, get_reminder_text
 
@@ -47,6 +52,7 @@ class Erinnerung:
     level: int
     days_overdue: int
     remaining_cents: int
+    email: str | None = None
 
 
 def faellige_erinnerungen(session: Session, today: date | None = None) -> list[Erinnerung]:
@@ -74,7 +80,12 @@ def faellige_erinnerungen(session: Session, today: date | None = None) -> list[E
         rest = remaining_cents(session, item)
         if rest <= 0:
             continue
-        reminders.append(Erinnerung(item.id, item.document_id, item.document_number, item.customer_name, level, overdue, rest))
+        document = session.get(Document, item.document_id)
+        customer = document.customer if document is not None else None
+        email = rechnungsmail_empfaenger(customer.invoice_email, customer.contact_email) if customer else None
+        reminders.append(
+            Erinnerung(item.id, item.document_id, item.document_number, item.customer_name, level, overdue, rest, email)
+        )
     return reminders
 
 
@@ -108,6 +119,100 @@ def erinnerungen_drucken(session: Session, reminders: list[Erinnerung], output_d
         )
     session.commit()
     return path
+
+
+def erinnerungen_als_mail_entwuerfe(
+    session: Session,
+    reminders: list[Erinnerung],
+    ziel_ordner: Path = MAIL_ORDNER,
+    datev_upload_dir: Path | None = None,
+    today: date | None = None,
+) -> SammelMailErgebnis:
+    """Erstellt fuer jede Erinnerung mit E-Mail-Adresse einen .eml-Entwurf inkl. Original-Rechnungs-PDF."""
+    today = today or date.today()
+    stamp = datetime.now().strftime("%H:%M:%S")
+    text_body = get_reminder_text(session)
+    profil = get_company_profile(session)
+    absender = (profil.legal_name if profil is not None else "") or "Getränke Winklmeier"
+    ergebnis = SammelMailErgebnis()
+
+    for reminder in reminders:
+        document = session.get(Document, reminder.document_id)
+        customer = document.customer if document is not None else None
+        empfaenger = reminder.email or (
+            rechnungsmail_empfaenger(customer.invoice_email, customer.contact_email) if customer else None
+        )
+        if not empfaenger or document is None:
+            ergebnis.ohne_mail.append(f"{reminder.document_number} ({reminder.customer_name})")
+            continue
+        try:
+            pdf_path = beleg_ausgeben(session, document.id, "pdf", datev_upload_dir=datev_upload_dir)
+            item = session.get(OpenItem, reminder.open_item_id)
+            due_str = _german_date(item.due_date if item else None)
+            doc_date = _german_date(document.document_date or document.delivery_date)
+            rest_str = _euro_amount(reminder.remaining_cents)
+            heading = "Zahlungserinnerung" if reminder.level == 1 else f"{reminder.level}. Zahlungserinnerung"
+
+            lines = [
+                "Guten Tag,",
+                "",
+                text_body,
+                "",
+                f"Rechnung Nr.: {reminder.document_number}",
+                f"Rechnungsdatum: {doc_date}",
+                f"Fällig am: {due_str} ({reminder.days_overdue} Tage überfällig)",
+                f"Offener Betrag: {rest_str}",
+            ]
+            if profil is not None and (profil.iban or "").strip():
+                bank_line = f"Bankverbindung: IBAN {profil.iban.strip()}"
+                if (profil.bic or "").strip():
+                    bank_line += f", BIC {profil.bic.strip()}"
+                lines += ["", bank_line]
+            lines += ["", "Im Anhang finden Sie eine Kopie der Rechnung.", "", "Mit freundlichen Grüßen", absender]
+
+            message = EmailMessage()
+            message["To"] = empfaenger
+            if profil is not None and (profil.email or "").strip():
+                message["From"] = profil.email.strip()
+            message["Subject"] = f"{heading}: Rechnung {reminder.document_number} – {absender}"
+            message["X-Unsent"] = "1"
+            message.set_content("\n".join(lines))
+            message.add_attachment(
+                Path(pdf_path).read_bytes(),
+                maintype="application",
+                subtype="pdf",
+                filename=Path(pdf_path).name,
+            )
+
+            safe_number = "".join(c if c.isalnum() or c in "-_" else "_" for c in reminder.document_number)
+            target = ziel_ordner / f"Erinnerung_{reminder.level}_{safe_number}.eml"
+            ensure_parent_folder(target)
+            target.write_bytes(bytes(message))
+            session.add(
+                DocumentEvent(
+                    document_id=reminder.document_id,
+                    event=ERINNERUNG_EVENT,
+                    detail=f"{reminder.level}. Erinnerung (E-Mail an {empfaenger})",
+                    created_at=f"{today.isoformat()}T{stamp}",
+                )
+            )
+            session.commit()
+            ergebnis.erstellt.append(target)
+        except Exception as error:  # noqa: BLE001
+            session.rollback()
+            ergebnis.fehler.append(f"{reminder.document_number}: {error}")
+    return ergebnis
+
+
+def _euro_amount(cents: int) -> str:
+    return f"{cents / 100:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _german_date(iso: str | None) -> str:
+    try:
+        return date.fromisoformat((iso or "")[:10]).strftime("%d.%m.%Y")
+    except ValueError:
+        return iso or "–"
 
 
 def _sent_reminders(session: Session, document_id: int) -> list[date]:
